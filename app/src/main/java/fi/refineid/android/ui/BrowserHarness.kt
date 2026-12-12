@@ -70,8 +70,8 @@ import fi.refineid.android.browser.BrowserPinCoordinator
 import fi.refineid.android.browser.BrowserPinRequest
 import fi.refineid.android.browser.BrowserSignatureStatus
 import fi.refineid.android.browser.BrowserWebEidCoordinator
-import fi.refineid.android.browser.BundledIssuerCertificates
 import fi.refineid.android.browser.RefineIdCardProviderRegistration
+import fi.refineid.android.browser.TrustedIssuerCertificates
 import fi.refineid.android.browser.WebEidProtocol
 import fi.refineid.android.core.AuthenticationCardService
 import fi.refineid.android.core.CanSubmission
@@ -82,6 +82,7 @@ import fi.refineid.android.diagnostics.BuildDiagnostics
 import fi.refineid.android.nfc.NfcCardProblem
 import fi.refineid.android.nfc.NfcCardWait
 import fi.refineid.android.nfc.NfcReaderStatus
+import java.io.File
 import java.security.cert.X509Certificate
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -161,24 +162,25 @@ private fun rememberBrowserWebViewClient(
     onOriginChanged: (BrowserOrigin?) -> Unit = {},
 ): RefineIdWebViewClient? {
     val context = LocalContext.current
-    val issuerCandidates =
-        remember(context) {
-            runCatching { BundledIssuerCertificates.load(context) }.getOrNull()
+    val trustedListsDirectory = remember(context) { File(context.cacheDir, BROWSER_TRUSTED_LISTS_DIRECTORY) }
+    val issuerCandidatesProvider =
+        remember(trustedListsDirectory) {
+            { TrustedIssuerCertificates.loadOffline(trustedListsDirectory) }
         }
     val providerReady = remember { RefineIdCardProviderRegistration.install() }
-    LaunchedEffect(providerReady, issuerCandidates) {
+    LaunchedEffect(providerReady, trustedListsDirectory) {
         AppTrace.browserInitialized(
             providerReady = providerReady,
-            issuerCount = issuerCandidates?.size ?: NO_ISSUER_CERTIFICATES,
+            issuerCount = issuerCandidatesProvider().size,
         )
     }
-    return remember(cardService, coordinator, issuerCandidates, providerReady, nfcStatus != null) {
-        if (issuerCandidates == null || !providerReady) {
+    return remember(cardService, coordinator, issuerCandidatesProvider, providerReady, nfcStatus != null) {
+        if (!providerReady) {
             null
         } else {
             RefineIdWebViewClient(
                 cardService = cardService,
-                issuerCandidates = issuerCandidates,
+                issuerCandidatesProvider = issuerCandidatesProvider,
                 signatureOperation = coordinator,
                 originAuthority = originAuthority,
                 onPageChanged = { view, url ->
@@ -872,7 +874,7 @@ internal class BrowserCertConsentRequest(
 
 private class RefineIdWebViewClient(
     private val cardService: AuthenticationCardService,
-    private val issuerCandidates: List<X509Certificate>,
+    private val issuerCandidatesProvider: () -> List<X509Certificate>,
     private val signatureOperation: BrowserPinCoordinator,
     private val originAuthority: BrowserOriginAuthority,
     private val onPageChanged: (WebView, String) -> Unit,
@@ -915,9 +917,8 @@ private class RefineIdWebViewClient(
         handler: SslErrorHandler,
         error: android.net.http.SslError,
     ) {
-        // The WebView trust store plus the debug network security config (which adds the
-        // public Telia Root CA v2 that DVV's Suomi.fi identification hosts chain to)
-        // validate legitimate chains; anything the WebView still rejects is traced by
+        // The WebView platform trust store validates legitimate server chains;
+        // anything the WebView still rejects is traced by
         // its error code, then refused.
         AppTrace.browserTlsError(error.primaryError)
         handler.cancel()
@@ -1030,7 +1031,7 @@ private class RefineIdWebViewClient(
             val identity =
                 BrowserClientIdentity.create(
                     ownedLeaf = ownedLeaf,
-                    issuerCandidates = issuerCandidates,
+                    issuerCandidates = issuerCandidatesProvider(),
                     operation = signatureOperation,
                 )
             if (isClosed.get()) {
@@ -1138,6 +1139,7 @@ private fun normalizePageUrl(input: String): String? {
     }
 }
 
+private const val BROWSER_TRUSTED_LISTS_DIRECTORY = "trusted-lists"
 private const val HTTPS_SCHEME = "https"
 private const val LOOPBACK_SCHEME = "http"
 private const val LOOPBACK_HOST = "localhost"
@@ -1149,6 +1151,5 @@ private const val UNLOCK_BUTTON_WEIGHT = 1f
 private val PIN_DIALOG_PADDING = 24.dp
 private val PIN_DIALOG_ITEM_SPACING = 16.dp
 private const val BROWSER_PAGE_WEIGHT = 1F
-private const val NO_ISSUER_CERTIFICATES = 0
 private const val NO_KEY_TYPES = 0
 private const val NO_ISSUER_HINTS = 0

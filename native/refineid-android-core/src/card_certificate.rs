@@ -52,12 +52,6 @@ impl CertificateDer {
     pub(crate) fn len(&self) -> usize {
         self.0.len()
     }
-
-    /// Consume into the inner raw byte buffer.
-    #[must_use]
-    pub(crate) fn into_bytes(self) -> Vec<u8> {
-        self.0
-    }
 }
 
 impl AsRef<[u8]> for CertificateDer {
@@ -121,11 +115,6 @@ impl ValidatedCaCertificate {
         Ok(Self { public_key, der })
     }
 
-    /// Construct and validate a CA certificate from a `CertificateDer`.
-    pub(crate) fn from_der(der: CertificateDer) -> Result<Self, CertificateReadFailure> {
-        Self::from_unvalidated(UnvalidatedCertificate::new(der.into_bytes()))
-    }
-
     /// Borrow the validated DER encoding.
     #[must_use]
     pub(crate) fn der(&self) -> &CertificateDer {
@@ -138,11 +127,6 @@ impl ValidatedCaCertificate {
 pub(crate) struct RootCaCertificate(ValidatedCaCertificate);
 
 impl RootCaCertificate {
-    /// Validate and construct a Root CA certificate from `CertificateDer`.
-    pub(crate) fn from_der(der: CertificateDer) -> Result<Self, CertificateReadFailure> {
-        ValidatedCaCertificate::from_der(der).map(Self)
-    }
-
     /// Validate and construct a Root CA certificate from an unvalidated certificate.
     pub(crate) fn from_unvalidated(
         certificate: UnvalidatedCertificate,
@@ -162,11 +146,6 @@ impl RootCaCertificate {
 pub(crate) struct IntermediateCaCertificate(ValidatedCaCertificate);
 
 impl IntermediateCaCertificate {
-    /// Validate and construct an Intermediate CA certificate from `CertificateDer`.
-    pub(crate) fn from_der(der: CertificateDer) -> Result<Self, CertificateReadFailure> {
-        ValidatedCaCertificate::from_der(der).map(Self)
-    }
-
     /// Validate and construct an Intermediate CA certificate from an unvalidated certificate.
     pub(crate) fn from_unvalidated(
         certificate: UnvalidatedCertificate,
@@ -436,7 +415,7 @@ mod tests {
             .expect("empty sequence is valid DER TLV");
         assert_eq!(der.as_bytes(), &valid_der);
         assert_eq!(der.len(), 2);
-        assert_eq!(der.into_bytes(), valid_der);
+        assert_eq!(der.as_bytes(), valid_der.as_slice());
 
         assert_eq!(
             CertificateDer::try_from_bytes(Vec::new()),

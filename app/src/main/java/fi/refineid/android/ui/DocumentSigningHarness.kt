@@ -19,10 +19,8 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
 import fi.refineid.android.R
-import fi.refineid.android.RefineIdApplication
 import fi.refineid.android.core.CanSessionStore
 import fi.refineid.android.core.CanSubmission
-import fi.refineid.android.core.NativeCardCa
 import fi.refineid.android.core.Pin2Submission
 import fi.refineid.android.core.QualifiedCardService
 import fi.refineid.android.diagnostics.AppTrace
@@ -489,7 +487,7 @@ internal class DocumentSigningHarnessSession(
                             format = format,
                             locale = context.resources.configuration.locales[0],
                             timestampAuthorities = authorities,
-                            signerAnchors = signerAnchors(),
+                            signerAnchors = CoreDocuments.caAnchors(trustedListsDirectory),
                             timestampAnchors = CoreDocuments.timestampAnchors(trustedListsDirectory),
                         )
                     } finally {
@@ -522,28 +520,6 @@ internal class DocumentSigningHarnessSession(
             }
             authorities.forEach { authority -> authority.login?.password?.fill(CLEARED_BYTE) }
         }
-    }
-
-    /**
-     * The CA certificates the signer's long-term material may end at,
-     * each once: the card's issuing CA and root from this session and
-     * every CA admitted before. Without one the core refuses a release
-     * signing before the card signs.
-     */
-    private fun signerAnchors(): List<ByteArray> {
-        val session =
-            listOfNotNull(
-                NativeCardCa.readRootCaCertificate(),
-                NativeCardCa.readIntermediateCaCertificate(),
-            )
-        val admitted =
-            (context as? RefineIdApplication)
-                ?.takeIf { app -> app.hasCaCertificateStore }
-                ?.caCertificateStore
-                ?.allCertificates()
-                .orEmpty()
-                .mapNotNull { certificate -> runCatching { certificate.encoded }.getOrNull() }
-        return (session + admitted).distinctBy { anchor -> anchor.toList() }
     }
 
     /** The holder's configured authorities as the core takes them; the shipped one when none is stored. */

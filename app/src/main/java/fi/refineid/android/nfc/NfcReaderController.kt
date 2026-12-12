@@ -21,7 +21,6 @@ import fi.refineid.android.core.CardManagementResult
 import fi.refineid.android.core.CardManagementService
 import fi.refineid.android.core.CertificateHolderName
 import fi.refineid.android.core.NativeCardAccessResult
-import fi.refineid.android.core.NativeCardCa
 import fi.refineid.android.core.NativeCardExchangeLevel
 import fi.refineid.android.core.NativeCardSessionMaterial
 import fi.refineid.android.core.NativeCertificateReadFailure
@@ -48,8 +47,6 @@ import fi.refineid.android.core.primedAuthenticationCertificate
 import fi.refineid.android.core.primedQualifiedCertificate
 import fi.refineid.android.diagnostics.AppTrace
 import fi.refineid.android.prime.PrimedCanStore
-import fi.refineid.android.trust.CardCaCustody
-import fi.refineid.android.trust.StoreCardCaCustody
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withTimeoutOrNull
@@ -502,7 +499,6 @@ internal class NfcReaderController(
         recognizedKind = NfcCardKind.ORGANIZATION
         organizationPin1Attempts = identity.preflight.state.attemptsLeft()
         organizationPin1Answer = null
-        saveCardCaCertificates()
         // The open leaves the card inside PIN 1's secure-messaging channel, where
         // it refuses the plain EF.CardAccess read every later operation starts
         // with; dropping the connection resets the card's ISO-DEP session.
@@ -512,7 +508,6 @@ internal class NfcReaderController(
                 isoDep = isoDep,
                 authenticationCertificate = identity.certificate,
                 qualifiedCertificate = opened.qualifiedCertificate,
-                caCustody = caCustody(),
             )
         feedback.onCardSuccess()
         publishAsync(
@@ -607,7 +602,6 @@ internal class NfcReaderController(
                     authenticationCertificate = null,
                     qualifiedCertificate = null,
                     onUnlocked = { reprobeOrganization(isoDep, generation) },
-                    caCustody = caCustody(),
                 )
             publishAsync(generation, NfcReaderStatus.ACTIVATION_REQUIRED)
             return
@@ -635,7 +629,6 @@ internal class NfcReaderController(
             isoDep = isoDep,
             authenticationCertificate = certificate,
             qualifiedCertificate = qualified,
-            caCustody = caCustody(),
         )
     }
 
@@ -669,19 +662,6 @@ internal class NfcReaderController(
         } catch (_: IllegalStateException) {
             // Tag service unavailable.
         }
-    }
-
-    /** The application's CA cache as a session sees it, or none before the application has one. */
-    private fun caCustody(): CardCaCustody =
-        (applicationContext as? RefineIdApplication)
-            ?.takeIf { app -> app.hasCaCertificateStore }
-            ?.let { app -> StoreCardCaCustody(app.caCertificateStore) }
-            ?: CardCaCustody.NONE
-
-    private fun saveCardCaCertificates() {
-        val app = applicationContext as? RefineIdApplication
-        NativeCardCa.readRootCaCertificate()?.let { app?.caCertificateStore?.saveCertificate(it) }
-        NativeCardCa.readIntermediateCaCertificate()?.let { app?.caCertificateStore?.saveCertificate(it) }
     }
 
     /** Opens a session on the recognized card resting in the field, when it can. */
@@ -1093,7 +1073,6 @@ internal class NfcReaderController(
                 .clear()
         }
         currentAuthCertDer = certDer.copyOf()
-        saveCardCaCertificates()
         if (mintOnSuccess && opened.preflight.referenceScheme != NativePinReferenceScheme.ORGANIZATIONAL) {
             primedCanStore.write(canBytes.copyOf())
             primedCanStore.writeHolderName(holderName)

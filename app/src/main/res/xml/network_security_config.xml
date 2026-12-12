@@ -2,9 +2,7 @@
 <!--
   Release network security policy:
   - Global cleartext traffic is disabled.
-  - Platform trust anchors are supplemented with the public Telia Root CA v2
-    (ADR 0036) so the shipped in-app browser can authenticate to Suomi.fi card
-    endpoints (e.g. kortti.tunnistautuminen.suomi.fi) in release builds.
+  - TLS server trust uses the Android platform trust store only (no bundled CA PEMs).
   - Cleartext HTTP is permitted strictly for the named PKI and timestamping
     domains whose AIA, OCSP, CRL, and RFC 3161 responses are cryptographically
     verified by refineid-core (ADR 0028 / ADR 0046).
@@ -13,7 +11,6 @@
     <base-config cleartextTrafficPermitted="false">
         <trust-anchors>
             <certificates src="system" />
-            <certificates src="@raw/telia_root_ca_v2" />
         </trust-anchors>
     </base-config>
     <domain-config cleartextTrafficPermitted="true">

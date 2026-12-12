@@ -1,11 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
-  Debug-only network trust for the in-app browser (release ships no embedded browser).
+  Debug-only network security configuration (release ships no embedded browser).
 
-  Supplements the platform trust store with the public Telia Root CA v2 that DVV's
-  Suomi.fi identification endpoints chain to - for example the certificate-card login
-  at kortti.tunnistautuminen.suomi.fi. The bundled WebView omits this otherwise-public
-  Finnish root, so its server handshake fails ERR_CERT_AUTHORITY_INVALID without it.
+  TLS server trust uses the Android platform trust store only (no bundled CA PEMs).
 
   cleartextTrafficPermitted stays true because a network security config overrides the
   manifest usesCleartextTraffic flag, and certificate AIA, OCSP, and CRL fetches over
@@ -18,7 +15,6 @@
         tools:ignore="InsecureBaseConfiguration">
         <trust-anchors>
             <certificates src="system" />
-            <certificates src="@raw/telia_root_ca_v2" />
         </trust-anchors>
     </base-config>
 </network-security-config>

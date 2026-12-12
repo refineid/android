@@ -27,9 +27,8 @@ use authentication_signer::{
 };
 use card_access::{CardAccessProbeFailure, CardAccessSummary, probe_card_access};
 use card_certificate::{
-    CardCertificate, CardKeyProfile, CertificateDer, CertificateReadFailure,
-    IntermediateCaCertificate, RootCaCertificate, read_authentication_certificate_contact,
-    read_qualified_certificate_contact,
+    CardCertificate, CardKeyProfile, CertificateReadFailure,
+    read_authentication_certificate_contact, read_qualified_certificate_contact,
 };
 use card_transport::{AndroidCardTransport, CardExchangeLevel};
 use contactless::{
@@ -275,14 +274,6 @@ const _: NativeMethod = jni::native_method! {
 const _: NativeMethod = jni::native_method! {
     java_type = "fi.refineid.android.core.NativeCardCa",
     static extern fn last_ca_read_answer_native(slot: jint) -> jint,
-};
-
-const _: NativeMethod = jni::native_method! {
-    java_type = "fi.refineid.android.core.NativeCardCa",
-    static extern fn set_cached_ca_certificates_native(
-        root_ca: [jbyte],
-        intermediate_ca: [jbyte],
-    ) -> jint,
 };
 
 const _: NativeMethod = jni::native_method! {
@@ -687,33 +678,6 @@ fn encode_ca_read_answer(answer: contactless::CaReadAnswer) -> jint {
         }
         CaReadAnswer::Failed { step } => step_code(step) * CA_READ_STEP_FACTOR + CA_READ_NO_STATUS,
     }
-}
-
-fn set_cached_ca_certificates_native<'local>(
-    env: &mut Env<'local>,
-    _class: JClass<'local>,
-    root_ca: JByteArray<'local>,
-    intermediate_ca: JByteArray<'local>,
-) -> Result<jint, jni::errors::Error> {
-    let root = env.convert_byte_array(&root_ca)?;
-    if !root.is_empty()
-        && let Ok(der) = CertificateDer::try_from_bytes(root)
-        && let Ok(cert) = RootCaCertificate::from_der(der)
-    {
-        contactless::set_last_read_root_ca(Some(cert));
-    } else {
-        contactless::set_last_read_root_ca(None);
-    }
-    let intermediate = env.convert_byte_array(&intermediate_ca)?;
-    if !intermediate.is_empty()
-        && let Ok(der) = CertificateDer::try_from_bytes(intermediate)
-        && let Ok(cert) = IntermediateCaCertificate::from_der(der)
-    {
-        contactless::set_last_read_intermediate_ca(Some(cert));
-    } else {
-        contactless::set_last_read_intermediate_ca(None);
-    }
-    Ok(CARD_OPERATION_SUCCEEDED)
 }
 
 fn contactless_authenticate_and_sign_native<'local>(

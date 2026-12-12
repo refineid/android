@@ -1,8 +1,8 @@
 package fi.refineid.android.core
 
 /**
- * Native bridge for reading and caching card-delivered Root and Intermediate CA
- * certificates.
+ * Native bridge for reading in-memory card-delivered Root and Intermediate CA
+ * certificates for the current card presence.
  */
 internal object NativeCardCa {
     fun readRootCaCertificate(): ByteArray? =
@@ -33,24 +33,6 @@ internal object NativeCardCa {
             }
         }
 
-    fun setCachedCaCertificates(
-        rootCa: ByteArray?,
-        intermediateCa: ByteArray?,
-    ): Boolean =
-        if (!NativeCore.isLoaded) {
-            false
-        } else {
-            try {
-                val rootBytes = rootCa ?: ByteArray(0)
-                val intermediateBytes = intermediateCa ?: ByteArray(0)
-                setCachedCaCertificatesNative(rootBytes, intermediateBytes) == 1
-            } catch (_: LinkageError) {
-                false
-            } catch (_: RuntimeException) {
-                false
-            }
-        }
-
     /** What the card answered to the last read of each on-card CA certificate. */
     fun lastReadAnswers(): List<CardCaReadAnswer> =
         CardCaFile.entries.map { file ->
@@ -77,12 +59,6 @@ internal object NativeCardCa {
 
     @JvmStatic
     private external fun readCardIntermediateCaCertificateNative(): ByteArray
-
-    @JvmStatic
-    private external fun setCachedCaCertificatesNative(
-        rootCa: ByteArray,
-        intermediateCa: ByteArray,
-    ): Int
 }
 
 /** The on-card CA certificates, in the native bridge's slot order. */

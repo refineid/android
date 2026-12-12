@@ -10,8 +10,11 @@ import uniffi.refineid_doc_sign_android.TimestampAuthority
 import uniffi.refineid_doc_sign_android.TimestampProbeOutcome
 import uniffi.refineid_doc_sign_android.VerifyFailure
 import uniffi.refineid_doc_sign_android.probeTimestampAuthority
+import uniffi.refineid_doc_sign_android.refreshTrustedLists
 import uniffi.refineid_doc_sign_android.setHttpClient
 import uniffi.refineid_doc_sign_android.signDocuments
+import uniffi.refineid_doc_sign_android.trustedListCaAnchors
+import uniffi.refineid_doc_sign_android.trustedListCachedCaAnchors
 import uniffi.refineid_doc_sign_android.trustedListTimestampAnchors
 import uniffi.refineid_doc_sign_android.verifyDocument
 import java.io.File
@@ -80,9 +83,21 @@ internal object CoreDocuments {
             )
         }
 
+    /** Certificate-issuing (`CA/QC`) anchor DER certificates from the verified EU trusted lists. */
+    fun caAnchors(cacheDirectory: File): List<ByteArray> = trustedListCaAnchors(cacheDirectory.absolutePath)
+
+    /** Offline cached `CA/QC` anchor DER certificates from the EU trusted lists (zero network I/O). */
+    fun cachedCaAnchors(cacheDirectory: File): List<ByteArray> = trustedListCachedCaAnchors(cacheDirectory.absolutePath)
+
     /** Timestamp-authority anchor DER certificates from the EU trusted lists cache. */
     fun timestampAnchors(cacheDirectory: File): List<ByteArray> =
         trustedListTimestampAnchors(cacheDirectory.absolutePath)
+
+    /** Bulk-refreshes the EU trusted lists cache when due; safe to call on a background thread. */
+    fun refreshTrustedLists(cacheDirectory: File) {
+        installHttpClient()
+        refreshTrustedLists(cacheDirectory.absolutePath)
+    }
 
     /** Probe one candidate timestamp authority before persisting it (`refineid-android#292`). */
     fun probeAuthority(authority: TimestampAuthority): TimestampProbeOutcome {

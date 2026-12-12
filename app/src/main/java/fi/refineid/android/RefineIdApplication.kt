@@ -4,12 +4,11 @@ package fi.refineid.android
 
 import android.app.Application
 import fi.refineid.android.core.AuthenticationPinCache
-import fi.refineid.android.core.NativeCardCa
 import fi.refineid.android.core.Pin1Retention
+import fi.refineid.android.docsign.CoreDocuments
 import fi.refineid.android.nfc.NfcReaderController
 import fi.refineid.android.prime.PrimedCanStore
 import fi.refineid.android.settings.TimestampAuthorityStore
-import fi.refineid.android.trust.CaCertificateStore
 import fi.refineid.android.usb.CardPresence
 import fi.refineid.android.usb.ReaderCardPresenceWatch
 import fi.refineid.android.usb.UsbReaderController
@@ -19,6 +18,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.selects.select
+import java.io.File
 
 class RefineIdApplication : Application() {
     internal lateinit var readerController: UsbReaderController
@@ -27,10 +27,6 @@ class RefineIdApplication : Application() {
         private set
     internal lateinit var nfcReaderController: NfcReaderController
         private set
-    internal lateinit var caCertificateStore: CaCertificateStore
-        private set
-    internal val hasCaCertificateStore: Boolean
-        get() = this::caCertificateStore.isInitialized
     internal val authenticationPinCache = AuthenticationPinCache()
     internal val authenticationGeneration =
         java.util.concurrent.atomic
@@ -119,13 +115,14 @@ class RefineIdApplication : Application() {
             defaultHandler?.uncaughtException(thread, throwable)
         }
         readerController = UsbReaderController(this)
-        val caStore = CaCertificateStore(this)
-        caStore.load()
-        caCertificateStore = caStore
-        val rootCa = caStore.rootCaDer
-        val intermediateCa = caStore.intermediateCaDer
-        if (rootCa != null || intermediateCa != null) {
-            NativeCardCa.setCachedCaCertificates(rootCa, intermediateCa)
+        // Remove any legacy disk-persisted on-card CA cache from earlier versions.
+        File(filesDir, LEGACY_CA_CERTIFICATES_DIRECTORY).deleteRecursively()
+        val trustedListsDirectory = File(cacheDir, TRUSTED_LISTS_DIRECTORY).apply { mkdirs() }
+        authenticationScope.launch {
+            try {
+                CoreDocuments.refreshTrustedLists(trustedListsDirectory)
+            } catch (_: Exception) {
+            }
         }
         val primedStore = PrimedCanStore(this)
         primedCanStore = primedStore
@@ -379,5 +376,10 @@ class RefineIdApplication : Application() {
         } else {
             fi.refineid.android.rapp.RappOfferedCard.Absent
         }
+    }
+
+    private companion object {
+        const val LEGACY_CA_CERTIFICATES_DIRECTORY = "ca-certificates"
+        const val TRUSTED_LISTS_DIRECTORY = "trusted-lists"
     }
 }
