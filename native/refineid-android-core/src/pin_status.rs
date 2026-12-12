@@ -127,7 +127,8 @@ pub(crate) fn map_auth_error<E>(error: AuthError<E>) -> PinPreflightFailure {
         | AuthError::RetryFloor(_)
         | AuthError::PinLength(_)
         | AuthError::Pin2ChangeRequired
-        | AuthError::UnsupportedSlot { .. } => PinPreflightFailure::Bridge,
+        | AuthError::UnsupportedSlot { .. }
+        | AuthError::PinNotAwaitingActivation(_) => PinPreflightFailure::Bridge,
     }
 }
 

@@ -101,7 +101,8 @@ pub(crate) fn map_auth_error<E>(error: AuthError<E>) -> CardManagementFailure {
         AuthError::Outcome(TransportOutcome::Response(_))
         | AuthError::Command(_)
         | AuthError::Pin2ChangeRequired
-        | AuthError::UnsupportedSlot { .. } => CardManagementFailure::BridgeError,
+        | AuthError::UnsupportedSlot { .. }
+        | AuthError::PinNotAwaitingActivation(_) => CardManagementFailure::BridgeError,
     }
 }
 

@@ -1094,7 +1094,7 @@ internal class NfcReaderController(
         }
         currentAuthCertDer = certDer.copyOf()
         saveCardCaCertificates()
-        if (mintOnSuccess) {
+        if (mintOnSuccess && opened.preflight.referenceScheme != NativePinReferenceScheme.ORGANIZATIONAL) {
             primedCanStore.write(canBytes.copyOf())
             primedCanStore.writeHolderName(holderName)
             primedCanStore.writeAuthCertificateDer(certDer)
