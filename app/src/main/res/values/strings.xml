@@ -1,0 +1,156 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources xmlns:tools="http://schemas.android.com/tools">
+    <string name="app_name" translatable="false">RefineID</string>
+    <string name="section_document">Document</string>
+    <string name="read_identity_card">Read card</string>
+    <string name="no_card_in_reader">No card in reader</string>
+    <string name="usb_reader">USB reader</string>
+    <string name="not_connected">Not connected</string>
+    <string name="permission_required">Permission required</string>
+    <string name="access_failed">Access failed</string>
+    <string name="checking">Checking</string>
+    <string name="error">Error</string>
+    <string name="ready">Ready</string>
+    <string name="allow">Allow</string>
+    <string name="retry">Retry</string>
+    <string name="card">Card</string>
+    <string name="nfc" translatable="false">NFC</string>
+    <string name="on">On</string>
+    <string name="off">Off</string>
+    <string name="turn_on">Turn on</string>
+    <string name="card_recognized">Card recognized</string>
+    <string name="card_not_supported">Card not supported</string>
+    <string name="can">Card Access Number (CAN)</string>
+    <string name="sign_in">Sign in</string>
+    <string name="authenticate">Authenticate</string>
+    <string name="unlock">Unlock</string>
+    <string name="wrong_can" tools:ignore="Typos">Wrong CAN</string>
+    <string name="access_number_required" tools:ignore="Typos">CAN required</string>
+    <string name="card_primed">Card saved for tap</string>
+    <string name="forget">Forget</string>
+    <string name="present">Present</string>
+    <string name="not_present">Not present</string>
+    <string name="authentication">Authentication</string>
+    <string name="pin1">Basic PIN&#160;1</string>
+    <string name="pin2">Signature PIN&#160;2</string>
+    <string name="sign">Sign</string>
+    <string name="verify">Verify</string>
+    <string name="back">Back</string>
+    <string name="browser">Browser</string>
+    <string name="timestamp_authorities">Timestamp services</string>
+    <string name="cancel">Cancel</string>
+    <string name="signature">Signature</string>
+    <string name="ok">OK</string>
+    <string name="signing">Signing</string>
+    <string name="signed">Signed</string>
+    <string name="wrong_pin">Wrong PIN</string>
+    <string name="pin_attempts_left" tools:ignore="PluralsCandidate">%1$d attempts left</string>
+    <string name="unavailable">Unavailable</string>
+    <string name="card_not_found">Card not found</string>
+    <string name="pin_invalid">Invalid PIN</string>
+    <string name="pin_refused">The card refused the PIN</string>
+    <string name="card_read_failed">The card could not be read</string>
+    <string name="passkey_algorithm_unsupported">The site does not accept the card signature</string>
+    <string name="pair_computer">Remote Access</string>
+    <string name="section_identity">Identity</string>
+    <string name="forget_identity">Forget identity</string>
+    <string name="pairing_failed">Pairing failed</string>
+    <string name="pairing_code">Pairing code</string>
+    <string name="pairing_code_not_accepted">The pairing code was not accepted.</string>
+    <string name="no_phone_in_pairing_mode">No phone in pairing mode was found.</string>
+    <string name="phone_unreachable">Could not connect to the phone. Check that the phone and this device are on the same network.</string>
+    <string name="pairing_ended_incomplete">Pairing ended before it was completed.</string>
+    <string name="phone_forgot_computer">%1$s forgot this computer.</string>
+    <string name="hold_card_against_back">Please hold your ID card against the back of the phone.</string>
+    <string name="connect_id_card">Connect ID card</string>
+    <string name="card_pins">PINs</string>
+    <string name="change_pin1">Change Basic PIN&#160;1</string>
+    <string name="change_pin2">Change Signature PIN&#160;2</string>
+    <string name="reset_pin1">Reset Basic PIN&#160;1</string>
+    <string name="reset_pin2">Reset Signature PIN&#160;2</string>
+    <string name="activate_card">Activate Card</string>
+    <string name="diagnostics">Diagnostics</string>
+    <string name="refresh">Refresh</string>
+    <string name="copy_report">Copy report</string>
+    <string name="report_copied">Diagnostic report copied to clipboard</string>
+    <string name="clear_logs">Clear logs</string>
+    <string name="card_not_activated">Card not activated</string>
+    <string name="card_transport_usb">USB card</string>
+    <string name="card_transport_nfc">Contactless card</string>
+    <string name="card_switch_reader">Switch reader</string>
+    <string name="identity_card_activation">Identity card activation</string>
+    <string name="organisation_card_activation">Organisation card activation</string>
+    <string name="current_pin1">Current Basic PIN&#160;1</string>
+    <string name="current_pin2">Current Signature PIN&#160;2</string>
+    <string name="new_pin1">New Basic PIN&#160;1</string>
+    <string name="new_pin2">New Signature PIN&#160;2</string>
+    <string name="new_pin1_again">Basic PIN&#160;1 again</string>
+    <string name="new_pin2_again">Signature PIN&#160;2 again</string>
+    <string name="puk_code">PUK</string>
+    <string name="activation_pin">Activation PIN</string>
+    <string name="pin_changed_success">%1$s changed</string>
+    <string name="pin_reset_success">%1$s reset</string>
+    <string name="card_activated_success">Card activated successfully.</string>
+    <string name="confirm_change_title">Confirm %1$s change</string>
+    <string name="confirm_reset_title">Confirm %1$s reset</string>
+    <string name="confirm_activation_title">Confirm card activation</string>
+    <string name="confirm_pin_change_warning" tools:ignore="PluralsCandidate">A wrong current %1$s spends one attempt. %2$d attempts remain.</string>
+    <string name="confirm_pin_reset_warning" tools:ignore="PluralsCandidate">A wrong %1$s spends one attempt. %2$d attempts remain.</string>
+    <string name="proceed">Proceed</string>
+    <string name="spent_attempts_notice" tools:ignore="PluralsCandidate">%1$s: %2$d of %3$d attempts left.</string>
+    <string name="refuse_low_attempts_pin">RefineID will not use a credential on its last attempt. The PUK can set a new one here.</string>
+    <string name="refuse_low_attempts_puk">RefineID will not use the last PUK attempt.</string>
+    <string name="rapp_retry_floor">RefineID will not use a PIN on its last attempt. The PUK can set a new PIN.</string>
+    <string name="pin2_change_required_before_signing">Change PIN&#160;2 so you can sign documents.</string>
+    <string name="pin1_blocked">Basic PIN&#160;1 blocked\nReset Basic PIN&#160;1 with your PUK.</string>
+    <string name="pin2_blocked">Signature PIN&#160;2 blocked\nReset Signature PIN&#160;2 with your PUK.</string>
+    <string name="puk_reported_blocked">The card reports the PUK blocked
+A code from the issuer can still be tried: the card decides and spends nothing.</string>
+    <string name="show_pin">Show PIN</string>
+    <string name="hide_pin">Hide PIN</string>
+    <string name="secret_delete_last_digit">Delete last digit</string>
+    <string name="secret_clear_entry">Clear entry</string>
+    <string name="show_can" tools:ignore="Typos">Show CAN</string>
+    <string name="hide_can" tools:ignore="Typos">Hide CAN</string>
+    <string name="pins_do_not_match">PINs do not match</string>
+    <string name="digit_count_hint" tools:ignore="PluralsCandidate">%1$d digits</string>
+    <string name="digit_range_hint" tools:ignore="PluralsCandidate">%1$d–%2$d digits</string>
+    <string name="half_activated_pin1_needed">Signature PIN&#160;2 is already activated. Enter the activation PIN to activate Basic PIN&#160;1.</string>
+    <string name="half_activated_pin2_needed">Basic PIN&#160;1 is already activated. Enter the activation PIN to activate Signature PIN&#160;2.</string>
+    <string name="confirm_activation_dialog_msg_both">You are activating both Basic PIN&#160;1 and Signature PIN&#160;2. They will take effect immediately. Please ensure you have memorized or noted them down.</string>
+    <string name="confirm_activation_dialog_msg_single">You are activating the missing %1$s. It will take effect immediately. Please ensure you have memorized or noted it down.</string>
+    <string name="paired_devices">Paired computers</string>
+    <string name="card_remote_access">Card Remote Access</string>
+    <string name="remote_requests_channel">Requests</string>
+    <string name="remote_authentication_request">%1$s requests login with your ID card.</string>
+    <string name="remote_signature_request">%1$s requests a signature.</string>
+    <string name="remote_card_needed">%1$s needs your ID card.</string>
+    <string name="rapp_prompt_authenticate">%1$s asks you to authenticate.</string>
+    <string name="rapp_prompt_sign_document">%1$s asks you to sign %2$s.</string>
+    <string name="rapp_prompt_sign">%1$s asks you to sign.</string>
+    <string name="insert_card_into_reader">Insert your ID card into the reader.</string>
+    <string name="card_reading_hold_still">Reading the card. Keep it still.</string>
+    <string name="card_contact_lost">Lost the card. Hold it against the phone again.</string>
+    <string name="card_found_enter_can" tools:ignore="Typos">Card found. Enter its CAN.</string>
+    <string name="organization_card_found_enter_pin1">Organisation card found. Enter Basic PIN&#160;1.</string>
+    <string name="wrong_pin1">Wrong Basic PIN&#160;1</string>
+    <string name="card_problem_no_known_kind">Card not supported: it is neither an identity card nor an organisation card.</string>
+    <string name="card_problem_access_file_refused">Card not supported: it refused the read of its access file.</string>
+    <string name="card_problem_access_file_malformed">Card not supported: its access file is malformed.</string>
+    <string name="allow_notifications">Allow notifications</string>
+    <plurals name="remote_signature_request_many">
+        <item quantity="one">%1$s requests %2$d signature.</item>
+        <item quantity="other">%1$s requests %2$d signatures.</item>
+    </plurals>
+    <string name="browser_more">More</string>
+    <string name="browser_copy_link">Copy link</string>
+    <string name="browser_share">Share</string>
+    <string name="browser_desktop_site">Desktop site</string>
+    <string name="browser_open_external">Open in browser</string>
+    <string name="browser_link">Link</string>
+    <string name="browser_client_cert_title">Present certificate?</string>
+    <string name="browser_client_cert_prompt">%1$s is requesting your identity certificate.</string>
+    <string name="browser_forward">Forward</string>
+    <string name="browser_reload">Reload</string>
+    <string name="browser_secure">Secure</string>
+</resources>

@@ -1,0 +1,45 @@
+[package]
+name = "refineid-android-core"
+version = "26.9.24"
+edition = "2024"
+license = "Apache-2.0"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+jni = "=0.22.4"
+refineid-apdu = { path = "../../core/crates/apdu" }
+refineid-auth = { path = "../../core/crates/auth" }
+refineid-ber = { path = "../../core/crates/ber" }
+refineid-cms = { path = "../../core/crates/cms" }
+refineid-atr = { path = "../../core/crates/atr" }
+refineid-doc-sign = { path = "../../core/crates/doc-sign", default-features = false }
+refineid-digest = { path = "../../core/crates/digest" }
+refineid-pace = { path = "../../core/crates/pace" }
+refineid-pkcs15 = { path = "../../core/crates/pkcs15" }
+refineid-sign = { path = "../../core/crates/sign" }
+refineid-x509 = { path = "../../core/crates/x509" }
+
+[dev-dependencies]
+refineid-cms = { path = "../../core/crates/cms", features = ["testkit"] }
+refineid-pace = { path = "../../core/crates/pace", features = ["testkit"] }
+
+# The contactless crypto - PACE, ECDSA, RSA - lives entirely in the refineid-core
+# dependencies. Optimising every dependency at opt-level 3 even under the dev
+# profile keeps PACE and on-card signing fast in the debug APK (an unoptimised
+# curve/bignum build is several times slower); the crate's own JNI glue stays at
+# the dev opt-level so it remains debuggable.
+[profile.dev.package."*"]
+opt-level = 3
+
+[lints.rust]
+missing_docs = "warn"
+unsafe_code = "forbid"
+
+[lints.clippy]
+dbg_macro = "deny"
+todo = "deny"
+unimplemented = "deny"
+unwrap_used = "deny"

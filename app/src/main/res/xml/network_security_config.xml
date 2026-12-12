@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Release network security policy:
+  - Global cleartext traffic is disabled.
+  - Platform trust anchors are supplemented with the public Telia Root CA v2
+    (ADR 0036) so the shipped in-app browser can authenticate to Suomi.fi card
+    endpoints (e.g. kortti.tunnistautuminen.suomi.fi) in release builds.
+  - Cleartext HTTP is permitted strictly for the named PKI and timestamping
+    domains whose AIA, OCSP, CRL, and RFC 3161 responses are cryptographically
+    verified by refineid-core (ADR 0028 / ADR 0046).
+-->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="false">
+        <trust-anchors>
+            <certificates src="system" />
+            <certificates src="@raw/telia_root_ca_v2" />
+        </trust-anchors>
+    </base-config>
+    <domain-config cleartextTrafficPermitted="true">
+        <domain includeSubdomains="true">fineid.fi</domain>
+        <domain includeSubdomains="true">vrk.fi</domain>
+        <domain includeSubdomains="true">dvv.fi</domain>
+        <domain includeSubdomains="true">sectigo.com</domain>
+        <domain includeSubdomains="true">comodoca.com</domain>
+        <domain includeSubdomains="true">entrust.net</domain>
+        <domain includeSubdomains="true">digicert.com</domain>
+        <domain includeSubdomains="true">quovadisglobal.com</domain>
+        <domain includeSubdomains="true">swisssign.net</domain>
+        <domain includeSubdomains="true">globalsign.com</domain>
+    </domain-config>
+</network-security-config>

@@ -1,0 +1,154 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources xmlns:tools="http://schemas.android.com/tools">
+    <string name="section_document">Dokument</string>
+    <string name="read_identity_card">Läs kort</string>
+    <string name="no_card_in_reader">Inget kort i läsaren</string>
+    <string name="usb_reader">USB-läsare</string>
+    <string name="not_connected">Inte ansluten</string>
+    <string name="permission_required">Behörighet krävs</string>
+    <string name="access_failed">Åtkomst misslyckades</string>
+    <string name="checking">Kontrollerar</string>
+    <string name="error">Fel</string>
+    <string name="ready">Klar</string>
+    <string name="allow">Tillåt</string>
+    <string name="retry">Försök igen</string>
+    <string name="card" tools:ignore="DuplicateStrings">Kort</string>
+    <string name="on">På</string>
+    <string name="off">Av</string>
+    <string name="turn_on">Slå på</string>
+    <string name="card_recognized">Kortet igenkänt</string>
+    <string name="card_not_supported">Kortet stöds inte</string>
+    <string name="can">Kortets åtkomstkod (CAN)</string>
+    <string name="sign_in">Logga in</string>
+    <string name="authenticate">Identifiera dig</string>
+    <string name="unlock">Lås upp</string>
+    <string name="wrong_can" tools:ignore="Typos">Fel CAN</string>
+    <string name="access_number_required" tools:ignore="Typos">CAN krävs</string>
+    <string name="card_primed">Kort sparat för tryck</string>
+    <string name="forget">Glöm</string>
+    <string name="present">Närvarande</string>
+    <string name="not_present">Inte närvarande</string>
+    <string name="authentication">Autentisering</string>
+    <string name="sign">Signera</string>
+    <string name="verify">Verifiera</string>
+    <string name="back">Tillbaka</string>
+    <string name="browser">Webbläsare</string>
+    <string name="timestamp_authorities">Tidsstämpeltjänster</string>
+    <string name="cancel">Avbryt</string>
+    <string name="signature">Underskrift</string>
+    <string name="ok">OK</string>
+    <string name="signing">Signerar</string>
+    <string name="signed">Signerat</string>
+    <string name="wrong_pin">Fel PIN</string>
+    <string name="pin_attempts_left" tools:ignore="PluralsCandidate">%1$d försök kvar</string>
+    <string name="unavailable">Inte tillgänglig</string>
+    <string name="card_not_found">Kortet hittades inte</string>
+    <string name="pin_invalid">Ogiltig PIN</string>
+    <string name="pin_refused">Kortet avvisade PIN-koden</string>
+    <string name="card_read_failed">Kortet kunde inte läsas</string>
+    <string name="passkey_algorithm_unsupported">Webbplatsen godtar inte kortets signatur</string>
+    <string name="pair_computer">Fjärråtkomst</string>
+    <string name="section_identity">Identitet</string>
+    <string name="forget_identity">Glöm identitet</string>
+    <string name="pairing_failed">Anslutning misslyckades</string>
+    <string name="pairing_code">Kopplingskod</string>
+    <string name="pairing_code_not_accepted">Koden godtogs inte.</string>
+    <string name="no_phone_in_pairing_mode">Ingen telefon i parkopplingsläge hittades.</string>
+    <string name="phone_unreachable">Det gick inte att ansluta till telefonen. Kontrollera att telefonen och den här enheten är anslutna till samma nätverk.</string>
+    <string name="pairing_ended_incomplete">Parkopplingen avslutades innan den var klar.</string>
+    <string name="phone_forgot_computer">%1$s glömde den här datorn.</string>
+    <string name="hold_card_against_back">Håll ID-kortet mot baksidan.</string>
+    <string name="connect_id_card">Anslut identitetskort</string>
+    <string name="card_pins">PIN-koder</string>
+    <string name="pin1">Grund PIN&#160;1</string>
+    <string name="pin2">Signaturkod&#160;2</string>
+    <string name="change_pin1">Byt grund PIN&#160;1</string>
+    <string name="change_pin2">Byt signaturkod&#160;2</string>
+    <string name="reset_pin1">Återställ grund PIN&#160;1</string>
+    <string name="reset_pin2">Återställ signaturkod&#160;2</string>
+    <string name="activate_card">Aktivera kort</string>
+    <string name="identity_card_activation">Aktivering av identitetskortet</string>
+    <string name="organisation_card_activation">Aktivering av organisationskortet</string>
+    <string name="current_pin1">Nuvarande grund PIN&#160;1</string>
+    <string name="current_pin2">Nuvarande signaturkod&#160;2</string>
+    <string name="new_pin1">Ny grund PIN&#160;1</string>
+    <string name="new_pin2">Ny signaturkod&#160;2</string>
+    <string name="new_pin1_again">Grund PIN&#160;1 igen</string>
+    <string name="new_pin2_again">Signaturkod&#160;2 igen</string>
+    <string name="puk_code">PUK</string>
+    <string name="activation_pin">Aktiveringskod</string>
+    <string name="pin_changed_success">%1$s ändrades</string>
+    <string name="pin_reset_success">%1$s återställdes</string>
+    <string name="card_activated_success">Kortet har aktiverats.</string>
+    <string name="confirm_change_title">%1$s byts</string>
+    <string name="confirm_reset_title">%1$s återställs</string>
+    <string name="confirm_activation_title">Bekräfta kortaktivering</string>
+    <string name="confirm_pin_change_warning" tools:ignore="PluralsCandidate">%1$s: en felaktig nuvarande kod förbrukar ett försök. %2$d försök återstår.</string>
+    <string name="confirm_pin_reset_warning" tools:ignore="PluralsCandidate">En felaktig %1$s förbrukar ett försök. %2$d försök återstår.</string>
+    <string name="proceed">Fortsätt</string>
+    <string name="spent_attempts_notice">%1$s: %2$d av %3$d försök kvar.</string>
+    <string name="refuse_low_attempts_pin">RefineID använder inte en kod på dess sista försök. En ny kod kan anges här med PUK-koden.</string>
+    <string name="refuse_low_attempts_puk">RefineID använder inte det sista PUK-försöket.</string>
+    <string name="rapp_retry_floor">RefineID använder inte en PIN-kod på dess sista försök. Med PUK-koden kan en ny PIN-kod anges.</string>
+    <string name="pin2_change_required_before_signing">Byt signaturkod&#160;2 för att kunna underteckna dokument.</string>
+    <string name="pin1_blocked">Grund PIN&#160;1 spärrad\nÅterställ grund PIN&#160;1 med din PUK-kod.</string>
+    <string name="pin2_blocked">Signaturkod&#160;2 spärrad\nÅterställ signaturkod&#160;2 med din PUK-kod.</string>
+    <string name="puk_reported_blocked">Kortet rapporterar PUK-koden spärrad
+En kod från utfärdaren kan ändå prövas: kortet avgör och förbrukar inget.</string>
+    <string name="diagnostics">Diagnostik</string>
+    <string name="refresh">Uppdatera</string>
+    <string name="copy_report">Kopiera rapport</string>
+    <string name="report_copied">Diagnostikrapporten har kopierats till urklipp</string>
+    <string name="clear_logs">Rensa loggar</string>
+    <string name="card_not_activated">Kortet är inte aktiverat</string>
+    <string name="card_transport_usb">USB-kort</string>
+    <string name="card_transport_nfc">Kontaktlöst kort</string>
+    <string name="card_switch_reader">Byt läsare</string>
+    <string name="show_pin">Visa PIN-kod</string>
+    <string name="hide_pin">Dölj PIN-kod</string>
+    <string name="secret_delete_last_digit">Ta bort sista siffran</string>
+    <string name="secret_clear_entry">Rensa fältet</string>
+    <string name="show_can" tools:ignore="Typos">Visa CAN</string>
+    <string name="hide_can" tools:ignore="Typos">Dölj CAN</string>
+    <string name="pins_do_not_match">PIN-koderna stämmer inte överens</string>
+    <string name="digit_count_hint" tools:ignore="PluralsCandidate">%1$d siffror</string>
+    <string name="digit_range_hint" tools:ignore="PluralsCandidate">%1$d–%2$d siffror</string>
+    <string name="half_activated_pin1_needed">Signaturkod&#160;2 är redan aktiverad. Ange aktiveringskoden för att aktivera grund PIN&#160;1.</string>
+    <string name="half_activated_pin2_needed">Grund PIN&#160;1 är redan aktiverad. Ange aktiveringskoden för att aktivera signaturkod&#160;2.</string>
+    <string name="confirm_activation_dialog_msg_both">Du aktiverar både grund PIN&#160;1 och signaturkod&#160;2. De träder i kraft omedelbart. Se till att du har skrivit upp dem.</string>
+    <string name="confirm_activation_dialog_msg_single">%1$s aktiveras. Den träder i kraft omedelbart. Se till att du har skrivit upp den.</string>
+    <string name="paired_devices">Kopplade datorer</string>
+    <string name="card_remote_access">Fjärråtkomst för kort</string>
+    <string name="remote_requests_channel">Förfrågningar</string>
+    <string name="remote_authentication_request">%1$s begär inloggning med ditt ID-kort.</string>
+    <string name="remote_signature_request">%1$s begär en underskrift.</string>
+    <string name="remote_card_needed">%1$s behöver ditt ID-kort.</string>
+    <string name="rapp_prompt_authenticate">%1$s ber dig att autentisera dig.</string>
+    <string name="rapp_prompt_sign_document">%1$s ber dig att underteckna %2$s.</string>
+    <string name="rapp_prompt_sign">%1$s ber dig att underteckna.</string>
+    <string name="insert_card_into_reader">Sätt in ID-kortet i läsaren.</string>
+    <string name="card_reading_hold_still">Kortet läses. Håll det stilla.</string>
+    <string name="card_contact_lost">Kontakten med kortet bröts. Håll det mot telefonen igen.</string>
+    <string name="card_found_enter_can" tools:ignore="Typos">Kortet hittades. Ange dess CAN.</string>
+    <string name="organization_card_found_enter_pin1">Organisationskortet hittades. Ange grund PIN&#160;1.</string>
+    <string name="wrong_pin1">Fel grund PIN&#160;1</string>
+    <string name="card_problem_no_known_kind">Kortet stöds inte: det är varken ett identitetskort eller ett organisationskort.</string>
+    <string name="card_problem_access_file_refused">Kortet stöds inte: det vägrade läsning av sin åtkomstfil.</string>
+    <string name="card_problem_access_file_malformed">Kortet stöds inte: dess åtkomstfil är felaktig.</string>
+    <string name="allow_notifications">Tillåt aviseringar</string>
+    <plurals name="remote_signature_request_many">
+        <item quantity="one">%1$s begär %2$d underskrift.</item>
+        <item quantity="other">%1$s begär %2$d underskrifter.</item>
+    </plurals>
+    <string name="browser_more">Mer</string>
+    <string name="browser_copy_link">Kopiera länk</string>
+    <string name="browser_share">Dela</string>
+    <string name="browser_desktop_site">Datorversion</string>
+    <string name="browser_open_external">Öppna i webbläsare</string>
+    <string name="browser_link">Länk</string>
+    <string name="browser_client_cert_title">Visa certifikat?</string>
+    <string name="browser_client_cert_prompt">%1$s begär ditt identitetscertifikat.</string>
+    <string name="browser_forward">Framåt</string>
+    <string name="browser_reload">Ladda om</string>
+    <string name="browser_secure">Skyddad</string>
+</resources>

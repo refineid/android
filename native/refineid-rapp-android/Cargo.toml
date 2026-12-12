@@ -1,0 +1,43 @@
+[package]
+name = "refineid-rapp-android"
+description = "Android shared library and Kotlin binding generator for the shared RAPP core"
+version = "26.9.24"
+edition = "2024"
+license = "Apache-2.0"
+publish = false
+
+# UniFFI's Kotlin binding loads the protocol through a JNI shared object, so
+# this crate exists to produce one. The protocol itself is not implemented
+# here and must not be: refineid-rapp in the shared Rust repository is the
+# authority for RAPP framing, transitions, roles, failure policy, and
+# cryptography. This crate links that crate's UniFFI scaffolding into a
+# cdylib, which is the one thing the library crate cannot produce for Android
+# on its own while its own crate-type is rlib and staticlib.
+# The generated Kotlin binding loads its Rust side by the scaffolding crate's
+# own name, so the shared object must be librefineid_rapp.so even though
+# this wrapper crate is what produces it.
+[lib]
+name = "refineid_rapp"
+crate-type = ["cdylib"]
+
+[dependencies]
+refineid-rapp = { path = "../../core/crates/rapp", features = ["bindings"] }
+uniffi = "0.33"
+
+[[bin]]
+name = "refineid-uniffi-bindgen-kotlin"
+path = "src/bin/refineid-uniffi-bindgen-kotlin.rs"
+
+[lints.rust]
+missing_docs = "warn"
+unsafe_code = "forbid"
+
+[lints.clippy]
+dbg_macro = "deny"
+todo = "deny"
+unimplemented = "deny"
+unwrap_used = "deny"
+
+[patch.crates-io]
+# Use Askama's maintained TOML parser from upstream commit d47daf8.
+askama = { git = "https://github.com/askama-rs/askama.git", rev = "d47daf8767805c0c4dfb456145fc857bfd9c1d2c" }

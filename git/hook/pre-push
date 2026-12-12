@@ -1,0 +1,68 @@
+#!/usr/bin/env bash
+# Copyright 2026 Petri Koistinen
+# SPDX-License-Identifier: Apache-2.0
+#
+# Mandatory pre-push gate (git config core.hooksPath git/hook).
+# Bypassing this hook (--no-verify) is prohibited.
+
+set -euo pipefail
+
+root=$(git rev-parse --show-toplevel)
+expected_ident="Petri Koistinen <petri.koistinen@refineid.fi>"
+github_committer="GitHub <noreply@github.com>"
+
+is_zero_oid() {
+    case "$1" in
+        ''|*[!0]*) return 1 ;;
+        *) return 0 ;;
+    esac
+}
+
+check_commit_identities() {
+    local range="$1"
+    local bad
+    bad=$(git log --format='%H|%an <%ae>|%cn <%ce>' "$range" | while IFS='|' read -r sha author committer; do
+        if [[ "$author" != "$expected_ident" ]]; then
+            printf '%s author=%s\n' "$sha" "$author"
+        elif [[ "$committer" != "$expected_ident" && "$committer" != "$github_committer" ]]; then
+            printf '%s committer=%s\n' "$sha" "$committer"
+        fi
+    done)
+    if [[ -n "$bad" ]]; then
+        echo "pre-push: commits must have Author '$expected_ident' and Committer '$expected_ident' (or GitHub merge)." >&2
+        printf '%s\n' "$bad" >&2
+        exit 1
+    fi
+}
+
+remote="${1:-origin}"
+updates=$(mktemp "${TMPDIR:-/tmp}/android-push-updates.XXXXXX")
+trap 'rm -f "$updates"' EXIT INT TERM
+cat > "$updates"
+
+if [[ -s "$updates" ]]; then
+    while read -r _local_ref local_sha _remote_ref remote_sha; do
+        if is_zero_oid "$local_sha"; then
+            continue
+        fi
+        if is_zero_oid "$remote_sha"; then
+            base=$(git merge-base "$local_sha" "refs/remotes/$remote/main" 2> /dev/null || true)
+            if [[ -n "$base" ]]; then
+                check_commit_identities "$base..$local_sha"
+            else
+                check_commit_identities "$local_sha"
+            fi
+        else
+            check_commit_identities "$remote_sha..$local_sha"
+        fi
+    done < "$updates"
+
+    if PYTHONDONTWRITEBYTECODE=1 python3 "$root/Scripts/DocumentationGate.py" push "$remote" < "$updates"; then
+        exit 0
+    else
+        status=$?
+        [[ "$status" -eq 1 ]] || exit "$status"
+    fi
+fi
+
+exec "$root/tools/verify-push.sh" "$remote" < "$updates"
