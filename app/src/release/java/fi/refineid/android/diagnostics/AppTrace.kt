@@ -311,10 +311,6 @@ internal object AppTrace {
         transport: String,
     ) = Unit
 
-    fun rappPairingExpired() = Unit
-
-    fun rappIdleSweepFailed(failure: Exception) = Unit
-
     fun rappPairRecordRefused() = Unit
 
     fun rappPairingFailed(cause: String) = Unit

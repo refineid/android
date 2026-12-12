@@ -71,7 +71,7 @@ The binding's flat action records are typed once, at the binding border:
 with a checked `RappOperationId`, a typed `RappRequest`, a `RappCardStatus`
 of `Present(fingerprint)` or `Absent`, and a `RappAnswer`; `RappPairing.of`
 does the same for pair-record metadata (`RappPairId`, role, and the
-`Unconfirmed`, `Active` or `Forgotten` state). The rest of the app consumes
+`Unconfirmed` or `Active` state). The rest of the app consumes
 only these; raw bytes stay in transit to and from the binding and the
 transport.
 
@@ -132,28 +132,10 @@ transport.
   forgotten and the holder asked again, subject to the floor. Without both
   counts the PIN is not sent again and the operation ends with `card_error`;
   a held PIN 1 outlives the failure.
-- Forgetting a pairing with its session open closes it with
-  `pairing_revoked` and destroys the record. Otherwise the record is kept,
-  hidden from the list, still announced and routed, and its next session
-  carries only the close; a record that kept its key for 30 days is
-  destroyed when the served pairings are next loaded (section 4.6). A
-  received `pairing_revoked` close destroys the record at once; a computer
-  sends it on its open session when its holder turns remote use off
-  (section 4.6 item 6).
-- A pairing with no established session for 30 days expires (section 4.6
-  item 5; core STPA CC-103). `RappIdleExpiry` sweeps every custodian
-  pairing when the app starts and every hour while the process runs,
-  serving or not, and sweeps a session's pairing when the session is
-  established and when it ends, so the record keeps the latest session
-  time. A periodic sweep runs under the session lock: it records the
-  pairing of the established session instead of checking it, and leaves a
-  pairing whose session is still coming up to the next sweep, since that
-  session goes on with the record it loaded. An expired pairing is
-  forgotten as above, silently: it leaves the list, nothing is sent and
-  nothing is shown, and a computer that dials within the notice window
-  gets only the `pairing_revoked` close. This is also how the phone forgets
-  a computer that turned remote use off with no session open. A sweep the
-  store refused changes nothing, and the next one repeats it.
+- Forgetting a pairing closes any open session with a best-effort
+  `pairing_revoked` close and destroys the record and catalog entry at once.
+  A received `pairing_revoked` close destroys the record at once; a computer
+  sends it on its open session when its holder turns remote use off.
 - A received `service_withdrawn` close is the computer's withdrawal, never a
   protocol violation (section 4.5 item 9). The session ends with its
   operation and any prompt for it, the phone answers only with the echo,
@@ -166,11 +148,8 @@ transport.
   (`service_withdrawn`) or forgetting a computer whose session is open
   (`pairing_revoked`), keeps the link for at most 1 second
   (`rapp_quit_withdrawal_bound_ms`) for the computer's echo, ignoring
-  everything but a close; the record of a forgotten computer is destroyed
-  once the echo arrived or the second passed, and a withdrawal stops
-  accepting connections and publishes the withdrawn record only then. A
-  forgotten pairing's next session carries the close as its only message and
-  waits for the echo the same way. An echo is never answered.
+  everything but a close; a withdrawal stops
+  accepting connections and publishes the withdrawn record only then. An echo is never answered.
 - Turning Remote Access off is withdrawal: every pairing is kept, and
   turning it on again serves at once under a fresh instance name, drawn by
   the core. The switch starts off, moves only by the holder's action and

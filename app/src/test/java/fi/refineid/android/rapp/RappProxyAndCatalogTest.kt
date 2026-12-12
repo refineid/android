@@ -43,7 +43,6 @@ class RappProxyAndCatalogTest {
         assertEquals(PLATFORM, peer.platform)
         assertEquals(CREATED_AT_MS, peer.createdAtMs)
         assertEquals(HOLDER_NAME, peer.holderName)
-        assertNull(peer.forgottenAtMs)
 
         catalog.updateCertificateDer(pairIdHex, certDer)
         assertEquals(
@@ -54,22 +53,6 @@ class RappProxyAndCatalogTest {
         )
 
         catalog.removePair(pairIdHex)
-        assertTrue(catalog.allPairs().isEmpty())
-    }
-
-    @Test
-    fun aForgottenPairingLeavesTheListButStaysCatalogued() {
-        val catalog = RappPairCatalog(FakeSharedPreferences())
-        val pairId = PAIR_ID_TEXT.encodeToByteArray()
-        catalog.savePair(pairId, DISPLAY_NAME, PLATFORM, createdAtMs = CREATED_AT_MS)
-        catalog.markForgotten(pairId.toHexString(), FORGOTTEN_AT_MS)
-
-        assertTrue(catalog.listPairs().isEmpty())
-        val forgotten = catalog.forgottenPairs().single()
-        assertEquals(FORGOTTEN_AT_MS, forgotten.forgottenAtMs)
-        assertEquals(CREATED_AT_MS, forgotten.lastUsedMs)
-
-        catalog.removePair(pairId.toHexString())
         assertTrue(catalog.allPairs().isEmpty())
     }
 
@@ -330,6 +313,5 @@ class RappProxyAndCatalogTest {
         const val CREATED_AT_MS = 1_700_000_000_000L
         const val OTHER_CREATED_AT_MS = 1_700_000_001_000L
         const val USED_AT_MS = 1_700_000_005_000L
-        const val FORGOTTEN_AT_MS = 1_700_000_009_000L
     }
 }

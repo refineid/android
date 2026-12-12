@@ -9,16 +9,13 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
-import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
 import org.junit.Before
 import org.junit.Test
-import uniffi.refineid_rapp.RappBindingException
 import uniffi.refineid_rapp.RappCardKeyProfile
 import uniffi.refineid_rapp.RappCardReader
 import uniffi.refineid_rapp.RappCloseReason
-import uniffi.refineid_rapp.RappForgetOutcome
 import uniffi.refineid_rapp.RappOperationBridge
 import uniffi.refineid_rapp.RappPairRecord
 import uniffi.refineid_rapp.RappRequesterSessionEnd
@@ -275,28 +272,6 @@ class RappSessionFlowTest {
         assertTrue(cancelled is RappBridgeOutcome.Send)
         val ended = cancelled.deliverTo(requester, afterDeadline)
         assertEquals(RappTerminalReason.OPERATION_EXPIRED, (ended as RappBridgeOutcome.Terminal).reason)
-    }
-
-    @Test
-    fun aForgottenPairingSendsItsCloseInPlaceOfReady() {
-        val pairing = pairing()
-        assertEquals(RappForgetOutcome.NOTICE_PENDING, pairing.custodian.forget(pairing.custodianVault, WALL_MS))
-        assertTrue(pairing.custodian.pairing().state is RappPairState.Forgotten)
-        val (requester, custodian) = handshake(pairing)
-        custodian.enterAuthentication()
-        assertThrows(RappBindingException::class.java) {
-            custodian.sendReady(random(RANDOM_BYTE_COUNTS.sessionReadyNonce), RappTestOffers.PHONE_NAME)
-        }
-
-        val notice = custodian.deliverRevocationNotice(WALL_MS)
-        requester.enterAuthentication()
-        val echo = RappBridgeOutcome.from(requester.receiveReady(notice, NOW, RappTestOffers.COMPUTER_NAME))
-        val echoed = (echo as RappBridgeOutcome.Send).close as RappSentClose.Echo
-        assertEquals(RappCloseReason.PAIRING_REVOKED, echoed.reason)
-        assertEquals(RappRequesterSessionEnd.REVOKED, echoed.end)
-
-        val acknowledged = RappBridgeOutcome.from(custodian.receiveCloseEcho(echo.frame, NOW))
-        assertEquals(RappCloseReason.PAIRING_REVOKED, (acknowledged as RappBridgeOutcome.CloseAcknowledged).reason)
     }
 
     @Test

@@ -151,10 +151,6 @@ internal class RappPairingModel(
                 }
             }
         }
-        // A pairing that idle expiry forgot leaves the list (RAPP v26.11.2 section 4.6 item 5).
-        app?.rappProxyDispatcher?.pairingsExpired?.let { expired ->
-            scope.launch { expired.collect { pairedDevices = catalog.listPairs() } }
-        }
     }
 
     fun setRemoteAccessEnabled(enabled: Boolean) {
@@ -604,11 +600,9 @@ internal class RappPairingModel(
     }
 
     /**
-     * Forgets one pairing (section 4.6); it leaves the list of paired
-     * devices at once. An open session to it is closed with
-     * `pairing_revoked` and the record destroyed once the computer's echo
-     * arrived or the wait for it passed; otherwise the record keeps its key
-     * only to deliver that close on the next session.
+     * Forgets one pairing: closes an open session with a best-effort
+     * `pairing_revoked` close, destroys the stored record at once, and
+     * removes the pairing from the catalog.
      */
     private fun forgetPairing(pairIdHex: String) {
         val vault = vault()
@@ -616,23 +610,10 @@ internal class RappPairingModel(
             activeConnectedPeer = null
         }
         val pairId = RappPairId.fromKey(pairIdHex)
-        when {
-            pairId == null -> {
-                catalog.removePair(pairIdHex)
-            }
-
-            app?.rappProxyDispatcher?.closePairingRevoked(pairId) == true -> {
-                catalog.removePair(pairIdHex)
-            }
-
-            RappPairRevocation.forget(pairId, vault) -> {
-                catalog.markForgotten(pairIdHex, System.currentTimeMillis())
-            }
-
-            else -> {
-                catalog.removePair(pairIdHex)
-            }
+        if (pairId != null && app?.rappProxyDispatcher?.closePairingRevoked(pairId) != true) {
+            RappPairRevocation.revoke(pairId, vault)
         }
+        catalog.removePair(pairIdHex)
     }
 
     fun reset() {

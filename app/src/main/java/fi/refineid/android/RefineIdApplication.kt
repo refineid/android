@@ -206,7 +206,6 @@ class RefineIdApplication : Application() {
         }
         readerController.start()
         rappProxyDispatcher = createRappProxyDispatcher(primedStore)
-        rappProxyDispatcher.startIdleExpiry(rappVault)
         // Either reader's card arriving or leaving, and the USB reader's
         // attachment or detachment, are reported on the open RAPP session
         // (RAPP v26.11.2 section 8.4 item 1).
@@ -224,9 +223,8 @@ class RefineIdApplication : Application() {
             fi.refineid.android.rapp
                 .RappSettings(this)
                 .isCardRemoteAccessEnabled
-        // Forgotten pairings are served too, until their close reaches the
-        // peer (RAPP v26.11.2 section 4.6 item 2). Only a phone with NFC
-        // serves; a tablet is a computer and uses its pairing as one.
+        // Only a phone with NFC serves; a tablet is a computer and uses its
+        // pairing as one.
         val served =
             fi.refineid.android.rapp.RappStoredPairs
                 .served(rappPairCatalog, rappVault)

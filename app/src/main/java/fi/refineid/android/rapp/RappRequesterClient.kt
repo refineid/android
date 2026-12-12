@@ -40,10 +40,8 @@ import java.util.concurrent.atomic.AtomicBoolean
  * acknowledged (section 7.1 item 7): a received one is echoed, and this
  * device's own waits for the custodian's echo within its bound.
  *
- * One client dials once: [open] browses and runs the handshake, [close]
- * ends the session, and [deliverRevocationNotice] delivers a forgotten
- * pairing's close instead of a session, once per appearance of its
- * custodian (section 4.6 item 6). The [Listener] hears the card's
+ * One client dials once: [open] browses and runs the handshake, and [close]
+ * ends the session. The [Listener] hears the card's
  * reports, the custodian's name, and how the session ended (section 4.5
  * item 6).
  */
@@ -211,17 +209,7 @@ internal class RappRequesterClient(
     val isOpen: Boolean
         get() = phase == Phase.ESTABLISHED && operation != null
 
-    /**
-     * Whether the echo of this device's own close arrived (section 7.1
-     * item 7): a `session.close` that crossed the local one counts, since
-     * it acknowledges it. The driver reads it after [close] to tell a
-     * delivered revoking close from one the backlog must keep.
-     */
-    @Volatile
-    var closeEchoReceived = false
-        private set
-
-    /** Whether the record may open a session: active, never forgotten. */
+    /** Whether the record may open a session: confirmed and active. */
     private fun isDialable(): Boolean =
         try {
             pairRecord.pairing().state == RappPairState.Active
@@ -375,41 +363,6 @@ internal class RappRequesterClient(
             tearDown()
         }
     }
-
-    /**
-     * Dials once to deliver a forgotten pairing's close as the session's
-     * first message and waits for the custodian's echo (section 4.6 item
-     * 6, section 7.1 item 7), within [timeoutMs]. The record is destroyed
-     * only on the echo; without it the pairing stays in the revocation
-     * backlog until its custodian next appears or its idle expiry passes
-     * (section 4.6 item 3). True when the echo arrived. Nothing is sent
-     * or destroyed for a record that is not forgotten.
-     */
-    suspend fun deliverRevocationNotice(
-        timeoutMs: Long,
-        directEndpoint: RappDialCandidates.Endpoint? = null,
-    ): Boolean {
-        val pairId =
-            try {
-                pairRecord.pairing().id
-            } catch (_: Exception) {
-                return false
-            }
-        if (!isForgotten()) return false
-        val echoed =
-            withTimeoutOrNull(timeoutMs) {
-                RevocationAttempt(directEndpoint).run()
-            } == true
-        if (echoed) RappPairRevocation.revoke(pairId, pairRecord, vault)
-        return echoed
-    }
-
-    private fun isForgotten(): Boolean =
-        try {
-            pairRecord.pairing().state is RappPairState.Forgotten
-        } catch (_: Exception) {
-            false
-        }
 
     /** Shuts the session down without a close, as after the pairing ended. */
     fun shutdown() {
@@ -623,7 +576,6 @@ internal class RappRequesterClient(
             is RappBridgeOutcome.CloseAcknowledged -> {
                 // A crossing close is acted on as the reason it carries
                 // says; a plain echo completes the local close.
-                closeEchoReceived = true
                 if (outcome.end != null) reportEnd(outcome.end, crossing = true)
                 liveOperation?.result?.complete(null)
                 closeResult?.complete(outcome.end)
@@ -658,9 +610,6 @@ internal class RappRequesterClient(
 
             is RappBridgeOutcome.Closed -> {
                 liveOperation?.result?.complete(null)
-                // A close that crossed the local one arrives as its echo,
-                // whatever its reason (section 7.1 item 7).
-                if (closing.get()) closeEchoReceived = true
                 if (phase == Phase.ESTABLISHED) {
                     reportEnd(outcome.end ?: RappRequesterSessionEnd.LOSS)
                 } else {
@@ -785,74 +734,6 @@ internal class RappRequesterClient(
         session = null
         browser?.close()
         browser = null
-    }
-
-    /**
-     * One revocation attempt: the routing preamble, `Noise_KK`, and the
-     * forgotten pairing's close as the session's only message, with the
-     * wait for the custodian's echo left to the caller's bound.
-     */
-    private inner class RevocationAttempt(
-        private val directEndpoint: RappDialCandidates.Endpoint?,
-    ) {
-        private val echoed = CompletableDeferred<Boolean>()
-        private var browser: StreamRelayBrowser? = null
-        private var session: RappSessionBridge? = null
-        private var handshakeDone = false
-
-        suspend fun run(): Boolean {
-            val relay =
-                StreamRelayBrowser(context, scope, StreamRendezvousName.MODE_SESSION, rank = ::rank) { event ->
-                    try {
-                        handle(event)
-                    } catch (e: Exception) {
-                        trace("revocation attempt failed", e)
-                        echoed.complete(false)
-                    }
-                }
-            browser = relay
-            if (directEndpoint == null) relay.start() else relay.dialDirect(directEndpoint.host, directEndpoint.port)
-            return try {
-                echoed.await()
-            } finally {
-                session?.close()
-                session = null
-                relay.close()
-                browser = null
-            }
-        }
-
-        private fun handle(event: StreamRelayEvent) {
-            when (event) {
-                is StreamRelayEvent.Connected -> {
-                    val relay = checkNotNull(browser)
-                    relay.send(pairRecord.sessionPreamble(rappStreamProfileName()))
-                    val opened = RappSessionBridge.beginRequester(pairRecord, vault, rappStreamProfileName())
-                    session = opened
-                    relay.send(opened.writeHandshakeFrame())
-                }
-
-                is StreamRelayEvent.Frame -> {
-                    val opened = checkNotNull(session)
-                    if (!handshakeDone) {
-                        opened.readHandshakeFrame(event.data)
-                        check(opened.handshakeComplete())
-                        opened.enterAuthentication()
-                        handshakeDone = true
-                        checkNotNull(browser).send(opened.deliverRevocationNotice(RappClock.wallMs()))
-                    } else {
-                        val outcome = RappBridgeOutcome.from(opened.receiveCloseEcho(event.data, monotonicMs()))
-                        if (outcome is RappBridgeOutcome.CloseAcknowledged) {
-                            echoed.complete(true)
-                        }
-                    }
-                }
-
-                is StreamRelayEvent.Disconnected, is StreamRelayEvent.Error -> {
-                    echoed.complete(false)
-                }
-            }
-        }
     }
 
     /**

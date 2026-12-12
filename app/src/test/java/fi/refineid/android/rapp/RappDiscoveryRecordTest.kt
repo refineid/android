@@ -8,12 +8,9 @@ import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import uniffi.refineid_rapp.RappAnnouncementCandidate
-import uniffi.refineid_rapp.RappForgetOutcome
 import uniffi.refineid_rapp.RappPairRecord
-import uniffi.refineid_rapp.RappPairVault
 import uniffi.refineid_rapp.rappSessionRecord
 import uniffi.refineid_rapp.rappWithdrawnRecord
-import java.util.concurrent.ConcurrentHashMap
 
 /**
  * Session and withdrawn records are built and matched by the core from the
@@ -27,7 +24,6 @@ class RappDiscoveryRecordTest {
         const val MAX_SESSION_HINTS = 4
         const val WITHDRAWN_ENTRIES = 8
         const val INSTANCE = "refineid-7f2a1c84"
-        const val MILLIS_PER_SECOND = 1_000UL
         val PROFILES = listOf("fi.refineid.card-status")
     }
 
@@ -48,40 +44,6 @@ class RappDiscoveryRecordTest {
             ),
         )
 
-    /** A pair vault in memory, enough for the core to forget a record through. */
-    private class MemoryPairVault : RappPairVault {
-        private val pairs = ConcurrentHashMap<String, ByteArray>()
-        private val revoked = ConcurrentHashMap<String, ULong>()
-
-        private fun hex(bytes: ByteArray) = bytes.joinToString("") { "%02x".format(it) }
-
-        override fun insertDeviceOnly(
-            pairId: ByteArray,
-            record: ByteArray,
-        ) {
-            pairs[hex(pairId)] = record.copyOf()
-        }
-
-        override fun replaceDeviceOnly(
-            pairId: ByteArray,
-            record: ByteArray,
-        ) {
-            pairs[hex(pairId)] = record.copyOf()
-        }
-
-        override fun loadDeviceOnly(pairId: ByteArray): ByteArray? = pairs[hex(pairId)]?.copyOf()
-
-        override fun revokeDeviceOnly(
-            pairId: ByteArray,
-            revokedAtMs: ULong,
-        ) {
-            pairs.remove(hex(pairId))
-            revoked[hex(pairId)] = revokedAtMs
-        }
-
-        override fun isRevoked(pairId: ByteArray): Boolean = revoked.containsKey(hex(pairId))
-    }
-
     @Test
     fun aSessionRecordNamesItsOwnPairingOnly() {
         val (requester, custodian) = RappTestOffers.pairRecords(PROFILES, NOW)
@@ -91,16 +53,6 @@ class RappDiscoveryRecordTest {
         assertTrue(StreamRendezvousName.hasHints(record))
         assertTrue(requester.matchesDiscoveryRecord(StreamRendezvousName.entries(record), NOW_SECONDS))
         assertFalse(otherRequester.matchesDiscoveryRecord(StreamRendezvousName.entries(record), NOW_SECONDS))
-    }
-
-    @Test
-    fun aForgottenPairingKeepsBeingAnnouncedUntilItsCloseIsDelivered() {
-        val (requester, custodian) = RappTestOffers.pairRecords(PROFILES, NOW)
-        val vault = MemoryPairVault()
-        custodian.persistDeviceOnly(vault)
-        assertEquals(RappForgetOutcome.NOTICE_PENDING, custodian.forget(vault, NOW_SECONDS * MILLIS_PER_SECOND))
-        val record = resolved(sessionRecord(listOf(custodian)))
-        assertTrue(requester.matchesDiscoveryRecord(StreamRendezvousName.entries(record), NOW_SECONDS))
     }
 
     @Test

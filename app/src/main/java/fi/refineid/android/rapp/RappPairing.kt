@@ -45,22 +45,13 @@ internal class RappPairId private constructor(
     }
 }
 
-/** Where a stored pairing stands (RAPP v26.11.2 sections 4.3 and 4.6). */
+/** Where a stored pairing stands (RAPP section 4.3). */
 internal sealed interface RappPairState {
     /** Stored before the peer confirmed storing its own; it serves nothing (section 4.3 item 4). */
     data object Unconfirmed : RappPairState
 
     /** Confirmed by both endpoints and serving. */
     data object Active : RappPairState
-
-    /**
-     * The local user forgot it at [atMs], milliseconds since the Unix epoch;
-     * it serves nothing and waits to deliver the `pairing_revoked` close
-     * (section 4.6 item 2).
-     */
-    class Forgotten(
-        val atMs: Long,
-    ) : RappPairState
 }
 
 /** A stored pairing as this app consults it: its identifier, this phone's role, and its state. */
@@ -71,26 +62,14 @@ internal class RappPairing private constructor(
 ) {
     companion object {
         /**
-         * The pairing [metadata] describes. Fails on a malformed identifier,
-         * or on an unconfirmed record marked forgotten, which the core never
-         * produces.
+         * The pairing [metadata] describes. Fails on a malformed identifier.
          */
         fun of(metadata: RappPairMetadata): RappPairing {
-            val forgottenAtMs = metadata.forgottenAtMs
             val state =
-                when {
-                    !metadata.storageConfirmed -> {
-                        check(forgottenAtMs == null)
-                        RappPairState.Unconfirmed
-                    }
-
-                    forgottenAtMs != null -> {
-                        RappPairState.Forgotten(forgottenAtMs.toLong())
-                    }
-
-                    else -> {
-                        RappPairState.Active
-                    }
+                if (metadata.storageConfirmed) {
+                    RappPairState.Active
+                } else {
+                    RappPairState.Unconfirmed
                 }
             return RappPairing(checkNotNull(RappPairId.fromWire(metadata.pairId)), metadata.role, state)
         }

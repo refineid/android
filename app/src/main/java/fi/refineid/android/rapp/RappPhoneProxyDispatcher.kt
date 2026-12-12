@@ -35,7 +35,6 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -49,7 +48,6 @@ import uniffi.refineid_rapp.RappCloseReason
 import uniffi.refineid_rapp.RappEndpointRole
 import uniffi.refineid_rapp.RappOperationBridge
 import uniffi.refineid_rapp.RappPairRecord
-import uniffi.refineid_rapp.RappPairVault
 import uniffi.refineid_rapp.RappPreAuthenticationLimiter
 import uniffi.refineid_rapp.RappProgressEvent
 import uniffi.refineid_rapp.RappSessionBridge
@@ -105,7 +103,6 @@ internal class RappPhoneProxyDispatcher(
     private var sessionRouting: RappSessionRouting? = null
     private var withdrawalJob: Job? = null
     private var hintRefreshJob: Job? = null
-    private var idleExpiryJob: Job? = null
     private var vault: AndroidRappVault? = null
     private val catalog = RappPairCatalog(context)
     private val dialGate = RappSessionDialGate(RappPreAuthenticationLimiter())
@@ -189,11 +186,6 @@ internal class RappPhoneProxyDispatcher(
 
     private val _connectedPeer = MutableStateFlow<PairedPeer?>(null)
     val connectedPeer: StateFlow<PairedPeer?> = _connectedPeer.asStateFlow()
-
-    private val _pairingsExpired = MutableStateFlow(0)
-
-    /** How many pairings idle expiry forgot while this process ran; the list of paired computers follows it. */
-    val pairingsExpired: StateFlow<Int> = _pairingsExpired.asStateFlow()
 
     val isListening: Boolean
         get() = activeListener != null
@@ -308,9 +300,8 @@ internal class RappPhoneProxyDispatcher(
         listener.start(instance, sessionAttributes(vault))
         RappCustodianService.ensureRunning(context)
         hintRefreshJob?.cancel()
-        // Each hint window rebuilds the served set, which also destroys a
-        // forgotten record past its notice window (RAPP v26.11.2 section 4.6
-        // item 3); the listener stops once nothing is left to serve.
+        // Each hint window rebuilds the served set and rotates hints; the
+        // listener stops once nothing is left to serve.
         hintRefreshJob =
             scope.launch {
                 while (isActive && activeListener === listener) {
@@ -331,8 +322,7 @@ internal class RappPhoneProxyDispatcher(
 
     /**
      * The pairings changed: the session record is republished, or the
-     * listener stops once no custodian pairing is left to serve, forgotten
-     * ones that still owe their `pairing_revoked` close included.
+     * listener stops once no custodian pairing is left to serve.
      */
     fun pairingsChanged() {
         val vlt = vault ?: return
@@ -345,9 +335,7 @@ internal class RappPhoneProxyDispatcher(
     /**
      * Session-mode TXT attributes carrying the current rotating discovery
      * hints of the most recently used custodian pairings (discovery
-     * hierarchy section 4.3), forgotten ones included: their peers keep
-     * dialing until the close reaches them (RAPP v26.11.2 section 4.6 item
-     * 2).
+     * hierarchy section 4.3).
      */
     private fun sessionAttributes(vault: AndroidRappVault): Map<String, String> {
         val now = StreamRendezvousName.nowUnixSeconds().toULong()
@@ -378,14 +366,11 @@ internal class RappPhoneProxyDispatcher(
         }
 
     /**
-     * Ends the session to [pairId] because the local user forgot the pairing
-     * (RAPP v26.11.2 section 4.6 item 1). Returns true when the session was
-     * established and carried the `pairing_revoked` close: this dispatcher
-     * then destroys the record once the requester's echo arrived or the wait
-     * for it passed (section 4.6 item 3, section 7.1 item 7), and the caller
-     * only takes the pairing off the list. False when no session to the
-     * pairing was open; a session still in its handshake is dropped, and the
-     * next one delivers the close.
+     * Ends the session to [pairId] because the local user forgot the pairing.
+     * Returns true when an established session carried the best-effort
+     * `pairing_revoked` close and the record was destroyed; false when no
+     * established session to the pairing was open (a session still in its
+     * handshake is dropped).
      */
     fun closePairingRevoked(pairId: RappPairId): Boolean {
         synchronized(sessionLock) {
@@ -396,20 +381,13 @@ internal class RappPhoneProxyDispatcher(
                 dropConnection()
                 return false
             }
-            // The pairing is revoked once the close ends, so the session's end records no time for it.
             routed = null
-            val ended = closeOwn(bridge, RappCloseReason.PAIRING_REVOKED)
+            closeOwn(bridge, RappCloseReason.PAIRING_REVOKED)
             val vlt = vault
-            if (ended == null || vlt == null) {
+            if (vlt != null) {
+                RappPairRevocation.revoke(pair.pairing.id, pair.record, vlt)
+            } else {
                 pair.record.close()
-                return false
-            }
-            scope.launch {
-                ended.await()
-                synchronized(sessionLock) {
-                    RappPairRevocation.revoke(pair.pairing.id, pair.record, vlt)
-                    pairingsChanged()
-                }
             }
             return true
         }
@@ -428,41 +406,6 @@ internal class RappPhoneProxyDispatcher(
     ): CompletableDeferred<Unit>? {
         val outcome = act(bridge) { it.closeWithReason(reason) }
         return if ((outcome as? RappBridgeOutcome.Send)?.close is RappSentClose.Own) closing else null
-    }
-
-    /**
-     * Sweeps the pairings for idle expiry every
-     * [RappIdleExpiry.SWEEP_INTERVAL_MS] until this dispatcher closes,
-     * whether or not the phone serves (RAPP v26.11.2 section 4.6 item 5);
-     * the start's sweep is [RappStoredPairs.cleanAtStartup]'s.
-     */
-    fun startIdleExpiry(vault: RappPairVault) {
-        synchronized(sessionLock) {
-            if (isClosed || idleExpiryJob != null) return
-            idleExpiryJob =
-                scope.launch {
-                    while (isActive) {
-                        delay(RappIdleExpiry.SWEEP_INTERVAL_MS)
-                        sweepIdlePairings(vault)
-                    }
-                }
-        }
-    }
-
-    /**
-     * Sweeps every pairing for idle expiry under the session lock, so the
-     * session cannot come up or end meanwhile: the pairing of an established
-     * session is recorded, never expired, and one whose session is coming
-     * up is left for the next sweep. A pairing that expired leaves the list
-     * of paired computers and nothing else shows it.
-     */
-    private fun sweepIdlePairings(vault: RappPairVault) {
-        synchronized(sessionLock) {
-            if (isClosed) return
-            val session = routed?.let { RappOpenSession(it.pairing.id, established = operationBridge != null) }
-            val expired = RappIdleExpiry.sweep(catalog, vault, RappClock.wallMs(), session)
-            if (expired.isNotEmpty()) _pairingsExpired.update { it + expired.size }
-        }
     }
 
     /**
@@ -775,29 +718,9 @@ internal class RappPhoneProxyDispatcher(
         val session = sessionBridge
         val pair = routed
         when {
-            session != null && closing != null -> revocationEcho(session, data)
             session == null || pair == null -> dropConnection()
-            else -> handshake(vault, session, pair, data)
+            else -> handshake(session, pair, data)
         }
-    }
-
-    /**
-     * One frame after a forgotten pairing's `pairing_revoked` close went out
-     * as its session's only message: the requester's echo, or a close that
-     * crossed it, ends the session; anything else is ignored while the wait
-     * lasts (section 7.1 item 7).
-     */
-    private fun revocationEcho(
-        session: RappSessionBridge,
-        data: ByteArray,
-    ) {
-        val outcome =
-            try {
-                RappBridgeOutcome.from(session.receiveCloseEcho(data, RappClock.monotonicMs()))
-            } catch (_: Exception) {
-                null
-            }
-        if (outcome != RappBridgeOutcome.Idle) dropConnection()
     }
 
     /**
@@ -944,12 +867,10 @@ internal class RappPhoneProxyDispatcher(
 
     /**
      * Answers the requester's `Noise_KK` message and opens the session with
-     * `session.ready` (section 6.3, section 7.1 item 5); a forgotten pairing
-     * gets its `pairing_revoked` close instead. Any failure before
+     * `session.ready` (section 6.3, section 7.1 item 5). Any failure before
      * authentication closes the connection and changes nothing stored.
      */
     private fun handshake(
-        vault: AndroidRappVault,
         session: RappSessionBridge,
         pair: RappStoredPair,
         data: ByteArray,
@@ -959,10 +880,6 @@ internal class RappPhoneProxyDispatcher(
             send(session.writeHandshakeFrame())
             if (!session.handshakeComplete()) return
             session.enterAuthentication()
-            if (pair.pairing.state is RappPairState.Forgotten) {
-                deliverRevocationNotice(vault, session, pair)
-                return
-            }
             val nonce = ByteArray(RANDOM_BYTE_COUNTS.sessionReadyNonce.toInt()).also(SecureRandom()::nextBytes)
             try {
                 send(session.sendReady(nonce, RappLocalName.of(context).text))
@@ -970,45 +887,14 @@ internal class RappPhoneProxyDispatcher(
                 nonce.fill(ERASED)
             }
             session.enterEstablished()
-            establish(vault, session, pair)
+            establish(session, pair)
         } catch (_: Exception) {
             dropConnection(RappSessionFailureLog.HANDSHAKE_PROTOCOL_FAILURE)
         }
     }
 
-    /**
-     * The first and only message of a session to a forgotten pairing: the
-     * `pairing_revoked` close. The record's key is destroyed once the
-     * requester's echo arrived or the wait for it passed (RAPP v26.11.2
-     * section 4.6 items 2 and 3, section 7.1 item 7).
-     */
-    private fun deliverRevocationNotice(
-        vault: AndroidRappVault,
-        session: RappSessionBridge,
-        pair: RappStoredPair,
-    ) {
-        send(session.deliverRevocationNotice(RappClock.wallMs()))
-        routed = null
-        val ended = CompletableDeferred<Unit>()
-        closing = ended
-        closeEchoDeadlineJob?.cancel()
-        closeEchoDeadlineJob =
-            scope.launch {
-                delay(CLOSE_ECHO_WAIT_MS)
-                synchronized(sessionLock) { if (sessionBridge === session) dropConnection() }
-            }
-        scope.launch {
-            ended.await()
-            synchronized(sessionLock) {
-                RappPairRevocation.revoke(pair, catalog, vault)
-                pairingsChanged()
-            }
-        }
-    }
-
-    /** The session is established: its pairing's session time is recorded (section 4.6 item 5). */
+    /** The session is established. */
     private fun establish(
-        vault: RappPairVault,
         session: RappSessionBridge,
         pair: RappStoredPair,
     ) {
@@ -1020,7 +906,6 @@ internal class RappPhoneProxyDispatcher(
         cardReported = CompletableDeferred()
         reportedCard = null
         operationBridge = bridge
-        RappIdleExpiry.recordSession(pair.record, vault, RappClock.wallMs())
         startLivenessLoop(bridge)
         cardChanged()
         catalog.markUsed(pair.peer.pairIdHex, System.currentTimeMillis())
@@ -1296,10 +1181,6 @@ internal class RappPhoneProxyDispatcher(
             sessionBridge = null
             val pair = routed
             routed = null
-            val vlt = vault
-            if (bridge != null && pair != null && vlt != null) {
-                RappIdleExpiry.recordSession(pair.record, vlt, RappClock.wallMs())
-            }
             pair?.record?.close()
             cardReported = null
             reportedCard = null
@@ -2430,8 +2311,6 @@ internal class RappPhoneProxyDispatcher(
         synchronized(sessionLock) {
             isClosed = true
             RappCustodianService.stop(context)
-            idleExpiryJob?.cancel()
-            idleExpiryJob = null
             withdrawalJob?.cancel()
             withdrawalJob = null
             hintRefreshJob?.cancel()

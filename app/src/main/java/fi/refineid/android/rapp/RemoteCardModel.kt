@@ -38,10 +38,9 @@ import uniffi.refineid_rapp.RappSignatureAlgorithm
  * custodian ([RappViewOfCustodian]) dials on appearance, on a consumer's
  * ask, or within the redial window after a loss, holding one session.
  * Without one, the pairing code entry is offered; pairing another phone
- * replaces the pairing. Turning remote use off forgets the pairing into
- * the revocation backlog (section 4.6 item 6): a forgotten pairing dials
- * only when its custodian appears, sends the `pairing_revoked` close as
- * the session's first message, and is destroyed on the echo.
+ * replaces the pairing. Turning remote use off closes any open session with
+ * a best-effort `pairing_revoked` close and destroys the held pairing at
+ * once.
  *
  * The custodian is presented only through its card: the offered identity
  * while a session confirms it, nothing otherwise, never a reason. The one
@@ -148,35 +147,14 @@ internal class RemoteCardModel(
     /** The card status the session last reported, by fingerprint when present. */
     private var lastStatusFingerprint: RappCertificateFingerprint? = null
 
-    /** The forgotten pairings with a revocation dial under way, by catalogued id. */
-    private val attemptingRevocation = HashSet<String>()
-
-    /** The pairing whose revoking close the open session carries, if any, by catalogued id. */
-    private var inSessionRevocation: String? = null
-
-    /** Discovery watching for the custodians of forgotten pairings, while any wait. */
-    private var backlogDiscovery: AutoCloseable? = null
-
-    /** Appearances seen per forgotten pairing, by catalogued id. */
-    private val backlogSightings = HashMap<String, RappRequesterSightings>()
-
-    /** The instance each forgotten pairing's discovery is associated with, by catalogued id. */
-    private val backlogAssociated = HashMap<String, String?>()
-
     init {
-        scope.launch {
-            while (true) {
-                delay(RappIdleExpiry.SWEEP_INTERVAL_MS)
-                launchDriver { sweepExpiry() }
-            }
-        }
         refresh()
     }
 
     /**
      * The holder turned remote use on or off. The switch moves only here,
-     * keeps its position, and off forgets the held pairing into the
-     * revocation backlog (section 4.6 item 6).
+     * keeps its position, and off destroys the held pairing immediately
+     * (sending a best-effort `pairing_revoked` close if a session is open).
      */
     fun setRemoteUseEnabled(enabled: Boolean) {
         settings.isRequesterRemoteUseEnabled = enabled
@@ -193,15 +171,12 @@ internal class RemoteCardModel(
 
     /**
      * Reconciles with the switch and the pairing: a launch or a return to
-     * the foreground restores discovery, the revocation backlog is swept
-     * and watched, and the offer is rechecked. A search under way is left
-     * alone.
+     * the foreground restores discovery and rechecks the offer. A search
+     * under way is left alone.
      */
     fun refresh() {
         launchDriver {
             updateOfferedFlows()
-            sweepBacklog()
-            ensureBacklogDiscovery()
             if (searchJob?.isActive == true) return@launchDriver
             if (!_remoteUseEnabled.value || view != null) return@launchDriver
             val peer = newestActiveRequesterPeer()
@@ -336,7 +311,6 @@ internal class RemoteCardModel(
         lastPeerName = null
         forgetHeldPairings()
         stopDiscovery(RappCloseReason.PAIRING_REVOKED)
-        ensureBacklogDiscovery()
     }
 
     private fun cancelSearchJob() {
@@ -518,7 +492,6 @@ internal class RemoteCardModel(
                     dialJob = null
                     when (outcome) {
                         RappRequesterClient.OpenOutcome.Established -> {
-                            recordSessionTime(record)
                             feed(RappViewOfCustodian.Event.DialSucceeded)
                         }
 
@@ -588,44 +561,19 @@ internal class RemoteCardModel(
             }
     }
 
-    /** Closes the open session with [reason], or shuts it when null, recording its time. */
+    /** Closes the open session with [reason], or shuts it when null. */
     private fun closeSession(reason: RappCloseReason?) {
         val client = sessionClient ?: return
         sessionClient = null
-        pairRecord?.let(::recordSessionTime)
-        // A revoking close carries the forgotten pairing's goodbye; the
-        // key and the record go only on the custodian's echo, within one
-        // second (section 4.6 item 6). Without the echo the pairing stays
-        // in the revocation backlog for its next appearance.
-        val revoking = if (reason == RappCloseReason.PAIRING_REVOKED) heldPeer?.pairIdHex else null
-        if (revoking != null) inSessionRevocation = revoking
         scope.launch(Dispatchers.IO) {
-            var echoed = false
             try {
                 if (reason == null) {
                     client.shutdown()
                 } else {
                     client.close(reason)
-                    echoed = client.closeEchoReceived
                 }
             } finally {
                 client.shutdown()
-                if (revoking != null) {
-                    withContext(driverContext) {
-                        if (echoed) {
-                            RappPairId.fromKey(revoking)?.let { pairId ->
-                                RappPairRevocation.revoke(pairId, vault)
-                            }
-                            catalog.removePair(revoking)
-                            backlogSightings.remove(revoking)
-                            backlogAssociated.remove(revoking)
-                        } else if (reason == RappCloseReason.PAIRING_REVOKED) {
-                            catalog.markForgotten(revoking, System.currentTimeMillis())
-                            ensureBacklogDiscovery()
-                        }
-                        inSessionRevocation = null
-                    }
-                }
             }
         }
     }
@@ -673,7 +621,6 @@ internal class RemoteCardModel(
     }
 
     private fun handleSessionEnd(end: RappRequesterSessionEnd) {
-        pairRecord?.let(::recordSessionTime)
         sessionClient?.shutdown()
         sessionClient = null
         when (end) {
@@ -717,14 +664,13 @@ internal class RemoteCardModel(
         heldPeer = null
     }
 
-    /** The holder forgot the held pairings: each joins the revocation backlog with its key for the close. */
+    /** The holder forgot the held pairings: each is revoked and removed at once. */
     private fun forgetHeldPairings() {
         identity.withdraw()
         updateOfferedFlows()
         for (peer in catalog.listPairs()) {
             forgetOneRequesterPairing(peer, except = null)
         }
-        ensureBacklogDiscovery()
     }
 
     /**
@@ -741,158 +687,8 @@ internal class RemoteCardModel(
             return
         }
         if (pairId == except || !isRequesterRecord(pairId)) return
-        if (RappPairRevocation.forget(pairId, vault)) {
-            catalog.markForgotten(peer.pairIdHex, System.currentTimeMillis())
-        } else {
-            catalog.removePair(peer.pairIdHex)
-        }
-    }
-
-    /**
-     * Watches for the custodians of forgotten pairings while any wait in
-     * the revocation backlog (section 4.6 item 6). The backlog runs whether
-     * remote use is on, off or suspended, and is then the only remote
-     * activity; it offers no identity and starts no operation.
-     */
-    private fun ensureBacklogDiscovery() {
-        if (catalog.forgottenPairs().isEmpty()) {
-            backlogDiscovery?.close()
-            backlogDiscovery = null
-            return
-        }
-        if (backlogDiscovery != null) return
-        backlogDiscovery =
-            try {
-                openDiscovery(scope) { event -> launchDriver { handleBacklogDiscovery(event) } }
-            } catch (e: Exception) {
-                trace("backlog discovery failed to start", e)
-                null
-            }
-    }
-
-    /**
-     * One forgotten pairing's appearance: at most one connection per
-     * appearance, never on a timer (section 4.6 item 6). A dial already
-     * under way, or the open session carrying the close, leaves this one
-     * out.
-     */
-    private fun handleBacklogDiscovery(event: RappRequesterDiscovery.Event) {
-        when (event) {
-            is RappRequesterDiscovery.Event.Resolved -> {
-                for (peer in catalog.forgottenPairs()) {
-                    val sighting = classifyBacklogSighting(peer, event) ?: continue
-                    if (sighting is RappSighting.Appeared) {
-                        if (sighting.hintMatched || backlogAssociated[peer.pairIdHex] == null) {
-                            backlogAssociated[peer.pairIdHex] = event.instance
-                        }
-                        startBacklogDial(peer, RappDialCandidates.Endpoint(event.host, event.port))
-                    }
-                }
-            }
-
-            is RappRequesterDiscovery.Event.Lost -> {
-                for (sightings in backlogSightings.values) {
-                    sightings.lost(event.instance)
-                }
-            }
-        }
-    }
-
-    /**
-     * What the resolved service [event] means to forgotten [peer], or null
-     * when it means nothing. A withdrawn record counts only on the
-     * instance the pairing is associated with; anything else without the
-     * pairing's hint is unannounced loss and means nothing here.
-     */
-    private fun classifyBacklogSighting(
-        peer: PairedPeer,
-        event: RappRequesterDiscovery.Event.Resolved,
-    ): RappSighting? {
-        val record = loadForgottenRequesterRecord(peer) ?: return null
-        try {
-            return backlogSightings
-                .getOrPut(peer.pairIdHex) { RappRequesterSightings() }
-                .resolved(
-                    event.instance,
-                    event.attributes,
-                    backlogAssociated[peer.pairIdHex],
-                    record,
-                    System.currentTimeMillis() / MILLIS_PER_SECOND,
-                )
-        } finally {
-            record.close()
-        }
-    }
-
-    /** Dials the forgotten pairing once at [endpoint], destroying it only on the custodian's echo. */
-    private fun startBacklogDial(
-        peer: PairedPeer,
-        endpoint: RappDialCandidates.Endpoint,
-    ) {
-        if (peer.pairIdHex == inSessionRevocation || !attemptingRevocation.add(peer.pairIdHex)) return
-        val record = loadForgottenRequesterRecord(peer)
-        if (record == null) {
-            attemptingRevocation.remove(peer.pairIdHex)
-            ensureBacklogDiscovery()
-            return
-        }
-        scope.launch(Dispatchers.IO) {
-            var echoed = false
-            try {
-                echoed =
-                    RappRequesterClient(context, scope, record, vault, sessionListener, localName = localName)
-                        .deliverRevocationNotice(DIAL_ATTEMPT_MS, directDialEndpoint ?: endpoint)
-            } catch (_: Exception) {
-                echoed = false
-            } finally {
-                record.close()
-                withContext(driverContext) {
-                    attemptingRevocation.remove(peer.pairIdHex)
-                    if (echoed) {
-                        RappPairId.fromKey(peer.pairIdHex)?.let { pairId ->
-                            RappPairRevocation.revoke(pairId, vault)
-                        }
-                        catalog.removePair(peer.pairIdHex)
-                        backlogSightings.remove(peer.pairIdHex)
-                        backlogAssociated.remove(peer.pairIdHex)
-                    }
-                    ensureBacklogDiscovery()
-                }
-            }
-        }
-    }
-
-    /**
-     * The record of [peer] when this device is its forgotten requester;
-     * null otherwise. A pairing listed forgotten whose record is gone
-     * leaves the list; anything else, the custodian's own notices among
-     * it, is left alone.
-     */
-    private fun loadForgottenRequesterRecord(peer: PairedPeer): RappPairRecord? {
-        val pairId =
-            RappPairId.fromKey(peer.pairIdHex) ?: run {
-                catalog.removePair(peer.pairIdHex)
-                return null
-            }
-        val record =
-            try {
-                RappPairRecord.loadFromVault(pairId.toWire(), vault)
-            } catch (_: RappBindingException) {
-                catalog.removePair(peer.pairIdHex)
-                return null
-            }
-        val forgottenRequester =
-            try {
-                val pairing = record.pairing()
-                pairing.role == RappEndpointRole.REQUESTER && pairing.state is RappPairState.Forgotten
-            } catch (_: Exception) {
-                false
-            }
-        if (!forgottenRequester) {
-            record.close()
-            return null
-        }
-        return record
+        RappPairRevocation.revoke(pairId, vault)
+        catalog.removePair(peer.pairIdHex)
     }
 
     private fun startSearch(code: String) {
@@ -937,59 +733,12 @@ internal class RemoteCardModel(
         }
     }
 
-    /** A stored pairing replaces the ones held: each forgotten one joins the revocation backlog. */
+    /** A stored pairing replaces the ones held: each replaced one is revoked immediately. */
     private fun forgetPreviousPairings(except: RappPairId) {
         identity.withdraw()
         updateOfferedFlows()
         for (peer in catalog.listPairs()) {
             forgetOneRequesterPairing(peer, except)
-        }
-        ensureBacklogDiscovery()
-    }
-
-    /**
-     * Destroys the forgotten pairings whose idle expiry passed without
-     * their custodian echoing the close: 30 days after their latest
-     * established session (section 4.6 item 3). Nothing is sent.
-     */
-    private fun sweepBacklog() {
-        val nowMs = System.currentTimeMillis().toULong()
-        for (peer in catalog.forgottenPairs()) {
-            val pairId = RappPairId.fromKey(peer.pairIdHex) ?: continue
-            val expired =
-                try {
-                    RappPairRecord.loadFromVault(pairId.toWire(), vault).use { record ->
-                        record.revocationNoticeExpired(nowMs)
-                    }
-                } catch (_: Exception) {
-                    false
-                }
-            if (expired) {
-                RappPairRevocation.revoke(pairId, vault)
-                catalog.removePair(peer.pairIdHex)
-                backlogSightings.remove(peer.pairIdHex)
-                backlogAssociated.remove(peer.pairIdHex)
-            }
-        }
-        ensureBacklogDiscovery()
-    }
-
-    private fun sweepExpiry() {
-        sweepBacklog()
-        val peer = newestActiveRequesterPeer() ?: return
-        val pairId = RappPairId.fromKey(peer.pairIdHex) ?: return
-        val session =
-            when (view?.state) {
-                RappViewOfCustodian.State.CONNECTED -> RappOpenSession(pairId, established = true)
-                RappViewOfCustodian.State.CONNECTING -> RappOpenSession(pairId, established = false)
-                else -> null
-            }
-        val expired =
-            RappIdleExpiry.sweepRequester(catalog, vault, System.currentTimeMillis().toULong(), session)
-        if (expired.contains(pairId)) {
-            lastPeerName = null
-            stopDiscovery(null)
-            _searchPhase.value = SearchPhase.Entry
         }
     }
 
@@ -1087,14 +836,6 @@ internal class RemoteCardModel(
             }
         if (!requester) record.close()
         return record.takeIf { requester }
-    }
-
-    /** Records that the held pairing carried a session now. */
-    private fun recordSessionTime(record: RappPairRecord) {
-        try {
-            RappIdleExpiry.recordSession(record, vault, System.currentTimeMillis().toULong())
-        } catch (_: Exception) {
-        }
     }
 
     private fun monotonicMs(): Long = RappClock.monotonicMs().toLong()

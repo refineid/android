@@ -19,7 +19,6 @@ class RappPairingTest {
         const val SHORT_TEXT = "short"
         const val NOT_HEX = "not hexadecimal"
         const val CREATED_AT_MS = 1_700_000_000_000UL
-        const val FORGOTTEN_AT_MS = 1_700_000_100_000UL
         val PROFILES = listOf("fi.refineid.authentication")
     }
 
@@ -27,7 +26,6 @@ class RappPairingTest {
 
     private fun metadata(
         confirmed: Boolean,
-        forgottenAtMs: ULong?,
         pairId: ByteArray = wire,
     ) = RappPairMetadata(
         pairId = pairId,
@@ -35,8 +33,6 @@ class RappPairingTest {
         profiles = PROFILES,
         createdAtMs = CREATED_AT_MS,
         storageConfirmed = confirmed,
-        forgottenAtMs = forgottenAtMs,
-        lastSessionAtMs = null,
         peerDisplayName = RappTestOffers.COMPUTER_NAME,
     )
 
@@ -59,19 +55,14 @@ class RappPairingTest {
 
     @Test
     fun theMetadataNamesOneState() {
-        assertSame(RappPairState.Active, RappPairing.of(metadata(confirmed = true, forgottenAtMs = null)).state)
-        assertSame(RappPairState.Unconfirmed, RappPairing.of(metadata(confirmed = false, forgottenAtMs = null)).state)
-        val forgotten = RappPairing.of(metadata(confirmed = true, forgottenAtMs = FORGOTTEN_AT_MS)).state
-        assertEquals(FORGOTTEN_AT_MS.toLong(), (forgotten as RappPairState.Forgotten).atMs)
+        assertSame(RappPairState.Active, RappPairing.of(metadata(confirmed = true)).state)
+        assertSame(RappPairState.Unconfirmed, RappPairing.of(metadata(confirmed = false)).state)
     }
 
     @Test
     fun metadataTheCoreNeverProducesIsRefused() {
         assertThrows(IllegalStateException::class.java) {
-            RappPairing.of(metadata(confirmed = false, forgottenAtMs = FORGOTTEN_AT_MS))
-        }
-        assertThrows(IllegalStateException::class.java) {
-            RappPairing.of(metadata(confirmed = true, forgottenAtMs = null, pairId = SHORT_TEXT.encodeToByteArray()))
+            RappPairing.of(metadata(confirmed = true, pairId = SHORT_TEXT.encodeToByteArray()))
         }
     }
 }

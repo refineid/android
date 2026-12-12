@@ -19,48 +19,34 @@ internal class RappStoredPair(
  *
  * A record in a format the core does not decode, or one the vault no longer
  * holds, is removed from the catalog and the vault, so its device pairs
- * again. A record stored before its peer confirmed storage (RAPP v26.11.2
- * section 4.3 item 4) is revoked. A forgotten record whose revocation
- * notice window passed (section 4.6 item 3) is revoked too, by every load:
- * the start, each routed connection, each discovery-hint window and each
- * change of the pairings rebuild the served set, so a record past its
- * window neither routes nor stays announced. A storage failure removes
- * nothing. The start also sweeps every pairing for idle expiry
- * ([RappIdleExpiry]).
+ * again. A record stored before its peer confirmed storage (RAPP section 4.3
+ * item 4) is revoked. A storage failure removes nothing.
  */
 internal object RappStoredPairs {
     /**
-     * Every pairing this phone routes and announces, most recently used
-     * first: the active ones and the forgotten ones whose records still wait
-     * to deliver the `pairing_revoked` close on their next session (section
-     * 4.6 item 2), judged at [wallMs], milliseconds since the Unix epoch.
+     * Every active pairing this phone routes and announces, most recently
+     * used first.
      */
     fun served(
         catalog: RappPairCatalog,
         vault: RappPairVault,
-        wallMs: () -> ULong = RappClock::wallMs,
     ): List<RappStoredPair> =
         catalog
             .allPairs()
             .sortedByDescending { it.lastUsedMs }
-            .mapNotNull { peer -> loadOne(peer, catalog, vault, wallMs) }
+            .mapNotNull { peer -> loadOne(peer, catalog, vault) }
 
     /**
      * Removes every catalogued pairing whose record the core no longer
-     * decodes, revokes catalogued records left unconfirmed or past their
-     * notice window, sweeps the others for idle expiry with no session open
-     * (section 4.6 item 5), and revokes every vault record no catalogue
-     * entry names: a ceremony interrupted after it stored its record leaves
-     * one behind (section 4.3 item 4). A requester's forgotten pairings
-     * stay in the revocation backlog across the restart (section 4.6 item
-     * 6); only ones past their idle expiry go, through the served set.
+     * decodes, revokes catalogued records left unconfirmed, and revokes every
+     * vault record no catalogue entry names: a ceremony interrupted after it
+     * stored its record leaves one behind (section 4.3 item 4).
      */
     fun cleanAtStartup(
         catalog: RappPairCatalog,
         vault: AndroidRappVault,
     ) {
-        RappIdleExpiry.sweep(catalog, vault, RappClock.wallMs(), session = null)
-        RappIdleExpiry.sweepRequester(catalog, vault, RappClock.wallMs(), session = null)
+        served(catalog, vault).forEach { it.record.close() }
         val catalogued = catalog.allPairs().map { it.pairIdHex }
         for (pairIdHex in orphanPairIds(vault.storedPairIds, catalogued)) {
             val pairId = RappPairId.fromKey(pairIdHex) ?: continue
@@ -81,7 +67,6 @@ internal object RappStoredPairs {
         peer: PairedPeer,
         catalog: RappPairCatalog,
         vault: RappPairVault,
-        wallMs: () -> ULong,
     ): RappStoredPair? {
         val pairId = RappPairId.fromKey(peer.pairIdHex)
         if (pairId == null) {
@@ -109,20 +94,10 @@ internal object RappStoredPairs {
                 record.close()
                 return null
             }
-        val expired =
-            try {
-                record.revocationNoticeExpired(wallMs())
-            } catch (_: RappBindingException) {
-                false
-            }
-        val state = pairing.state
-        if (state == RappPairState.Unconfirmed || expired) {
+        if (pairing.state == RappPairState.Unconfirmed) {
             RappPairRevocation.revoke(pairing.id, record, vault)
             catalog.removePair(peer.pairIdHex)
             return null
-        }
-        if (state is RappPairState.Forgotten && peer.forgottenAtMs == null) {
-            catalog.markForgotten(peer.pairIdHex, state.atMs)
         }
         return RappStoredPair(peer, record, pairing)
     }

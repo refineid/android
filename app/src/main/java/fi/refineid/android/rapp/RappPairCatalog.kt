@@ -15,12 +15,6 @@ internal data class PairedPeer(
     val holderName: String? = null,
     val certificateDerBase64: String? = null,
     val lastUsedMs: Long = createdAtMs,
-    /**
-     * When the local user forgot the pairing while no session to its peer
-     * was open; the record then only waits to deliver the `pairing_revoked`
-     * close (RAPP v26.11.2 section 4.6 item 2).
-     */
-    val forgottenAtMs: Long? = null,
 )
 
 /** Persists authenticated RAPP paired devices locally on Android. */
@@ -35,13 +29,10 @@ internal class RappPairCatalog(
         private const val KEY_PAIRS = "paired_devices"
     }
 
-    /** The pairings the user has not forgotten. */
-    fun listPairs(): List<PairedPeer> = allPairs().filter { it.forgottenAtMs == null }
+    /** All catalogued pairings. */
+    fun listPairs(): List<PairedPeer> = allPairs()
 
-    /** The pairings the user forgot whose records still wait to deliver the close. */
-    fun forgottenPairs(): List<PairedPeer> = allPairs().filter { it.forgottenAtMs != null }
-
-    /** Every catalogued pairing, forgotten or not. */
+    /** Every catalogued pairing. */
     fun allPairs(): List<PairedPeer> {
         val raw = prefs.getString(KEY_PAIRS, null) ?: return emptyList()
         val result = mutableListOf<PairedPeer>()
@@ -58,7 +49,6 @@ internal class RappPairCatalog(
                         holderName = obj.optString("holderName").takeIf { it.isNotBlank() },
                         certificateDerBase64 = obj.optString("certificateDerBase64").takeIf { it.isNotBlank() },
                         lastUsedMs = obj.optLong("lastUsedMs", obj.getLong("createdAtMs")),
-                        forgottenAtMs = if (obj.has("forgottenAtMs")) obj.getLong("forgottenAtMs") else null,
                     ),
                 )
             }
@@ -114,12 +104,6 @@ internal class RappPairCatalog(
         nowMs: Long,
     ) = update(pairIdHex) { it.copy(lastUsedMs = nowMs) }
 
-    /** Records that the user forgot [pairIdHex] at [atMs] while its record waits to deliver the close. */
-    fun markForgotten(
-        pairIdHex: String,
-        atMs: Long,
-    ) = update(pairIdHex) { it.copy(forgottenAtMs = atMs) }
-
     fun removePair(pairIdHex: String) {
         persistPairs(allPairs().filter { it.pairIdHex != pairIdHex })
     }
@@ -142,7 +126,6 @@ internal class RappPairCatalog(
             p.holderName?.let { obj.put("holderName", it) }
             p.certificateDerBase64?.let { obj.put("certificateDerBase64", it) }
             obj.put("lastUsedMs", p.lastUsedMs)
-            p.forgottenAtMs?.let { obj.put("forgottenAtMs", it) }
             arr.put(obj)
         }
         prefs.edit { putString(KEY_PAIRS, arr.toString()) }

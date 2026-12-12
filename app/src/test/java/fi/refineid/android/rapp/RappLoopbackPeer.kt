@@ -125,30 +125,6 @@ internal class RappLoopbackPeer(
         return echo.reason
     }
 
-    /**
-     * The custodian side of one revocation delivery: the handshake, its
-     * `session.ready`, then the forgotten pairing's close as the first
-     * message, which it echoes (section 4.6 item 2).
-     */
-    fun echoRevocationClose() {
-        readFrame()
-        val opened =
-            RappSessionBridge.beginProxy(custodian, custodianVault, RappTestOffers.STREAM_PROFILE)
-        session = opened
-        opened.readHandshakeFrame(readFrame())
-        writeFrame(opened.writeHandshakeFrame())
-        opened.enterAuthentication()
-        val nonce = ByteArray(READY_NONCE_BYTES).also(SecureRandom()::nextBytes)
-        writeFrame(opened.sendReady(nonce, RappTestOffers.PHONE_NAME))
-        opened.enterEstablished()
-        val bridge = RappOperationBridge.beginProxy(opened, LIFETIME_MS, monotonicMs())
-        operation = bridge
-        val noticed = receiveProtocolOutcome(bridge) as RappBridgeOutcome.Send
-        val echo = noticed.close as RappSentClose.Echo
-        check(echo.reason == RappCloseReason.PAIRING_REVOKED)
-        writeFrame(noticed.frame)
-    }
-
     override fun close() {
         try {
             operation?.close()
