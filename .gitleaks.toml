@@ -1,9 +1,9 @@
 # Copyright 2026 Petri Koistinen. SPDX-License-Identifier: Apache-2.0
 #
-# gitleaks configuration: the default rules, minus two things that hold
-# no secret. A Cargo.lock lists package names, versions, sources and
-# checksums and nothing else, and two lines of the ECDSA wire-signature
-# code map a native card key profile to its coordinate size.
+# gitleaks configuration: the default rules, minus three false positives
+# that hold no secret: Cargo.lock files, the ECDSA wire-signature
+# key-profile-to-coordinate-size mapping, and the keyguard/PIN1-custody
+# generation check in RappPhoneProxyDispatcher.kt.
 
 title = "refineid-android"
 
@@ -20,3 +20,10 @@ condition = "AND"
 regexTarget = "line"
 paths = ['''^app/src/main/java/fi/refineid/android/rapp/RappEcdsaWireSignature\.kt$''']
 regexes = ['''NativeCardKeyProfile\.ECDSA_P(256|384) -> P(256|384)_COORDINATE_BYTES$''']
+
+[[allowlists]]
+description = "keyguard and PIN1 custody generation guard"
+condition = "AND"
+regexTarget = "line"
+paths = ['''^app/src/main/java/fi/refineid/android/rapp/RappPhoneProxyDispatcher\.kt$''']
+regexes = ['''if \(keyguard\.isLocked \|\| pin1Custody\.generation != generation\) \{''']
