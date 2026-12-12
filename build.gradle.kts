@@ -2,13 +2,20 @@ import java.io.File
 
 buildscript {
     configurations.all {
+        // Exclude unused org.jdom:jdom2 from AGP tooling (non-SPDX license, GHSA-2363-cqg2-863c).
         exclude(group = "org.jdom", module = "jdom2")
         resolutionStrategy {
+            // Temporary security floors for buildscript transitive dependencies
+            // where upstream AGP 9.5.3 still resolves older vulnerable versions.
+            // Tracked by Dependabot (no ignore rules); remove each entry once AGP catches up.
             force(
+                // AGP bundletool requests 0.9.5 (GHSA-4hvw-gqff-whph, fixed in 0.9.6).
                 "org.bitbucket.b_c:jose4j:0.9.6",
+                // AGP requests 33.4.0-jre (deserialization memory DoS, fixed in 33.7.2-jre).
                 "com.google.guava:guava:33.8.0-jre",
-                "org.apache.httpcomponents:httpclient:4.5.14",
+                // AGP commons-compress requests 3.16.0 (GHSA-2p77-27g7-7q7q, fixed in 3.18.0).
                 "org.apache.commons:commons-lang3:3.20.0",
+                // AGP requests 1.80.2 (GHSA-359f-vgm6-3c58, GHSA-2c9v-76w2-v4f4, GHSA-6x55-6677-2qwm; fixed in 1.84).
                 "org.bouncycastle:bcprov-jdk18on:1.85.2",
                 "org.bouncycastle:bcpkix-jdk18on:1.85",
                 "org.bouncycastle:bcutil-jdk18on:1.85",
@@ -29,20 +36,21 @@ plugins {
 allprojects {
     configurations.matching { !it.name.contains("detekt", ignoreCase = true) }.all {
         resolutionStrategy {
+            // Temporary security floors for androidLintTool transitive dependencies
+            // where AGP 9.5.3 lint tooling still resolves older vulnerable versions
+            // (none of these enter the app runtime classpath).
             force(
+                // AGP lint requests 33.4.0-jre (deserialization memory DoS, fixed in 33.7.2-jre).
                 "com.google.guava:guava:33.8.0-jre",
+                // AGP sdklib/httpmime requests 4.5.6 (GHSA-22w5-v7mv-f7r2, fixed in 4.5.13).
                 "org.apache.httpcomponents:httpclient:4.5.14",
+                // AGP commons-compress requests 3.16.0 (GHSA-2p77-27g7-7q7q, fixed in 3.18.0).
                 "org.apache.commons:commons-lang3:3.20.0",
+                // AGP requests 1.80.2 (GHSA-359f-vgm6-3c58, GHSA-2c9v-76w2-v4f4, GHSA-6x55-6677-2qwm; fixed in 1.84).
                 "org.bouncycastle:bcprov-jdk18on:1.85.2",
                 "org.bouncycastle:bcpkix-jdk18on:1.85",
                 "org.bouncycastle:bcutil-jdk18on:1.85",
             )
-            eachDependency {
-                if (requested.group == "io.netty" && !requested.name.startsWith("netty-bom")) {
-                    useVersion("4.1.138.Final")
-                    because("Fix Dependabot security vulnerabilities")
-                }
-            }
         }
     }
 }
