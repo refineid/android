@@ -181,13 +181,17 @@ internal fun CardManagementScreen(
     val needsPin1 = health?.activationNeeds?.pin1 ?: true
     val needsPin2 = health?.activationNeeds?.pin2 ?: true
 
-    val currentPin = currentPinState.text.toString()
-    val newPin = newPinState.text.toString()
-    val newPinConfirm = newPinConfirmState.text.toString()
-    val newPin2 = newPin2State.text.toString()
-    val newPin2Confirm = newPin2ConfirmState.text.toString()
-    val puk = pukState.text.toString()
-    val activationCode = activationCodeState.text.toString()
+    // Keep PIN/PUK/activation values as CharSequence from Compose's TextFieldState
+    // (never calling .toString()) and copy directly into zeroizable ByteArrays on
+    // submit before clearing the fields. Note: Compose's own TextFieldState
+    // maintains an internal editing buffer until clearText() runs on submit/dispose.
+    val currentPin = currentPinState.text
+    val newPin = newPinState.text
+    val newPinConfirm = newPinConfirmState.text
+    val newPin2 = newPin2State.text
+    val newPin2Confirm = newPin2ConfirmState.text
+    val puk = pukState.text
+    val activationCode = activationCodeState.text
 
     val pinLengths = health?.pinLengths ?: CardPinLengths.FINEID
     val pin1Bounds = pinLengths.pin1
@@ -205,18 +209,18 @@ internal fun CardManagementScreen(
 
     val currentPinValid = targetBounds.contains(currentPin.length) && currentPin.all { it in '0'..'9' }
     val newPinValid = targetBounds.contains(newPin.length) && newPin.all { it in '0'..'9' }
-    val confirmationValid = newPinValid && newPin == newPinConfirm
-    val pinsDiffer = currentPin.isNotEmpty() && newPin.isNotEmpty() && currentPin != newPin
+    val confirmationValid = newPinValid && newPin.equalsChars(newPinConfirm)
+    val pinsDiffer = currentPin.isNotEmpty() && newPin.isNotEmpty() && !currentPin.equalsChars(newPin)
     val pukValid = pukBounds.contains(puk.length) && puk.all { it in '0'..'9' }
 
     val activationCodeValid =
         activationCodeBounds.contains(activationCode.length) && activationCode.all { it in '0'..'9' }
 
     val newPin1Valid = pin1Bounds.contains(newPin.length) && newPin.all { it in '0'..'9' }
-    val newPin1ConfirmValid = newPin1Valid && newPin == newPinConfirm
+    val newPin1ConfirmValid = newPin1Valid && newPin.equalsChars(newPinConfirm)
 
     val newPin2Valid = pin2Bounds.contains(newPin2.length) && newPin2.all { it in '0'..'9' }
-    val newPin2ConfirmValid = newPin2Valid && newPin2 == newPin2Confirm
+    val newPin2ConfirmValid = newPin2Valid && newPin2.equalsChars(newPin2Confirm)
 
     val retryLimit = health?.scheme?.pinTryLimit() ?: FINEID_PIN_TRY_LIMIT
     val pin1Attempts = health?.pin1State?.let { getAttempts(it, retryLimit) }
@@ -358,8 +362,9 @@ internal fun CardManagementScreen(
             ManagementTask.CHANGE_PIN1, ManagementTask.CHANGE_PIN2 -> {
                 isOperating = true
                 outcomeNotice = null
-                val curBytes = currentPin.toByteArray(Charsets.US_ASCII)
-                val newBytes = newPin.toByteArray(Charsets.US_ASCII)
+                val curBytes = currentPin.toAsciiBytes()
+                val newBytes = newPin.toAsciiBytes()
+                clearEntries()
                 val isPin1 = composedTask == ManagementTask.CHANGE_PIN1
                 val pinName = if (isPin1) pin1Name else pin2Name
                 val updatePin2Change = if (!isPin1) onPin2ChangeState?.invoke(cardManagementService) else null
@@ -411,8 +416,9 @@ internal fun CardManagementScreen(
             ManagementTask.RESET_PIN1, ManagementTask.RESET_PIN2 -> {
                 isOperating = true
                 outcomeNotice = null
-                val pukBytes = puk.toByteArray(Charsets.US_ASCII)
-                val newBytes = newPin.toByteArray(Charsets.US_ASCII)
+                val pukBytes = puk.toAsciiBytes()
+                val newBytes = newPin.toAsciiBytes()
+                clearEntries()
                 val isPin1 = composedTask == ManagementTask.RESET_PIN1
                 val pinName = if (isPin1) pin1Name else pin2Name
                 val updatePin2Change = if (!isPin1) onPin2ChangeState?.invoke(cardManagementService) else null
@@ -467,19 +473,20 @@ internal fun CardManagementScreen(
                 outcomeNotice = null
                 val requestedPin1 = needsPin1
                 val requestedPin2 = needsPin2
-                val codeBytes = activationCode.toByteArray(Charsets.US_ASCII)
+                val codeBytes = activationCode.toAsciiBytes()
                 val new1Bytes =
                     if (requestedPin1) {
-                        newPin.toByteArray(Charsets.US_ASCII)
+                        newPin.toAsciiBytes()
                     } else {
                         null
                     }
                 val new2Bytes =
                     if (requestedPin2) {
-                        newPin2.toByteArray(Charsets.US_ASCII)
+                        newPin2.toAsciiBytes()
                     } else {
                         null
                     }
+                clearEntries()
                 pinCache?.clear()
                 onPin1Changed?.invoke()
                 cardManagementService.activateCard(scheme, codeBytes, new1Bytes, new2Bytes) { result ->
@@ -1002,7 +1009,7 @@ private fun ChangePinForm(
 
             val pinMismatch =
                 confirmState.text.isNotEmpty() &&
-                    confirmState.text.toString() != newState.text.toString()
+                    !confirmState.text.equalsChars(newState.text)
 
             ManagedPasswordField(
                 state = currentState,
@@ -1097,7 +1104,7 @@ private fun ResetPinForm(
 
             val pinMismatch =
                 confirmState.text.isNotEmpty() &&
-                    confirmState.text.toString() != newState.text.toString()
+                    !confirmState.text.equalsChars(newState.text)
 
             ManagedPasswordField(
                 state = pukState,
@@ -1203,7 +1210,7 @@ private fun CardActivationForm(
         if (needsPin1) {
             val pin1Mismatch =
                 newPin1ConfirmState.text.isNotEmpty() &&
-                    newPin1ConfirmState.text.toString() != newPin1State.text.toString()
+                    !newPin1ConfirmState.text.equalsChars(newPin1State.text)
 
             Section(stringResource(R.string.pin1)) {
                 NavigationGroup {
@@ -1246,7 +1253,7 @@ private fun CardActivationForm(
         if (needsPin2) {
             val pin2Mismatch =
                 newPin2ConfirmState.text.isNotEmpty() &&
-                    newPin2ConfirmState.text.toString() != newPin2State.text.toString()
+                    !newPin2ConfirmState.text.equalsChars(newPin2State.text)
 
             Section(stringResource(R.string.pin2)) {
                 NavigationGroup {
@@ -1359,3 +1366,13 @@ private fun digitsOnlyTransformation(maxLength: Int): InputTransformation =
             revertAllChanges()
         }
     }
+
+private fun CharSequence.toAsciiBytes(): ByteArray = ByteArray(length) { index -> this[index].code.toByte() }
+
+private fun CharSequence.equalsChars(other: CharSequence): Boolean {
+    if (length != other.length) return false
+    for (index in indices) {
+        if (this[index] != other[index]) return false
+    }
+    return true
+}
