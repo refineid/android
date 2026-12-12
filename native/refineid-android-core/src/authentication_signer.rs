@@ -359,6 +359,7 @@ fn map_sign_error<E>(error: SignError<E>) -> AuthenticationSignFailure {
         ) => AuthenticationSignFailure::Transport,
         SignError::Status(_, _)
         | SignError::UnexpectedSignatureLength { .. }
+        | SignError::MalformedSignature
         | SignError::UnsupportedKey { .. } => AuthenticationSignFailure::SigningRejected,
         SignError::Outcome(TransportOutcome::Response(_)) | SignError::Command(_) => {
             AuthenticationSignFailure::Bridge

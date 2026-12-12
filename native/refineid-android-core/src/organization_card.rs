@@ -544,7 +544,9 @@ pub(crate) fn organization_open<T: CardTransport>(
     if let Err(error) = secure.select_pkcs15_application() {
         return (
             OrganizationOpenOutcome::Refused(pkcs15_refusal(&error).into_authentication()),
-            secure.into_inner(),
+            secure
+                .into_inner()
+                .unwrap_or_else(refineid_pace::PoisonedTransport::into_transport_for_reset),
         );
     }
     let outcome = match read_authentication_certificate(&mut secure) {
@@ -563,7 +565,12 @@ pub(crate) fn organization_open<T: CardTransport>(
         },
         Err(failure) => OrganizationOpenOutcome::Unreadable(failure),
     };
-    (outcome, secure.into_inner())
+    (
+        outcome,
+        secure
+            .into_inner()
+            .unwrap_or_else(refineid_pace::PoisonedTransport::into_transport_for_reset),
+    )
 }
 
 /// PACE with PIN 1 and nothing after it: a completed handshake is the card's
@@ -577,7 +584,12 @@ pub(crate) fn organization_verify_pin1<T: CardTransport>(
         Err(refusal) => return (Err(refusal.into_authentication()), transport),
     };
     match open_channel(transport, &pin, OrganizationCredential::Pin1) {
-        Ok(secure) => (Ok(()), secure.into_inner()),
+        Ok(secure) => (
+            Ok(()),
+            secure
+                .into_inner()
+                .unwrap_or_else(refineid_pace::PoisonedTransport::into_transport_for_reset),
+        ),
         Err((refusal, transport)) => (Err(refusal.into_authentication()), transport),
     }
 }
@@ -611,7 +623,12 @@ pub(crate) fn organization_authenticate_and_sign<T: CardTransport>(
             .map(|bytes| AuthenticationSignature { algorithm, bytes }),
         Err(error) => Err(pkcs15_refusal(&error).into_authentication()),
     };
-    (result, secure.into_inner())
+    (
+        result,
+        secure
+            .into_inner()
+            .unwrap_or_else(refineid_pace::PoisonedTransport::into_transport_for_reset),
+    )
 }
 
 /// One qualified signature: PACE with PIN 2 is the one presentation of that
@@ -648,7 +665,12 @@ pub(crate) fn organization_qualified_sign<T: CardTransport>(
     if read_ca_certificates && result.is_ok() {
         let _answers = refresh_on_card_ca_certificates(&mut secure);
     }
-    (result, secure.into_inner())
+    (
+        result,
+        secure
+            .into_inner()
+            .unwrap_or_else(refineid_pace::PoisonedTransport::into_transport_for_reset),
+    )
 }
 
 fn sign_on_pin2_channel<S: Pin2ChannelSignOps>(
@@ -762,7 +784,12 @@ pub(crate) fn organization_change_pin1<T: CardTransport>(
         }),
         Err(error) => pkcs15_refusal(&error).into_management(),
     };
-    (result, secure.into_inner())
+    (
+        result,
+        secure
+            .into_inner()
+            .unwrap_or_else(refineid_pace::PoisonedTransport::into_transport_for_reset),
+    )
 }
 
 /// PIN 2 changed: PACE with the current PIN, then core's change on that
@@ -801,7 +828,12 @@ pub(crate) fn organization_change_pin2<T: CardTransport>(
         }),
         Err(error) => pkcs15_refusal(&error).into_management(),
     };
-    (result, secure.into_inner())
+    (
+        result,
+        secure
+            .into_inner()
+            .unwrap_or_else(refineid_pace::PoisonedTransport::into_transport_for_reset),
+    )
 }
 
 /// A blocked PIN set: PACE with the PUK, then core's reset on that channel,
@@ -845,7 +877,12 @@ pub(crate) fn organization_reset_pin<T: CardTransport>(
         }),
         Err(error) => pkcs15_refusal(&error).into_management(),
     };
-    (result, secure.into_inner())
+    (
+        result,
+        secure
+            .into_inner()
+            .unwrap_or_else(refineid_pace::PoisonedTransport::into_transport_for_reset),
+    )
 }
 
 #[cfg(test)]
@@ -1733,7 +1770,9 @@ mod tests {
             digest,
         );
         assert!(matches!(second, Err(QualifiedSignFailure::Bridge)));
-        let card = channel.into_inner();
+        let card = channel
+            .into_inner()
+            .unwrap_or_else(refineid_pace::PoisonedTransport::into_transport_for_reset);
         assert!(no_verify(&card.inner));
         assert_eq!(card.inner.credential_commands(), 0);
     }
@@ -1777,7 +1816,9 @@ mod tests {
             .map_err(|(refusal, _)| refusal)
             .expect("the channel opens");
         let answers = refresh_on_card_ca_certificates(&mut channel);
-        let card = channel.into_inner();
+        let card = channel
+            .into_inner()
+            .unwrap_or_else(refineid_pace::PoisonedTransport::into_transport_for_reset);
         assert_eq!(
             answers,
             [

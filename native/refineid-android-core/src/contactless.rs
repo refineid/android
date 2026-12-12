@@ -494,7 +494,10 @@ pub(crate) fn contactless_verify_pin1_on_session<Exchange: SingleBlockExchange>(
         pin_bytes.fill(0);
         return (
             Err(sign_selection_failure(error)),
-            secure.into_inner().into_exchange(),
+            secure
+                .into_inner()
+                .unwrap_or_else(refineid_pace::PoisonedTransport::into_transport_for_reset)
+                .into_exchange(),
         );
     }
     let result = verify_authentication_pin(&mut secure, pin_bytes);
@@ -687,7 +690,10 @@ fn open_contactless_channel<Exchange: SingleBlockExchange>(
         }),
         Err(error) => Err((
             ChannelOpenFailure::Selection(error),
-            secure.into_inner().into_exchange(),
+            secure
+                .into_inner()
+                .unwrap_or_else(refineid_pace::PoisonedTransport::into_transport_for_reset)
+                .into_exchange(),
         )),
     }
 }

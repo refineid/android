@@ -371,6 +371,7 @@ fn map_sign_error<E>(error: SignError<E>) -> QualifiedSignFailure {
         ) => QualifiedSignFailure::Transport,
         SignError::Status(_, _)
         | SignError::UnexpectedSignatureLength { .. }
+        | SignError::MalformedSignature
         | SignError::UnsupportedKey { .. } => QualifiedSignFailure::SigningRejected,
         SignError::Outcome(TransportOutcome::Response(_)) | SignError::Command(_) => {
             QualifiedSignFailure::Bridge
