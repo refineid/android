@@ -1,13 +1,13 @@
+# Copyright 2026 Petri Koistinen. Licensed under the Apache License, Version 2.0.
 name: track-core-main
 
-# Daily read-only compatibility check against the head of refineid/core main.
-# Advances the core submodule in the ephemeral runner, verifies the Android
-# native Rust crates still compile under read-only permissions, and
-# opens/updates a tracking issue if the head of core main breaks this
-# repository. Never holds contents:write or pull-requests:write.
+# Hourly compatibility check and automatic core-submodule bump against
+# refineid/core main. Fast precheck exits in ~2s when core has not moved.
+# Verification runs with read-only permissions; opening and squash-merging
+# the PR runs in a separate job with zero Cargo/Gradle execution.
 on:
   schedule:
-    - cron: '15 4 * * *'
+    - cron: '15 * * * *'
   workflow_dispatch:
 
 concurrency:
@@ -23,33 +23,220 @@ jobs:
   check:
     name: Check compatibility with refineid/core main
     runs-on: ubuntu-latest
+    timeout-minutes: 45
     permissions:
       contents: read
+    outputs:
+      base_sha: ${{ steps.precheck.outputs.base_sha }}
+      moved: ${{ steps.precheck.outputs.moved }}
+      core_sha: ${{ steps.precheck.outputs.core_sha }}
+      short_sha: ${{ steps.precheck.outputs.short_sha }}
     steps:
       - name: Check out the repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          submodules: recursive
+          path: refineid-android
           persist-credentials: false
 
-      - name: Advance core submodule and lock files in runner workspace
-        run: bash tools/update-core.sh
-
-      - name: Stop when core submodule is already at head
-        id: moved
+      - name: Fast precheck whether refineid/core main moved
+        id: precheck
+        working-directory: refineid-android
         run: |
-          if git diff --quiet; then
+          set -euo pipefail
+          echo "base_sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+          current="$(git ls-tree HEAD core | awk '{print $3}')"
+          upstream="$(git ls-remote https://github.com/refineid/core.git refs/heads/main | awk '{print $1}')"
+          echo "current=$current"
+          echo "upstream=$upstream"
+          if [ -z "$upstream" ]; then
+            echo "::error::Could not resolve refineid/core main" >&2
+            exit 1
+          fi
+          if [ "$current" = "$upstream" ]; then
             echo "moved=no" >> "$GITHUB_OUTPUT"
           else
             echo "moved=yes" >> "$GITHUB_OUTPUT"
+            echo "core_sha=$upstream" >> "$GITHUB_OUTPUT"
+            echo "short_sha=${upstream:0:12}" >> "$GITHUB_OUTPUT"
           fi
 
-      - name: Check that the tree builds on the moved core
-        if: steps.moved.outputs.moved == 'yes'
+      - name: Initialize core submodule
+        if: steps.precheck.outputs.moved == 'yes'
+        working-directory: refineid-android
+        run: git submodule update --init --recursive
+
+      - name: Advance core submodule and refresh native Cargo.lock files
+        if: steps.precheck.outputs.moved == 'yes'
+        working-directory: refineid-android
+        env:
+          TARGET_SHA: ${{ steps.precheck.outputs.core_sha }}
         run: |
-          (cd native/refineid-android-core && cargo check --all-targets --locked)
-          (cd native/refineid-rapp-android && cargo check --all-targets --locked)
-          (cd native/refineid-doc-sign-android && cargo check --all-targets --locked)
+          set -euo pipefail
+          git -C core fetch --quiet origin main
+          git -C core checkout --quiet "$TARGET_SHA"
+          for crate in \
+            native/refineid-android-core \
+            native/refineid-rapp-android \
+            native/refineid-doc-sign-android; do
+            (cd "$crate" && cargo update --quiet --workspace && cargo check --all-targets --locked)
+          done
+
+      - name: Set up JDK
+        if: steps.precheck.outputs.moved == 'yes'
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '27'
+
+      - name: Set up Gradle
+        if: steps.precheck.outputs.moved == 'yes'
+        uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+        with:
+          cache-read-only: true
+
+      - name: Install the pinned Android SDK platform and NDK
+        if: steps.precheck.outputs.moved == 'yes'
+        working-directory: refineid-android
+        run: |
+          set -euo pipefail
+          ndk_version=$(sed -n 's/^ *ndkVersion = "\(.*\)"$/\1/p' app/build.gradle.kts)
+          platform_api=$(sed -n 's/^val currentAndroidApi = \([0-9]*\)$/\1/p' app/build.gradle.kts)
+          platform_minor=$(sed -n 's/^val currentAndroidApiMinor = \([0-9]*\)$/\1/p' app/build.gradle.kts)
+          sdkmanager="${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager"
+          yes | "${sdkmanager}" --licenses > /dev/null || true
+          if [ -n "${platform_minor}" ]; then
+            "${sdkmanager}" "platforms;android-${platform_api}.${platform_minor}"
+          else
+            "${sdkmanager}" "platforms;android-${platform_api}" ||
+              "${sdkmanager}" "platforms;android-${platform_api}.0"
+          fi
+          if [ ! -d "${ANDROID_HOME}/ndk/${ndk_version}" ]; then
+            "${sdkmanager}" "ndk;${ndk_version}"
+          fi
+          echo "ANDROID_NDK_ROOT=${ANDROID_HOME}/ndk/${ndk_version}" >> "$GITHUB_ENV"
+          echo "ANDROID_NDK_HOME=${ANDROID_HOME}/ndk/${ndk_version}" >> "$GITHUB_ENV"
+
+      - name: Install Rust Android targets
+        if: steps.precheck.outputs.moved == 'yes'
+        working-directory: refineid-android
+        run: rustup target add aarch64-linux-android x86_64-linux-android
+
+      - name: Install cargo-ndk
+        if: steps.precheck.outputs.moved == 'yes'
+        uses: taiki-e/install-action@ba5e746c23a7afe3397118297613968c6e2d46e6 # v2.90.16
+        with:
+          tool: cargo-ndk@4.1.2
+
+      - name: Run full Gradle quality floor and EU DSS gate
+        if: steps.precheck.outputs.moved == 'yes'
+        working-directory: refineid-android
+        env:
+          GRADLE_OPTS: "-Dorg.gradle.jvmargs=-Xmx5g -XX:+UseParallelGC -Dfile.encoding=UTF-8"
+        run: |
+          set -euo pipefail
+          ./gradlew check
+          sh tools/dss-gate.sh
+
+      - name: Stage verified core update artifact
+        if: steps.precheck.outputs.moved == 'yes'
+        working-directory: refineid-android
+        env:
+          TARGET_SHA: ${{ steps.precheck.outputs.core_sha }}
+        run: |
+          set -euo pipefail
+          mkdir -p .core-update-artifact/native/refineid-android-core \
+            .core-update-artifact/native/refineid-rapp-android \
+            .core-update-artifact/native/refineid-doc-sign-android
+          printf '%s\n' "$TARGET_SHA" > .core-update-artifact/core-sha.txt
+          cp native/refineid-android-core/Cargo.lock .core-update-artifact/native/refineid-android-core/Cargo.lock
+          cp native/refineid-rapp-android/Cargo.lock .core-update-artifact/native/refineid-rapp-android/Cargo.lock
+          cp native/refineid-doc-sign-android/Cargo.lock .core-update-artifact/native/refineid-doc-sign-android/Cargo.lock
+
+      - name: Upload verified core update artifact
+        if: steps.precheck.outputs.moved == 'yes'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: core-update
+          path: refineid-android/.core-update-artifact
+          if-no-files-found: error
+
+  update-main:
+    name: Merge verified core submodule update
+    needs: check
+    if: needs.check.outputs.moved == 'yes'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+      issues: write
+    steps:
+      # Runs zero Cargo or Gradle code while holding write permissions.
+      - name: Check out main
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          persist-credentials: true
+
+      - name: Download verified core update artifact
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: core-update
+          path: .core-update-artifact
+
+      - name: Open and squash-merge core update pull request
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          BASE_SHA: ${{ needs.check.outputs.base_sha }}
+          EXPECTED_SHA: ${{ needs.check.outputs.core_sha }}
+          SHORT_SHA: ${{ needs.check.outputs.short_sha }}
+        run: |
+          set -euo pipefail
+          if [ "$(git rev-parse HEAD)" != "$BASE_SHA" ]; then
+            echo "main advanced since check started; deferring to next run"
+            exit 0
+          fi
+          sha="$(tr -d '[:space:]' < .core-update-artifact/core-sha.txt)"
+          if [ "$sha" != "$EXPECTED_SHA" ] || ! printf '%s' "$sha" | grep -Eq '^[0-9a-f]{40}([0-9a-f]{24})?$'; then
+            echo "::error::Invalid core SHA in artifact: $sha" >&2
+            exit 1
+          fi
+          current="$(git ls-tree HEAD core | awk '{print $3}')"
+          if [ "$current" = "$sha" ]; then
+            echo "core is already at $sha"
+            exit 0
+          fi
+          git update-index --cacheinfo "160000,$sha,core"
+          for lock in \
+            native/refineid-android-core/Cargo.lock \
+            native/refineid-rapp-android/Cargo.lock \
+            native/refineid-doc-sign-android/Cargo.lock; do
+            cp ".core-update-artifact/$lock" "$lock"
+            git add "$lock"
+          done
+          rm -rf .core-update-artifact
+          unexpected="$(git status --porcelain | awk '{print $2}' | grep -Ev '^(core|native/refineid-(android-core|rapp-android|doc-sign-android)/Cargo\.lock)$' || true)"
+          if [ -n "$unexpected" ]; then
+            echo "::error::Unexpected files in update-main workspace: $unexpected" >&2
+            exit 1
+          fi
+          branch="track-core-main/${SHORT_SHA}"
+          title="Update core submodule to ${SHORT_SHA}"
+          git config user.name "Petri Koistinen"
+          git config user.email "petri.koistinen@refineid.fi"
+          git checkout -b "$branch"
+          git commit -m "$title"
+          git push --force-with-lease -u origin "$branch"
+          pr_url="$(gh pr list --head "$branch" --state open --json url --jq '.[0].url')"
+          if [ -z "$pr_url" ]; then
+            pr_url="$(gh pr create --base main --head "$branch" --title "$title" --body "Automated verified update of \`core\` submodule to \`${sha}\`.")"
+          fi
+          head_sha="$(git rev-parse HEAD)"
+          gh pr merge "$pr_url" --squash --delete-branch --match-head-commit "$head_sha" --subject "$title" --body ""
+          number="$(gh issue list --label core-tracking --state open --json number --jq '.[0].number')"
+          if [ -n "$number" ]; then
+            gh issue close "$number" --comment "Resolved by ${pr_url} (core updated to \`${SHORT_SHA}\`)."
+          fi
 
   report:
     name: Report a core main incompatibility
@@ -69,7 +256,7 @@ jobs:
           number=$(gh issue list --label core-tracking --state open --json number --jq '.[0].number')
           if [ -z "$number" ]; then
             gh issue create --title 'The head of refineid/core main does not build here' --label core-tracking --assignee "$MAINTAINER" \
-              --body "The daily compatibility check against the head of refineid/core main failed. See the run: $RUN_URL"
+              --body "The hourly compatibility check against the head of refineid/core main failed. See the run: $RUN_URL"
           else
             gh issue comment "$number" --body "Still not building on the head of core main: $RUN_URL"
           fi
