@@ -7,8 +7,9 @@ updates:
   - package-ecosystem: "gradle"
     directory: "/"
     schedule:
-      interval: "cron"
-      cronjob: "45 */6 * * *"
+      interval: "daily"
+      time: "03:45"
+      timezone: "UTC"
     cooldown:
       default-days: 7
     open-pull-requests-limit: 10
@@ -29,8 +30,9 @@ updates:
   - package-ecosystem: "cargo"
     directory: "/native/refineid-android-core"
     schedule:
-      interval: "cron"
-      cronjob: "45 */6 * * *"
+      interval: "daily"
+      time: "03:45"
+      timezone: "UTC"
     cooldown:
       default-days: 7
     open-pull-requests-limit: 10
@@ -38,8 +40,9 @@ updates:
   - package-ecosystem: "cargo"
     directory: "/native/refineid-rapp-android"
     schedule:
-      interval: "cron"
-      cronjob: "45 */6 * * *"
+      interval: "daily"
+      time: "03:45"
+      timezone: "UTC"
     cooldown:
       default-days: 7
     open-pull-requests-limit: 10
@@ -47,8 +50,9 @@ updates:
   - package-ecosystem: "cargo"
     directory: "/native/refineid-doc-sign-android"
     schedule:
-      interval: "cron"
-      cronjob: "45 */6 * * *"
+      interval: "daily"
+      time: "03:45"
+      timezone: "UTC"
     cooldown:
       default-days: 7
     open-pull-requests-limit: 10
@@ -56,8 +60,9 @@ updates:
   - package-ecosystem: "github-actions"
     directory: "/"
     schedule:
-      interval: "cron"
-      cronjob: "45 */6 * * *"
+      interval: "daily"
+      time: "03:45"
+      timezone: "UTC"
     cooldown:
       default-days: 7
     open-pull-requests-limit: 10
