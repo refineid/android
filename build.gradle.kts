@@ -10,7 +10,7 @@ buildscript {
             // Tracked by Dependabot (no ignore rules); remove each entry once AGP catches up.
             force(
                 // AGP bundletool requests 0.9.5 (GHSA-4hvw-gqff-whph, fixed in 0.9.6).
-                "org.bitbucket.b_c:jose4j:0.9.6",
+                "org.bitbucket.b_c:jose4j:0.9.7",
                 // AGP requests 33.4.0-jre (deserialization memory DoS, fixed in 33.7.2-jre).
                 "com.google.guava:guava:33.8.0-jre",
                 // AGP commons-compress requests 3.16.0 (GHSA-2p77-27g7-7q7q, fixed in 3.18.0).
