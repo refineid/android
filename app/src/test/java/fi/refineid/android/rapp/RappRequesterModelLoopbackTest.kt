@@ -246,6 +246,7 @@ class RappRequesterModelLoopbackTest {
                         CertificateHolderName.lineFromDer(held.certificate.toWire()),
                         harness.model.holderName.value,
                     )
+                    assertEquals(1, harness.discoveries.size)
                     assertEquals(1, harness.connections.size)
                 }
             }
@@ -401,6 +402,7 @@ class RappRequesterModelLoopbackTest {
                         harness.model.holderName.first { it == null }
                     }
                     delay(WITHDRAWN_QUIET_MS)
+                    assertEquals(1, harness.discoveries.size)
                     assertEquals(1, harness.connections.size)
                 }
             }

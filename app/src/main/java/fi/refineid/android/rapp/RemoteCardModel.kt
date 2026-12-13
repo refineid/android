@@ -299,7 +299,7 @@ internal class RemoteCardModel(
         val peer = newestActiveRequesterPeer()
         if (peer == null) {
             _searchPhase.value = SearchPhase.Entry
-        } else {
+        } else if (discovery == null || view == null || heldPeer?.pairIdHex != peer.pairIdHex) {
             startDiscovery(peer)
         }
     }
