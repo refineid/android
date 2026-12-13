@@ -1,0 +1,71 @@
+# Copyright 2026 Petri Koistinen. Licensed under the Apache License, Version 2.0.
+name: Dependabot verify actions
+
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened, ready_for_review]
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  verify-actions:
+    if: >-
+      github.event.pull_request.user.login == 'dependabot[bot]' &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      startsWith(github.head_ref, 'dependabot/github_actions/') &&
+      !github.event.pull_request.draft
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Check out pull request
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Verify Dependabot pull request on ${{ github.sha }}
+        shell: bash
+        env:
+          EXPECTED_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          actual=$(git rev-parse HEAD)
+          if [ "$actual" != "$EXPECTED_SHA" ]; then
+            echo "::error::Checked out $actual, expected $EXPECTED_SHA" >&2
+            exit 1
+          fi
+          PYTHONDONTWRITEBYTECODE=1 python3 - <<'PY'
+          import pathlib, re, yaml
+
+          sha_re = re.compile(r"^[0-9a-f]{40}$|^[0-9a-f]{64}$")
+          wf_dir = pathlib.Path(".github/workflows")
+          files = sorted(list(wf_dir.glob("*.yml")) + list(wf_dir.glob("*.yaml")))
+          assert files, "no workflow files found"
+          for path in files:
+              data = yaml.safe_load(path.read_text(encoding="utf-8"))
+              assert isinstance(data, dict), f"{path}: not a YAML mapping"
+              jobs = data.get("jobs") or {}
+              assert isinstance(jobs, dict), f"{path}: jobs is not a mapping"
+              for job_name, job in jobs.items():
+                  if not isinstance(job, dict):
+                      continue
+                  uses_list = []
+                  if "uses" in job:
+                      uses_list.append(job["uses"])
+                  for step in job.get("steps") or []:
+                      if isinstance(step, dict) and "uses" in step:
+                          uses_list.append(step["uses"])
+                  for uses in uses_list:
+                      assert isinstance(uses, str), f"{path}:{job_name}: non-string uses"
+                      if uses.startswith("./"):
+                          continue
+                      assert "@" in uses, f"{path}:{job_name}: unpinned action {uses}"
+                      ref = uses.rsplit("@", 1)[1]
+                      assert sha_re.fullmatch(ref), f"{path}:{job_name}: not SHA-pinned: {uses}"
+          print(f"Verified {len(files)} workflow files.")
+          PY

@@ -1,54 +1,63 @@
 # Copyright 2026 Petri Koistinen. Licensed under the Apache License, Version 2.0.
 #
-# Dependabot configuration for daily version updates across Gradle, Cargo,
-# and GitHub Actions workflows.
+# Dependabot configuration for Gradle, native Cargo crates, and GitHub Actions.
 
 version: 2
 updates:
   - package-ecosystem: "gradle"
     directory: "/"
     schedule:
-      interval: "daily"
+      interval: "cron"
+      cronjob: "45 */6 * * *"
     cooldown:
       default-days: 7
     open-pull-requests-limit: 10
     groups:
-      gradle-dependencies:
+      bouncycastle:
         patterns:
-          - "*"
+          - "org.bouncycastle:*"
+      okhttp:
+        patterns:
+          - "com.squareup.okhttp3:*"
+      androidx-credentials:
+        patterns:
+          - "androidx.credentials:*"
+      androidx-activity:
+        patterns:
+          - "androidx.activity:*"
 
   - package-ecosystem: "cargo"
     directory: "/native/refineid-android-core"
     schedule:
-      interval: "daily"
+      interval: "cron"
+      cronjob: "45 */6 * * *"
     cooldown:
       default-days: 7
     open-pull-requests-limit: 10
-    groups:
-      cargo-dependencies:
-        patterns:
-          - "*"
 
   - package-ecosystem: "cargo"
     directory: "/native/refineid-rapp-android"
     schedule:
-      interval: "daily"
+      interval: "cron"
+      cronjob: "45 */6 * * *"
     cooldown:
       default-days: 7
     open-pull-requests-limit: 10
-    groups:
-      cargo-dependencies:
-        patterns:
-          - "*"
+
+  - package-ecosystem: "cargo"
+    directory: "/native/refineid-doc-sign-android"
+    schedule:
+      interval: "cron"
+      cronjob: "45 */6 * * *"
+    cooldown:
+      default-days: 7
+    open-pull-requests-limit: 10
 
   - package-ecosystem: "github-actions"
     directory: "/"
     schedule:
-      interval: "daily"
+      interval: "cron"
+      cronjob: "45 */6 * * *"
     cooldown:
       default-days: 7
     open-pull-requests-limit: 10
-    groups:
-      actions-dependencies:
-        patterns:
-          - "*"

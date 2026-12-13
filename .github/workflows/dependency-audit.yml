@@ -1,3 +1,4 @@
+# Copyright 2026 Petri Koistinen. Licensed under the Apache License, Version 2.0.
 name: dependency-audit
 
 # Runs against merged code, including after a Dependabot Cargo merge. It must not slow the
@@ -12,16 +13,6 @@ on:
       - main
     paths:
       - 'native/*/Cargo.lock'
-  # track-core-main moves the lock files with the workflow token, and a
-  # push made with that token starts no other workflow; its completion
-  # does. The checkout then takes main with the move merged.
-  workflow_run:
-    workflows:
-      - track-core-main
-    types:
-      - completed
-    branches:
-      - main
   workflow_dispatch:
   workflow_call:
     inputs:
@@ -33,9 +24,7 @@ concurrency:
   group: dependency-audit
   queue: max
 
-permissions:
-  contents: read
-  issues: write
+permissions: {}
 
 env:
   MAINTAINER: petri-koistinen-refineid
@@ -45,6 +34,8 @@ jobs:
     name: Audit the lock files against the RustSec advisory database
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    permissions:
+      contents: read
     steps:
       - name: Check out the repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -61,7 +52,9 @@ jobs:
       # Every native crate's lock file, so a new crate is audited without
       # being listed here.
       - name: Audit every lock file
+        shell: bash
         run: |
+          set -euo pipefail
           status=0
           found=0
           for lock in native/*/Cargo.lock; do
@@ -77,21 +70,29 @@ jobs:
           fi
           exit $status
 
-      # Any failed step, the install included, reaches the maintainer:
-      # one open issue, assigned again with every further failure.
-      - name: Report a failed audit to the maintainer
-        if: failure()
+  report:
+    name: Report a failed audit to the maintainer
+    needs: audit
+    if: failure()
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      issues: write
+    steps:
+      - name: File or update the dependency-audit issue
+        shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
-          REPO: ${{ github.repository }}
+          GH_REPO: ${{ github.repository }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
-          gh label create dependency-audit --description 'The dependency advisory audit failed' --color B60205 --force --repo "$REPO"
-          number=$(gh issue list --repo "$REPO" --label dependency-audit --state open --json number --jq '.[0].number // empty')
+          set -euo pipefail
+          gh label create dependency-audit --description 'The dependency advisory audit failed' --color B60205 --force
+          number=$(gh issue list --label dependency-audit --state open --json number --jq '.[0].number // empty')
           if [ -z "$number" ]; then
-            gh issue create --repo "$REPO" --title 'Dependency audit failed' --label dependency-audit --assignee "$MAINTAINER" \
+            gh issue create --title 'Dependency audit failed' --label dependency-audit --assignee "$MAINTAINER" \
               --body "The advisory audit failed. See the run: $RUN_URL"
           else
-            gh issue edit "$number" --repo "$REPO" --add-assignee "$MAINTAINER"
-            gh issue comment "$number" --repo "$REPO" --body "The advisory audit failed again: $RUN_URL"
+            gh issue edit "$number" --add-assignee "$MAINTAINER"
+            gh issue comment "$number" --body "The advisory audit failed again: $RUN_URL"
           fi

@@ -2,8 +2,7 @@
 #
 # Linux-host verification for the Android toolchain and Dependabot updates. The
 # mandatory local pre-push hook runs this same quality floor for each push.
-# The Gradle cargo tasks move the native crates to the latest refineid-core
-# main before building, as they do locally.
+# Builds run locked against the pinned refineid/core submodule commit.
 
 name: check
 
@@ -41,6 +40,19 @@ jobs:
           path: refineid-android
           submodules: recursive
           persist-credentials: false
+
+      - name: Confirm checked-out revision matches event SHA
+        working-directory: refineid-android
+        shell: bash
+        env:
+          EXPECTED_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          actual=$(git rev-parse HEAD)
+          if [ "$actual" != "$EXPECTED_SHA" ]; then
+            echo "::error::Checked out $actual, expected $EXPECTED_SHA" >&2
+            exit 1
+          fi
 
       - name: Set up JDK
         uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
