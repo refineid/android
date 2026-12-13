@@ -14,7 +14,7 @@ buildscript {
                 // AGP requests 33.4.0-jre (deserialization memory DoS, fixed in 33.7.2-jre).
                 "com.google.guava:guava:33.8.0-jre",
                 // AGP commons-compress requests 3.16.0 (GHSA-2p77-27g7-7q7q, fixed in 3.18.0).
-                "org.apache.commons:commons-lang3:3.20.0",
+                "org.apache.commons:commons-lang3:3.22.0",
                 // AGP requests 1.80.2 (GHSA-359f-vgm6-3c58, GHSA-2c9v-76w2-v4f4, GHSA-6x55-6677-2qwm; fixed in 1.84).
                 "org.bouncycastle:bcprov-jdk18on:1.87",
                 "org.bouncycastle:bcpkix-jdk18on:1.87",
@@ -45,7 +45,7 @@ allprojects {
                 // AGP sdklib/httpmime requests 4.5.6 (GHSA-22w5-v7mv-f7r2, fixed in 4.5.13).
                 "org.apache.httpcomponents:httpclient:4.5.14",
                 // AGP commons-compress requests 3.16.0 (GHSA-2p77-27g7-7q7q, fixed in 3.18.0).
-                "org.apache.commons:commons-lang3:3.20.0",
+                "org.apache.commons:commons-lang3:3.22.0",
                 // AGP requests 1.80.2 (GHSA-359f-vgm6-3c58, GHSA-2c9v-76w2-v4f4, GHSA-6x55-6677-2qwm; fixed in 1.84).
                 "org.bouncycastle:bcprov-jdk18on:1.87",
                 "org.bouncycastle:bcpkix-jdk18on:1.87",
