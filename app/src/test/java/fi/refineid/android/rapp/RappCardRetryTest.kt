@@ -120,7 +120,7 @@ class RappCardRetryTest {
                         }
                     },
                     cardLeft = { it == Answer.CARD_LEFT },
-                    awaitUnlock = { relocked },
+                    awaitUnlock = { relocked.also { relocked = false } },
                     awaitCard = { card.awaitCard(true) },
                 )
             assertEquals(ONE_COUNTED, (result as RappCardRetry.Run.Counted).attemptsLeft)
@@ -142,5 +142,22 @@ class RappCardRetryTest {
                 )
             assertSame(RappCardRetry.Run.CardMissing, result)
             assertTrue(card.commands.isEmpty())
+        }
+
+    @Test
+    fun unlockBeforeDispatchCanEstablishAnUnreadableBaseline() =
+        runBlocking {
+            val card = ScriptedCard(listOf(Answer.SIGNED), listOf(ATTEMPTS))
+            var locked = true
+            val result =
+                RappCardRetry.run(
+                    before = null,
+                    attemptsLeft = card::attemptsLeft,
+                    command = card::command,
+                    cardLeft = { false },
+                    awaitUnlock = { locked.also { locked = false } },
+                    awaitCard = { card.awaitCard(true) },
+                )
+            assertSame(Answer.SIGNED, (result as RappCardRetry.Run.Answered).result)
         }
 }

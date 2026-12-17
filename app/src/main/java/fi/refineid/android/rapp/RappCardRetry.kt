@@ -47,6 +47,7 @@ internal object RappCardRetry {
         awaitUnlock: suspend () -> Boolean,
         awaitCard: suspend (forcePrompt: Boolean) -> Boolean,
     ): Run<T> {
+        var baseline = before
         var sent = false
         var refresh = false
         var forcePrompt = false
@@ -55,13 +56,15 @@ internal object RappCardRetry {
                 if (!awaitCard(forcePrompt)) return Run.CardMissing
                 forcePrompt = false
                 val after = attemptsLeft()
-                if (before == null || after == null) return Run.Unproven
-                if (sent && after < before) return Run.Counted(after)
-                if (after != before) return Run.Unproven
                 if (awaitUnlock()) {
                     refresh = true
                     continue
                 }
+                // Only an unsent command can establish its first baseline after a lock.
+                if (!sent && baseline == null) baseline = after
+                if (baseline == null || after == null) return Run.Unproven
+                if (sent && after < baseline) return Run.Counted(after)
+                if (after != baseline) return Run.Unproven
             }
             refresh = true
             val result = command()

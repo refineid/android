@@ -1869,8 +1869,9 @@ internal class RappPhoneProxyDispatcher(
                         before,
                         attemptsLeft,
                         command = {
-                            check(approval.value.digest.isNotEmpty())
                             if (keyguard.isLocked) return@withPin null
+                            check(approval.value.digest.isNotEmpty())
+                            check(!keyguard.isLocked)
                             (authCardService() ?: service).verifyAuthenticationPin(
                                 Pin1Submission.fromOwnedBytes(pin.copyBytes()),
                             )
@@ -1887,6 +1888,40 @@ internal class RappPhoneProxyDispatcher(
         }
         val currentService = authCardService() ?: service
         return null to (currentService to attemptsLeft())
+    }
+
+    private class AuthenticationPreflight(
+        val service: AuthenticationCardService,
+        val identity: AuthenticationCardIdentity,
+        val attempts: Int?,
+    )
+
+    /** Repeat preflight on the same card if the keyguard interrupted the reads. */
+    private suspend fun authenticationPreflight(
+        bridge: RappOperationBridge,
+        operationId: RappOperationId,
+    ): CardRun<AuthenticationPreflight> {
+        var initialService: AuthenticationCardService?
+        var card: AuthenticationCardIdentity? = null
+        var before: Int?
+        do {
+            if (authCardService() == null) {
+                awaitUnlock(bridge, operationId, RappAuthAction.BROWSER_AUTH)
+                awaitCard(bridge, operationId, RappAuthAction.BROWSER_AUTH, forcePrompt = true)?.let {
+                    return CardRun.Missing(it)
+                }
+            }
+            initialService = authCardService()
+            val observed = initialService?.let { AuthenticationCardReads.identity(it) }
+            if (card != null && observed != card) return CardRun.Missing(RappCardFailure.CARD_ERROR)
+            card = observed
+            before = card?.let { pin1AttemptsLeft(it) }
+        } while (awaitUnlock(bridge, operationId, RappAuthAction.BROWSER_AUTH))
+        if (initialService == null || card == null) {
+            AppTrace.rappCardStepFailed(if (initialService == null) "no-card-service" else "identity-unreadable")
+            return CardRun.Missing(RappCardFailure.CARD_ERROR)
+        }
+        return CardRun.Answered(AuthenticationPreflight(initialService, card, before))
     }
 
     /**
@@ -1910,26 +1945,16 @@ internal class RappPhoneProxyDispatcher(
         awaitUnlock(bridge, operationId, RappAuthAction.BROWSER_AUTH)
         awaitCard(bridge, operationId, RappAuthAction.BROWSER_AUTH)?.let { return RappCardAnswer.Ends(it) }
         val startedNs = System.nanoTime()
-        val initialService =
-            authCardService() ?: run {
-                awaitUnlock(bridge, operationId, RappAuthAction.BROWSER_AUTH)
-                awaitCard(bridge, operationId, RappAuthAction.BROWSER_AUTH, forcePrompt = true)?.let {
-                    return RappCardAnswer.Ends(it)
-                }
-                authCardService()
+        val preflight =
+            when (val read = authenticationPreflight(bridge, operationId)) {
+                is CardRun.Answered -> read.result
+                is CardRun.Missing -> return RappCardAnswer.Ends(read.failure)
             }
-        awaitUnlock(bridge, operationId, RappAuthAction.BROWSER_AUTH)
-        val card = initialService?.let { AuthenticationCardReads.identity(it) }
-        if (initialService == null || card == null) {
-            AppTrace.rappCardStepFailed(if (initialService == null) "no-card-service" else "identity-unreadable")
-            return RappCardAnswer.Ends(RappCardFailure.CARD_ERROR)
-        }
+        val initialService = preflight.service
+        val card = preflight.identity
+        val before = preflight.attempts
         if (pin1Custody.refused(pin, card)) return RappCardAnswer.WrongPin.ALREADY_REJECTED
-        val attemptsLeft: suspend () -> Int? = {
-            awaitUnlock(bridge, operationId, RappAuthAction.BROWSER_AUTH)
-            pin1AttemptsLeft(card)
-        }
-        val before = attemptsLeft()
+        val attemptsLeft: suspend () -> Int? = { pin1AttemptsLeft(card) }
         val retention = Pin1Retention.of(card, before)
         if (!heldPinStillValid(pin, card, heldFor, heldGeneration) || !pin1Custody.admits(card, heldFor, retention)) {
             return RappCardAnswer.NotHeld
@@ -1964,8 +1989,9 @@ internal class RappPhoneProxyDispatcher(
                         holdLostBeforeSign = true
                         AuthenticationSignResult.Failure(AuthenticationSignFailure.TRANSPORT_ERROR)
                     } else {
-                        val digest = approval.value.digest
                         if (keyguard.isLocked) return@withPin null
+                        val digest = approval.value.digest
+                        check(!keyguard.isLocked)
                         signing = authCardService() ?: signing
                         signing.signAuthenticationDigest(
                             algorithm = algorithm,
@@ -2326,9 +2352,10 @@ internal class RappPhoneProxyDispatcher(
                 before = before,
                 attemptsLeft = attemptsLeft,
                 command = {
+                    if (keyguard.isLocked) return@run null
                     val request = approval.value
                     check(request is RappRequest.SignDocument || request is RappRequest.BatchSignDocuments)
-                    if (keyguard.isLocked) return@run null
+                    check(!keyguard.isLocked)
                     requestQualifiedSignature(algorithm, fresh ?: certificate, digest, pin)
                         ?: QualifiedSignResult.Failure(QualifiedSignFailure.CARD_UNAVAILABLE)
                 },
