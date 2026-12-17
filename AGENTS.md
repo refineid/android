@@ -22,6 +22,10 @@ Android app and RAPP reader for national electronic identity cards.
   names in commits, PRs, issues, logs, screenshots, or fixtures. Generate
   test keys/certs ephemerally (`TestCertificates`); never commit static
   CA/key bytes.
+- **No wildcard server binds:** never bind a listening socket to `0.0.0.0`
+  or `::` (or omit the bind address on `ServerSocket`) in tests or
+  production code unless there is a documented LAN/mDNS requirement;
+  default to loopback (`127.0.0.1` / `InetAddress.getLoopbackAddress()`).
 - **No gate bypass:** enable hooks once (`Scripts/install-hooks.sh` /
   `Scripts/bootstrap-macos.sh`); never `--no-verify` or weaken checks.
 
