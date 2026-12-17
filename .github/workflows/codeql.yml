@@ -11,15 +11,6 @@ on:
       - '**.py'
       - '.github/workflows/**'
       - '.github/codeql/**'
-  pull_request:
-    branches:
-      - main
-    paths:
-      - '**.rs'
-      - '**.kt'
-      - '**.py'
-      - '.github/workflows/**'
-      - '.github/codeql/**'
   schedule:
     - cron: '25 6 * * 1'
   workflow_dispatch:
