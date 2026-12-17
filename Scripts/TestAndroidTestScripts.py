@@ -14,6 +14,7 @@ are verified without attached hardware.
 
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 import grp
 import importlib.util
 import json
@@ -33,7 +34,7 @@ import unittest
 # Two login deadlines the script must honour independently of how many adb
 # calls one poll makes. A run's fixed startup cost cancels in their difference.
 LOGIN_DEADLINE_SECONDS = 0.25
-WIDER_LOGIN_DEADLINE_SECONDS = 2.25
+WIDER_LOGIN_DEADLINE_SECONDS = 1.05
 DEADLINE_DELTA_MIN_FRACTION = 0.5
 DEADLINE_DELTA_MAX_MULTIPLE = 2
 
@@ -1031,7 +1032,30 @@ class AndroidTestScriptsSuite(unittest.TestCase):
         self.assertNotEqual(bad_code.returncode, 0)
         self.assertIn('pairing code not readable', bad_code.stderr)
 
-    def test_rapp_tablet_browser_login_tag_filter_clear_boundary_and_snapshots(self):
+    @staticmethod
+    def _write_browser_ui_state(path: Path, final_tablet_node: str) -> None:
+        path.write_text(
+            json.dumps({
+                'emulator-5554': [
+                    '<hierarchy><node resource-id="mainScreen" bounds="[0,0][100,100]"/>'
+                    '<node resource-id="browserAction" bounds="[0,0][100,100]"/></hierarchy>',
+                    '<hierarchy><node resource-id="browserAction" bounds="[0,0][100,100]"/></hierarchy>',
+                    '<hierarchy><node resource-id="browserAction" bounds="[0,0][100,100]"/></hierarchy>',
+                    '<hierarchy><node resource-id="browserUrlField" bounds="[0,0][100,100]"/></hierarchy>',
+                    '<hierarchy><node resource-id="browserUrlField" bounds="[0,0][100,100]"/></hierarchy>',
+                    final_tablet_node,
+                ],
+                '192.0.2.10:5555': ['<hierarchy/>'],
+            }),
+            encoding='utf-8',
+        )
+
+    SIGNED_BROWSER_CHUNK = (
+        '01-01 00:00:00.100 1 1 I RefineID: browser:client-certificate-completed outcome=PROCEEDED\n'
+        '01-01 00:00:01.000 1 1 I RefineID: browser:signature status=SUCCEEDED\n'
+    )
+
+    def test_rapp_tablet_browser_login_traces_and_clear_boundary(self):
         traces = BROWSER_LOGIN.extract_browser_traces(
             '01-01 00:00:00.000 1 1 I RefineID: browser:client-certificate-request origin-allowed=true key-type-count=1 issuer-count=2\n'
             '01-01 00:00:00.100 1 1 I RefineID: browser:client-certificate-completed outcome=PROCEEDED\n'
@@ -1104,38 +1128,16 @@ class AndroidTestScriptsSuite(unittest.TestCase):
         bad_url = self.run_py('rapp-tablet-browser-login.py', '--url', 'http://example.invalid')
         self.assertEqual(bad_url.returncode, 2)
 
-        def write_browser_ui_state(path: Path, final_tablet_node: str) -> None:
-            path.write_text(
-                json.dumps({
-                    'emulator-5554': [
-                        '<hierarchy><node resource-id="mainScreen" bounds="[0,0][100,100]"/>'
-                        '<node resource-id="browserAction" bounds="[0,0][100,100]"/></hierarchy>',
-                        '<hierarchy><node resource-id="browserAction" bounds="[0,0][100,100]"/></hierarchy>',
-                        '<hierarchy><node resource-id="browserAction" bounds="[0,0][100,100]"/></hierarchy>',
-                        '<hierarchy><node resource-id="browserUrlField" bounds="[0,0][100,100]"/></hierarchy>',
-                        '<hierarchy><node resource-id="browserUrlField" bounds="[0,0][100,100]"/></hierarchy>',
-                        final_tablet_node,
-                    ],
-                    '192.0.2.10:5555': ['<hierarchy/>'],
-                }),
-                encoding='utf-8',
-            )
-
-        signed_chunk = (
-            '01-01 00:00:00.100 1 1 I RefineID: browser:client-certificate-completed outcome=PROCEEDED\n'
-            '01-01 00:00:01.000 1 1 I RefineID: browser:signature status=SUCCEEDED\n'
-        )
-
         # Pre-existing signed traces present before submitting URL must be cleared
         # immediately before KEYCODE_ENTER and never credited to the new navigation.
         self.clear_logs()
         stale_ui = self.root / 'login-stale-ui.json'
-        write_browser_ui_state(
+        self._write_browser_ui_state(
             stale_ui,
             '<hierarchy><node resource-id="browserView" bounds="[0,0][100,100]"/></hierarchy>',
         )
         logcat_buffer = self.root / 'logcat-buffer.txt'
-        logcat_buffer.write_text(signed_chunk, encoding='utf-8')
+        logcat_buffer.write_text(self.SIGNED_BROWSER_CHUNK, encoding='utf-8')
         stale_run = self.run_py(
             'rapp-tablet-browser-login.py',
             FAKE_UI_STATE=str(stale_ui),
@@ -1151,6 +1153,7 @@ class AndroidTestScriptsSuite(unittest.TestCase):
         enter_idx = adb_calls.index('-s emulator-5554 shell input keyevent KEYCODE_ENTER')
         self.assertTrue(type_idx < clear_idx < enter_idx, msg=f'bad logcat -c order: {adb_calls}')
 
+    def test_rapp_tablet_browser_login_focus_boundaries(self):
         # Focus loss at each boundary (before Ctrl+A, Del, type_text, and Enter) must block
         # that action and every subsequent editing/submit action.
         refineid_focus = '  mCurrentFocus=Window{1234 u0 fi.refineid.android/fi.refineid.android.MainActivity}\n'
@@ -1165,7 +1168,7 @@ class AndroidTestScriptsSuite(unittest.TestCase):
             with self.subTest(focus_boundary=case_name):
                 self.clear_logs()
                 focus_ui = self.root / f'login-focus-{case_name}.json'
-                write_browser_ui_state(
+                self._write_browser_ui_state(
                     focus_ui,
                     '<hierarchy><node resource-id="browserView" bounds="[0,0][100,100]"/></hierarchy>',
                 )
@@ -1185,18 +1188,19 @@ class AndroidTestScriptsSuite(unittest.TestCase):
                         msg=f'{case_name}: unexpected {marker} after focus loss: {calls}',
                     )
 
+    def test_rapp_tablet_browser_login_launcher_pid_and_pin_guards(self):
         # Signed traces while launcher (not RefineID browser) is visible must NOT confirm success,
         # and the test must observe at least two logcat reads to prove the marker check withheld it.
         self.clear_logs()
         launcher_ui = self.root / 'login-launcher-ui.json'
-        write_browser_ui_state(
+        self._write_browser_ui_state(
             launcher_ui,
             '<hierarchy><node resource-id="launcherHome" bounds="[0,0][100,100]"/></hierarchy>',
         )
         launcher_run = self.run_py(
             'rapp-tablet-browser-login.py',
             FAKE_UI_STATE=str(launcher_ui),
-            FAKE_ADB_LOGCAT=signed_chunk,
+            FAKE_ADB_LOGCAT=self.SIGNED_BROWSER_CHUNK,
             REFINEID_LOGIN_TIMEOUT_SECONDS='1.5',
             REFINEID_UI_POLL_SECONDS='0.01',
         )
@@ -1215,7 +1219,7 @@ class AndroidTestScriptsSuite(unittest.TestCase):
         # End-to-end mixed-PID traces must NOT confirm success when SUCCEEDED comes from another PID.
         self.clear_logs()
         mixed_pid_ui = self.root / 'login-mixed-pid-ui.json'
-        write_browser_ui_state(
+        self._write_browser_ui_state(
             mixed_pid_ui,
             '<hierarchy><node resource-id="browserView" bounds="[0,0][100,100]"/></hierarchy>',
         )
@@ -1240,7 +1244,7 @@ class AndroidTestScriptsSuite(unittest.TestCase):
 
         # Tablet PIN field must fail immediately.
         pin_ui = self.root / 'login-pin-state.json'
-        write_browser_ui_state(
+        self._write_browser_ui_state(
             pin_ui,
             '<hierarchy><node resource-id="browserPin1Field" bounds="[0,0][100,100]"/></hierarchy>',
         )
@@ -1248,9 +1252,11 @@ class AndroidTestScriptsSuite(unittest.TestCase):
         self.assertNotEqual(pin_leak.returncode, 0)
         self.assertIn('browserPin1Field', pin_leak.stderr)
 
+    def test_rapp_tablet_browser_login_snapshots_and_deadline(self):
+        signed_chunk = self.SIGNED_BROWSER_CHUNK
         # Trailing TLS error arriving in the snapshot after signature SUCCEEDED must fail.
         trailing_ui = self.root / 'login-trailing-ui.json'
-        write_browser_ui_state(
+        self._write_browser_ui_state(
             trailing_ui,
             '<hierarchy><node resource-id="browserView" bounds="[0,0][100,100]"/></hierarchy>',
         )
@@ -1272,7 +1278,7 @@ class AndroidTestScriptsSuite(unittest.TestCase):
 
         # A successful first request followed by a rejected second request must fail.
         rejected_ui = self.root / 'login-rejected-ui.json'
-        write_browser_ui_state(
+        self._write_browser_ui_state(
             rejected_ui,
             '<hierarchy><node resource-id="browserView" bounds="[0,0][100,100]"/></hierarchy>',
         )
@@ -1297,7 +1303,7 @@ class AndroidTestScriptsSuite(unittest.TestCase):
         # Confirmation of request A must NOT carry over to request B, even when A ages out
         # of the logcat ring buffer (A only -> B only -> B + TLS error).
         chained_ui = self.root / 'login-chained-ui.json'
-        write_browser_ui_state(
+        self._write_browser_ui_state(
             chained_ui,
             '<hierarchy><node resource-id="browserView" bounds="[0,0][100,100]"/></hierarchy>',
         )
@@ -1325,7 +1331,7 @@ class AndroidTestScriptsSuite(unittest.TestCase):
 
         # Clean successive snapshots report narrowed signature success.
         ok_ui = self.root / 'login-ok-ui.json'
-        write_browser_ui_state(
+        self._write_browser_ui_state(
             ok_ui,
             '<hierarchy><node resource-id="browserView" bounds="[0,0][100,100]"/></hierarchy>',
         )
@@ -1354,7 +1360,7 @@ class AndroidTestScriptsSuite(unittest.TestCase):
         def run_with_deadline(deadline_seconds: float):
             # The fake adb consumes one snapshot per dump, so each run starts
             # from the same preamble.
-            write_browser_ui_state(
+            self._write_browser_ui_state(
                 slow_ui,
                 '<hierarchy><node resource-id="browserView" bounds="[0,0][100,100]"/></hierarchy>',
             )
@@ -1936,5 +1942,31 @@ class AndroidTestScriptsSuite(unittest.TestCase):
         )
 
 
+def _run_one_test(name: str) -> tuple[str, int, str]:
+    proc = subprocess.run(
+        [sys.executable, '-B', '-W', 'error', __file__, f'AndroidTestScriptsSuite.{name}'],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        check=False,
+    )
+    return name, proc.returncode, proc.stderr
+
+
 if __name__ == '__main__':
-    unittest.main()
+    if len(sys.argv) > 1:
+        unittest.main()
+    else:
+        names = unittest.TestLoader().getTestCaseNames(AndroidTestScriptsSuite)
+        t0 = time.monotonic()
+        failed: list[tuple[str, str]] = []
+        with ThreadPoolExecutor(max_workers=min(8, os.cpu_count() or 4)) as pool:
+            for name, rc, err in pool.map(_run_one_test, names):
+                if rc != 0:
+                    failed.append((name, err))
+        elapsed = time.monotonic() - t0
+        if failed:
+            for name, err in failed:
+                print(f'FAIL: {name}\n{err}', file=sys.stderr)
+            sys.exit(1)
+        print(f'Ran {len(names)} tests in {elapsed:.3f}s\n\nOK')
