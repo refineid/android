@@ -33,14 +33,6 @@ internal class NativeCardManagementTest {
     @Test
     fun wireConstantsMatchRustCardManagementModule() {
         assertEquals(
-            NativeCardExchangeLevel.APDU.wireValue,
-            CardManagementChannelMode.fromExchangeLevel(NativeCardExchangeLevel.APDU).wireValue,
-        )
-        assertEquals(
-            NativeCardExchangeLevel.T0_TPDU.wireValue,
-            CardManagementChannelMode.fromExchangeLevel(NativeCardExchangeLevel.T0_TPDU).wireValue,
-        )
-        assertEquals(
             CardManagementChannelMode.entries.size,
             CardManagementChannelMode.entries
                 .map { it.wireValue }
@@ -58,8 +50,7 @@ internal class NativeCardManagementTest {
         val rustConstants = parseRustCardManagementConstants()
         val expectedKotlinWire =
             mapOf(
-                "CHANNEL_MODE_WIRED_APDU" to NativeCardManagementWire.CHANNEL_MODE_WIRED_APDU,
-                "CHANNEL_MODE_WIRED_T0_TPDU" to NativeCardManagementWire.CHANNEL_MODE_WIRED_T0_TPDU,
+                "CHANNEL_MODE_WIRED" to NativeCardManagementWire.CHANNEL_MODE_WIRED,
                 "CHANNEL_MODE_CONTACTLESS_PACE" to NativeCardManagementWire.CHANNEL_MODE_CONTACTLESS_PACE,
                 "CHANNEL_MODE_CONTACTLESS_HELD_SESSION" to
                     NativeCardManagementWire.CHANNEL_MODE_CONTACTLESS_HELD_SESSION,
@@ -109,62 +100,58 @@ internal class NativeCardManagementTest {
         val exchange = RecordingBlockExchange()
         val bridgeFailure = CardManagementResult.Failure(CardManagementFailure.BRIDGE_ERROR)
 
-        for (level in NativeCardExchangeLevel.entries) {
-            assertEquals(
-                bridgeFailure,
-                NativeCardManagement.probeCredentialHealth(level, readPinLengths = true, exchange = exchange),
-            )
+        assertEquals(
+            bridgeFailure,
+            NativeCardManagement.probeCredentialHealth(readPinLengths = true, exchange = exchange),
+        )
 
-            val pin1Current = secretBytes(CardPinLengths.FINEID.pin1.first)
-            val pin1Next = secretBytes(CardPinLengths.FINEID.pin1.first)
-            assertEquals(bridgeFailure, NativeCardManagement.changePin1(level, pin1Current, pin1Next, exchange))
-            assertZeroed(pin1Current, pin1Next)
+        val pin1Current = secretBytes(CardPinLengths.FINEID.pin1.first)
+        val pin1Next = secretBytes(CardPinLengths.FINEID.pin1.first)
+        assertEquals(bridgeFailure, NativeCardManagement.changePin1(pin1Current, pin1Next, exchange))
+        assertZeroed(pin1Current, pin1Next)
 
-            val pin2Current = secretBytes(CardPinLengths.FINEID.pin2.first)
-            val pin2Next = secretBytes(CardPinLengths.FINEID.pin2.first)
-            assertEquals(bridgeFailure, NativeCardManagement.changePin2(level, pin2Current, pin2Next, exchange))
-            assertZeroed(pin2Current, pin2Next)
+        val pin2Current = secretBytes(CardPinLengths.FINEID.pin2.first)
+        val pin2Next = secretBytes(CardPinLengths.FINEID.pin2.first)
+        assertEquals(bridgeFailure, NativeCardManagement.changePin2(pin2Current, pin2Next, exchange))
+        assertZeroed(pin2Current, pin2Next)
 
-            val pukForPin1 = secretBytes(CardPinLengths.FINEID.puk.first)
-            val unblockedPin1 = secretBytes(CardPinLengths.FINEID.pin1.first)
-            assertEquals(bridgeFailure, NativeCardManagement.unblockPin1(level, pukForPin1, unblockedPin1, exchange))
-            assertZeroed(pukForPin1, unblockedPin1)
+        val pukForPin1 = secretBytes(CardPinLengths.FINEID.puk.first)
+        val unblockedPin1 = secretBytes(CardPinLengths.FINEID.pin1.first)
+        assertEquals(bridgeFailure, NativeCardManagement.unblockPin1(pukForPin1, unblockedPin1, exchange))
+        assertZeroed(pukForPin1, unblockedPin1)
 
-            val pukForPin2 = secretBytes(CardPinLengths.FINEID.puk.first)
-            val unblockedPin2 = secretBytes(CardPinLengths.FINEID.pin2.first)
-            assertEquals(bridgeFailure, NativeCardManagement.unblockPin2(level, pukForPin2, unblockedPin2, exchange))
-            assertZeroed(pukForPin2, unblockedPin2)
+        val pukForPin2 = secretBytes(CardPinLengths.FINEID.puk.first)
+        val unblockedPin2 = secretBytes(CardPinLengths.FINEID.pin2.first)
+        assertEquals(bridgeFailure, NativeCardManagement.unblockPin2(pukForPin2, unblockedPin2, exchange))
+        assertZeroed(pukForPin2, unblockedPin2)
 
-            val fullCode = secretBytes(CardPinLengths.FINEID.puk.first)
-            val fullPin1 = secretBytes(CardPinLengths.FINEID.pin1.first)
-            val fullPin2 = secretBytes(CardPinLengths.FINEID.pin2.first)
-            assertEquals(
-                bridgeFailure,
-                NativeCardManagement.activateCard(
-                    level,
-                    CardManagementScheme.PUK,
-                    fullCode,
-                    fullPin1,
-                    fullPin2,
-                    exchange,
-                ),
-            )
-            assertZeroed(fullCode, fullPin1, fullPin2)
+        val fullCode = secretBytes(CardPinLengths.FINEID.puk.first)
+        val fullPin1 = secretBytes(CardPinLengths.FINEID.pin1.first)
+        val fullPin2 = secretBytes(CardPinLengths.FINEID.pin2.first)
+        assertEquals(
+            bridgeFailure,
+            NativeCardManagement.activateCard(
+                CardManagementScheme.PUK,
+                fullCode,
+                fullPin1,
+                fullPin2,
+                exchange,
+            ),
+        )
+        assertZeroed(fullCode, fullPin1, fullPin2)
 
-            val codeWithoutPins = secretBytes(PRESET_ACTIVATION_CODE_LENGTH)
-            assertEquals(
-                bridgeFailure,
-                NativeCardManagement.activateCard(
-                    level,
-                    CardManagementScheme.PRESET_PIN,
-                    codeWithoutPins,
-                    newPin1 = null,
-                    newPin2 = null,
-                    exchange = exchange,
-                ),
-            )
-            assertZeroed(codeWithoutPins)
-        }
+        val codeWithoutPins = secretBytes(PRESET_ACTIVATION_CODE_LENGTH)
+        assertEquals(
+            bridgeFailure,
+            NativeCardManagement.activateCard(
+                CardManagementScheme.PRESET_PIN,
+                codeWithoutPins,
+                newPin1 = null,
+                newPin2 = null,
+                exchange = exchange,
+            ),
+        )
+        assertZeroed(codeWithoutPins)
         assertEquals(NativeCardManagementWire.ZERO_INT, exchange.invocations)
     }
 

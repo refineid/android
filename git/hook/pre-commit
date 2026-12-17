@@ -29,4 +29,22 @@ if git rev-parse --verify HEAD > /dev/null 2>&1; then
     fi
 fi
 
+# Keep version.properties and all three native Cargo manifests/lockfiles
+# stamped with the UTC day whenever code changes are committed (never on
+# meta-only commits touching hooks, scripts, workflows, or docs).
+lane=$(python3 -B "$root/tools/push-scope.py" --staged | sed -n 's/^LANE=//p')
+if [[ "$lane" != "meta" ]]; then
+    stamped=$("$root/Scripts/stamp-version.sh" --if-date-changed)
+    if [[ -n "$stamped" ]]; then
+        echo "$stamped"
+        git add "$root/version.properties" \
+            "$root/native/refineid-android-core/Cargo.toml" \
+            "$root/native/refineid-android-core/Cargo.lock" \
+            "$root/native/refineid-rapp-android/Cargo.toml" \
+            "$root/native/refineid-rapp-android/Cargo.lock" \
+            "$root/native/refineid-doc-sign-android/Cargo.toml" \
+            "$root/native/refineid-doc-sign-android/Cargo.lock"
+    fi
+fi
+
 exec "$root/tools/verify-commit.sh"

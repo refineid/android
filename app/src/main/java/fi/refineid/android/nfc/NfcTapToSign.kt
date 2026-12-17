@@ -7,7 +7,6 @@ import android.nfc.tech.IsoDep
 import android.os.Handler
 import android.os.Looper
 import fi.refineid.android.core.NativeCardAccessResult
-import fi.refineid.android.core.NativeCardExchangeLevel
 import fi.refineid.android.core.NativeCardSessionMaterial
 import fi.refineid.android.core.NativeContactlessCore
 import fi.refineid.android.diagnostics.AppTrace
@@ -266,7 +265,6 @@ internal class IsoDepSignTapCard(
 
     override fun probe(tag: IsoDep): NativeCardAccessResult =
         NativeContactlessCore.probeCardAccess(
-            exchangeLevel = NativeCardExchangeLevel.APDU,
             exchange = NfcNativeBlockExchange(IsoDepCardChannel(tag)),
         )
 

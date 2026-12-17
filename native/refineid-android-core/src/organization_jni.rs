@@ -10,12 +10,12 @@ use jni::sys::{jboolean, jint};
 use jni::{Env, NativeMethod};
 use refineid_auth::PinSlot;
 
+use crate::apdu_transport::{ApduCardTransport, SingleBlockExchange};
 use crate::authentication_signer::AuthenticationSignFailure;
 use crate::card_certificate::CertificateReadFailure;
 use crate::card_management::{
     MANAGEMENT_TAG_BRIDGE_ERROR, encode_credential_health_reply, encode_manage_outcome_reply,
 };
-use crate::card_transport::{AndroidCardTransport, CardExchangeLevel, SingleBlockExchange};
 use crate::contactless::{ContactlessOpenOutcome, ManagedPin};
 use crate::jni_card_exchange::JniBlockExchange;
 use crate::organization_card::{
@@ -121,8 +121,8 @@ const _: NativeMethod = jni::native_method! {
 /// contactless interface carries whole commands.
 fn apdu_transport<Exchange: SingleBlockExchange>(
     exchange: Exchange,
-) -> AndroidCardTransport<Exchange> {
-    AndroidCardTransport::new(exchange, CardExchangeLevel::Apdu)
+) -> ApduCardTransport<Exchange> {
+    ApduCardTransport::new(exchange)
 }
 
 fn reply<'local>(
@@ -306,14 +306,11 @@ fn organization_authenticate_and_sign_native<'local>(
         &pin,
         &message,
         callback,
-        |exchange, algorithm, pin_bytes, input| {
-            let (result, transport) = organization_authenticate_and_sign(
-                apdu_transport(exchange),
-                algorithm,
-                pin_bytes,
-                input,
-            );
-            (result, transport.into_exchange())
+        |transport, algorithm, pin_bytes, input| {
+            let (result, transport) =
+                organization_authenticate_and_sign(transport, algorithm, pin_bytes, input);
+            let bridge_failed = transport.bridge_failed();
+            (result, bridge_failed)
         },
     )
 }
@@ -342,16 +339,17 @@ fn organization_qualified_sign_native<'local>(
         env,
         request,
         callback,
-        |exchange, algorithm, pin_bytes, input, expected| {
+        |transport, algorithm, pin_bytes, input, expected| {
             let (result, transport) = organization_qualified_sign(
-                apdu_transport(exchange),
+                transport,
                 algorithm,
                 pin_bytes,
                 input,
                 expected,
                 read_ca_certificates,
             );
-            (result, transport.into_exchange())
+            let bridge_failed = transport.bridge_failed();
+            (result, bridge_failed)
         },
     )
 }

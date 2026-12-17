@@ -26,8 +26,7 @@ internal data class Pin1Verification(
 internal object NativePin1Verification {
     fun verify(
         pin1: Pin1Submission,
-        exchange: NativeBlockExchange,
-        exchangeLevel: NativeCardExchangeLevel = NativeCardExchangeLevel.APDU,
+        exchange: NativeBlockExchange?,
         heldSessionOwner: ContactlessSessionOwner? = null,
     ): Pin1Verification =
         try {
@@ -37,7 +36,6 @@ internal object NativePin1Verification {
                 } else {
                     decode(
                         verifyPin1Native(
-                            exchangeLevel = exchangeLevel.wireValue,
                             heldSessionOwner = heldSessionOwner?.wireValue ?: NO_HELD_SESSION_OWNER,
                             pin = bytes,
                             callback = exchange,
@@ -90,10 +88,9 @@ internal object NativePin1Verification {
 
     @JvmStatic
     private external fun verifyPin1Native(
-        exchangeLevel: Int,
         heldSessionOwner: Int,
         pin: ByteArray,
-        callback: Any,
+        callback: Any?,
     ): ByteArray
 
     private const val NO_HELD_SESSION_OWNER = -1

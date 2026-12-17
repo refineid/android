@@ -32,21 +32,15 @@ internal sealed interface NativeCardAccessResult {
 
 /** Native boundary for credential-free contactless card recognition. */
 internal object NativeContactlessCore {
-    fun probeCardAccess(
-        exchangeLevel: NativeCardExchangeLevel,
-        exchange: NativeBlockExchange,
-    ): NativeCardAccessResult {
-        val startedAt = AppTrace.nativeCardAccessProbeStarted(exchangeLevel)
+    fun probeCardAccess(exchange: NativeBlockExchange?): NativeCardAccessResult {
+        val startedAt = AppTrace.nativeCardAccessProbeStarted()
         val result =
             if (!NativeCore.isLoaded) {
                 NativeCardAccessResult.Failure(NativeCardAccessFailure.BRIDGE_ERROR)
             } else {
                 try {
                     NativeCardAccessReply.decode(
-                        probeCardAccessNative(
-                            exchangeLevel = exchangeLevel.wireValue,
-                            callback = exchange,
-                        ),
+                        probeCardAccessNative(callback = exchange),
                     )
                 } catch (_: LinkageError) {
                     NativeCardAccessResult.Failure(NativeCardAccessFailure.BRIDGE_ERROR)
@@ -133,7 +127,7 @@ internal object NativeContactlessCore {
         canCopy: ByteArray,
         exchange: NativeBlockExchange,
     ): NativeCertificateReadResult<NativeQualifiedCertificate> {
-        val startedAt = AppTrace.nativeQualifiedCertificateReadStarted(NativeCardExchangeLevel.APDU)
+        val startedAt = AppTrace.nativeQualifiedCertificateReadStarted()
         val result =
             if (!NativeCore.isLoaded) {
                 canCopy.fill(0)
@@ -177,7 +171,7 @@ internal object NativeContactlessCore {
         canCopy: ByteArray,
         exchange: NativeBlockExchange,
     ): NativePin2PreflightResult {
-        val startedAt = AppTrace.nativePin2StatusProbeStarted(NativeCardExchangeLevel.APDU)
+        val startedAt = AppTrace.nativePin2StatusProbeStarted()
         val result =
             if (!NativeCore.isLoaded) {
                 canCopy.fill(0)
@@ -297,10 +291,7 @@ internal object NativeContactlessCore {
     }
 
     @JvmStatic
-    private external fun probeCardAccessNative(
-        exchangeLevel: Int,
-        callback: Any,
-    ): ByteArray
+    private external fun probeCardAccessNative(callback: Any?): ByteArray
 
     @JvmStatic
     private external fun contactlessAuthenticateAndSignNative(

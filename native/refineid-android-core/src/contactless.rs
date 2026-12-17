@@ -34,8 +34,6 @@ use crate::card_management::{
     CardManagementFailure, CredentialHealthAnswer, PinLengthsRead, PinManageOp, activate_card,
     decided_activation_scheme, manage_pin, probe_credential_health,
 };
-use crate::card_transport::CardExchangeLevel;
-use crate::card_transport::{AndroidCardTransport, SingleBlockExchange};
 use crate::certificate_validity::validity_start_epoch_seconds;
 use crate::organization_card::{
     CardClassificationFailure, ContactlessCardKind, classify_contactless_card,
@@ -415,11 +413,11 @@ where
 /// retained, so the operation that follows reuses this channel instead of
 /// running PACE a second time. A failed open retains nothing and the holder
 /// reconnects.
-pub(crate) fn contactless_connect<Exchange: SingleBlockExchange>(
+pub(crate) fn contactless_connect<T: CardTransport>(
     owner: ContactlessSessionOwner,
-    transport: AndroidCardTransport<Exchange>,
+    transport: T,
     can_bytes: Vec<u8>,
-) -> (ContactlessOpenOutcome, Exchange) {
+) -> (ContactlessOpenOutcome, T) {
     // A fresh connect supersedes any session a prior card left behind on this transport.
     contactless_close(owner);
     let (outcome, transport, session) = match open_secure_channel(transport, can_bytes) {
@@ -431,9 +429,9 @@ pub(crate) fn contactless_connect<Exchange: SingleBlockExchange>(
             let (transport, session) = secure.into_parts();
             (outcome, transport, session)
         }
-        Err((exchange, failure)) => (
+        Err((transport, failure)) => (
             ContactlessOpenOutcome::Failure(certificate_channel_failure(failure)),
-            AndroidCardTransport::new(exchange, CardExchangeLevel::Apdu),
+            transport,
             None,
         ),
     };
@@ -445,51 +443,48 @@ pub(crate) fn contactless_connect<Exchange: SingleBlockExchange>(
     {
         store_held_session(owner, session);
     }
-    (outcome, transport.into_exchange())
+    (outcome, transport)
 }
 
 /// One authentication signature inside `channel`. The PIN1 is zeroized on
 /// every path that stops before the reviewed signer consumes it.
-pub(crate) fn contactless_authenticate_and_sign<Exchange: SingleBlockExchange>(
-    transport: AndroidCardTransport<Exchange>,
+pub(crate) fn contactless_authenticate_and_sign<T: CardTransport>(
+    transport: T,
     channel: ContactlessChannel,
     algorithm: AuthenticationSigningAlgorithm,
     mut pin_bytes: Vec<u8>,
     input: AuthenticationSigningInput<'_>,
 ) -> (
     Result<AuthenticationSignature, AuthenticationSignFailure>,
-    Exchange,
+    T,
 ) {
     match open_contactless_channel(transport, channel) {
         Ok(mut open) => {
             let result = authenticate_and_sign(&mut open.secure, algorithm, pin_bytes, input);
             (result, close_contactless_channel(open))
         }
-        Err((failure, exchange)) => {
+        Err((failure, transport)) => {
             pin_bytes.fill(0);
             let failure = match failure {
                 ChannelOpenFailure::Handshake(failure) => sign_channel_failure(failure),
                 ChannelOpenFailure::NoHeldSession => AuthenticationSignFailure::CardUnavailable,
                 ChannelOpenFailure::Selection(error) => sign_selection_failure(error),
             };
-            (Err(failure), exchange)
+            (Err(failure), transport)
         }
     }
 }
 
 /// Verify PIN1 on `owner`'s retained secure channel and preserve its
 /// advanced state when secure messaging remained synchronized.
-pub(crate) fn contactless_verify_pin1_on_session<Exchange: SingleBlockExchange>(
+pub(crate) fn contactless_verify_pin1_on_session<T: CardTransport>(
     owner: ContactlessSessionOwner,
-    transport: AndroidCardTransport<Exchange>,
+    transport: T,
     mut pin_bytes: Vec<u8>,
-) -> (Result<(), AuthenticationSignFailure>, Exchange) {
+) -> (Result<(), AuthenticationSignFailure>, T) {
     let Some(session) = take_held_session(owner) else {
         pin_bytes.fill(0);
-        return (
-            Err(AuthenticationSignFailure::CardUnavailable),
-            transport.into_exchange(),
-        );
+        return (Err(AuthenticationSignFailure::CardUnavailable), transport);
     };
     let mut secure = SmTransport::new(transport, session);
     if let Err(error) = secure.select_pkcs15_application() {
@@ -498,8 +493,7 @@ pub(crate) fn contactless_verify_pin1_on_session<Exchange: SingleBlockExchange>(
             Err(sign_selection_failure(error)),
             secure
                 .into_inner()
-                .unwrap_or_else(refineid_pace::PoisonedTransport::into_transport_for_reset)
-                .into_exchange(),
+                .unwrap_or_else(refineid_pace::PoisonedTransport::into_transport_for_reset),
         );
     }
     let result = verify_authentication_pin(&mut secure, pin_bytes);
@@ -507,7 +501,7 @@ pub(crate) fn contactless_verify_pin1_on_session<Exchange: SingleBlockExchange>(
     if let Some(session) = session {
         store_held_session(owner, session);
     }
-    (result, transport.into_exchange())
+    (result, transport)
 }
 
 /// Serve the qualified-certificate read across the PACE secure channel.
@@ -530,22 +524,22 @@ impl<T: CardTransport> QualifiedCertificateSource for SmTransport<T, OpenedByCan
 /// The qualified-certificate read inside `channel`. The read leaves
 /// EF.4332 selected; the next operation re-selects the PKCS#15
 /// application, so no authentication context has to be restored here.
-pub(crate) fn contactless_read_qualified_certificate<Exchange: SingleBlockExchange>(
-    transport: AndroidCardTransport<Exchange>,
+pub(crate) fn contactless_read_qualified_certificate<T: CardTransport>(
+    transport: T,
     channel: ContactlessChannel,
-) -> (Result<CardCertificate, CertificateReadFailure>, Exchange) {
+) -> (Result<CardCertificate, CertificateReadFailure>, T) {
     match open_contactless_channel(transport, channel) {
         Ok(mut open) => {
             let result = read_qualified_certificate(&mut open.secure);
             (result, close_contactless_channel(open))
         }
-        Err((failure, exchange)) => {
+        Err((failure, transport)) => {
             let failure = match failure {
                 ChannelOpenFailure::Handshake(failure) => certificate_channel_failure(failure),
                 ChannelOpenFailure::NoHeldSession => CertificateReadFailure::CardUnavailable,
                 ChannelOpenFailure::Selection(error) => map_pkcs15_error(error),
             };
-            (Err(failure), exchange)
+            (Err(failure), transport)
         }
     }
 }
@@ -553,36 +547,36 @@ pub(crate) fn contactless_read_qualified_certificate<Exchange: SingleBlockExchan
 /// The counter-safe PIN2 preflight inside `channel`. The session CAN was
 /// proven at connect, so a channel refusal here folds to a transport
 /// anomaly, not a CAN fault.
-pub(crate) fn contactless_probe_pin2<Exchange: SingleBlockExchange>(
-    transport: AndroidCardTransport<Exchange>,
+pub(crate) fn contactless_probe_pin2<T: CardTransport>(
+    transport: T,
     channel: ContactlessChannel,
-) -> (Result<PinPreflight, PinPreflightFailure>, Exchange) {
+) -> (Result<PinPreflight, PinPreflightFailure>, T) {
     match open_contactless_channel(transport, channel) {
         Ok(mut open) => {
             let result = probe_pin_preflight(&mut open.secure, PinSlot::Pin2);
             (result, close_contactless_channel(open))
         }
-        Err((failure, exchange)) => {
+        Err((failure, transport)) => {
             let failure = match failure {
                 ChannelOpenFailure::Handshake(failure) => pin2_channel_failure(failure),
                 ChannelOpenFailure::NoHeldSession => PinPreflightFailure::CardUnavailable,
                 ChannelOpenFailure::Selection(error) => pin2_selection_failure(error),
             };
-            (Err(failure), exchange)
+            (Err(failure), transport)
         }
     }
 }
 
 /// One qualified signature inside `channel`. The PIN2 is zeroized on
 /// every path that stops before the reviewed signer consumes it.
-pub(crate) fn contactless_qualified_sign<Exchange: SingleBlockExchange>(
-    transport: AndroidCardTransport<Exchange>,
+pub(crate) fn contactless_qualified_sign<T: CardTransport>(
+    transport: T,
     channel: ContactlessChannel,
     algorithm: QualifiedSigningAlgorithm,
     mut pin_bytes: Vec<u8>,
     input: QualifiedSigningInput<'_>,
     expected_certificate: &[u8],
-) -> (Result<QualifiedSignature, QualifiedSignFailure>, Exchange) {
+) -> (Result<QualifiedSignature, QualifiedSignFailure>, T) {
     match open_contactless_channel(transport, channel) {
         Ok(mut open) => {
             let result = qualified_sign(
@@ -594,14 +588,14 @@ pub(crate) fn contactless_qualified_sign<Exchange: SingleBlockExchange>(
             );
             (result, close_contactless_channel(open))
         }
-        Err((failure, exchange)) => {
+        Err((failure, transport)) => {
             pin_bytes.fill(0);
             let failure = match failure {
                 ChannelOpenFailure::Handshake(failure) => qualified_channel_failure(failure),
                 ChannelOpenFailure::NoHeldSession => QualifiedSignFailure::CardUnavailable,
                 ChannelOpenFailure::Selection(error) => qualified_selection_failure(error),
             };
-            (Err(failure), exchange)
+            (Err(failure), transport)
         }
     }
 }
@@ -635,14 +629,13 @@ pub(crate) enum ManagedPin {
 
 /// An open contactless channel, selected on the PKCS#15 application, and
 /// the owner whose slot keeps its session after the operation.
-struct OpenContactlessChannel<Exchange: SingleBlockExchange> {
-    secure: SmTransport<AndroidCardTransport<Exchange>, OpenedByCan>,
+struct OpenContactlessChannel<T: CardTransport> {
+    secure: SmTransport<T, OpenedByCan>,
     session_owner: Option<ContactlessSessionOwner>,
 }
 
-/// The error of the secure-messaging transport over the Android exchange.
-type SecureTransportError<Exchange> =
-    <SmTransport<AndroidCardTransport<Exchange>, OpenedByCan> as CardTransport>::Error;
+/// The error of the secure-messaging transport over `T`.
+type SecureTransportError<T> = <SmTransport<T, OpenedByCan> as CardTransport>::Error;
 
 /// Why a contactless channel did not open; each operation maps it onto
 /// its own failure vocabulary.
@@ -659,28 +652,25 @@ enum ChannelOpenFailure<E> {
 /// command of the operation then runs inside secure messaging: a card
 /// opened under PACE refuses a plain command and ends its channel. A
 /// failed re-select drops a held session so the holder reconnects. On
-/// failure the exchange is handed back so the JNI border can inspect it.
-fn open_contactless_channel<Exchange: SingleBlockExchange>(
-    transport: AndroidCardTransport<Exchange>,
+/// failure the transport is handed back so the JNI border can inspect it.
+fn open_contactless_channel<T: CardTransport>(
+    transport: T,
     channel: ContactlessChannel,
-) -> Result<
-    OpenContactlessChannel<Exchange>,
-    (ChannelOpenFailure<SecureTransportError<Exchange>>, Exchange),
-> {
+) -> Result<OpenContactlessChannel<T>, (ChannelOpenFailure<SecureTransportError<T>>, T)> {
     let mut channel = channel;
     let (mut secure, session_owner) = match &mut channel {
         ContactlessChannel::Pace(can_bytes) => {
             match open_secure_channel(transport, core::mem::take(can_bytes)) {
                 Ok(secure) => (secure, None),
-                Err((exchange, failure)) => {
-                    return Err((ChannelOpenFailure::Handshake(failure), exchange));
+                Err((transport, failure)) => {
+                    return Err((ChannelOpenFailure::Handshake(failure), transport));
                 }
             }
         }
         ContactlessChannel::HeldSession(owner) => {
             let owner = *owner;
             let Some(session) = take_held_session(owner) else {
-                return Err((ChannelOpenFailure::NoHeldSession, transport.into_exchange()));
+                return Err((ChannelOpenFailure::NoHeldSession, transport));
             };
             (SmTransport::new(transport, session), Some(owner))
         }
@@ -694,23 +684,20 @@ fn open_contactless_channel<Exchange: SingleBlockExchange>(
             ChannelOpenFailure::Selection(error),
             secure
                 .into_inner()
-                .unwrap_or_else(refineid_pace::PoisonedTransport::into_transport_for_reset)
-                .into_exchange(),
+                .unwrap_or_else(refineid_pace::PoisonedTransport::into_transport_for_reset),
         )),
     }
 }
 
 /// End the operation: keep a held session for the next operation under
 /// the same field when secure messaging remained synchronized, drop a
-/// one-shot one, and hand the exchange back.
-fn close_contactless_channel<Exchange: SingleBlockExchange>(
-    channel: OpenContactlessChannel<Exchange>,
-) -> Exchange {
+/// one-shot one, and hand the transport back.
+fn close_contactless_channel<T: CardTransport>(channel: OpenContactlessChannel<T>) -> T {
     let (transport, session) = channel.secure.into_parts();
     if let (Some(owner), Some(session)) = (channel.session_owner, session) {
         store_held_session(owner, session);
     }
-    transport.into_exchange()
+    transport
 }
 
 /// A channel that did not open, in the management vocabulary.
@@ -724,54 +711,51 @@ fn management_open_failure<E>(failure: ChannelOpenFailure<E>) -> CardManagementF
 
 /// The credential health probe inside `channel`, with the card's PIN and
 /// PUK lengths when `lengths_read` asks for them.
-pub(crate) fn contactless_probe_credential_health<Exchange: SingleBlockExchange>(
-    transport: AndroidCardTransport<Exchange>,
+pub(crate) fn contactless_probe_credential_health<T: CardTransport>(
+    transport: T,
     channel: ContactlessChannel,
     lengths_read: PinLengthsRead,
-) -> (
-    Result<CredentialHealthAnswer, CardManagementFailure>,
-    Exchange,
-) {
+) -> (Result<CredentialHealthAnswer, CardManagementFailure>, T) {
     match open_contactless_channel(transport, channel) {
         Ok(mut open) => {
             let result = probe_credential_health(&mut open.secure, lengths_read);
             (result, close_contactless_channel(open))
         }
-        Err((failure, exchange)) => (Err(management_open_failure(failure)), exchange),
+        Err((failure, transport)) => (Err(management_open_failure(failure)), transport),
     }
 }
 
 /// Run `op` inside `channel`, presenting `first_bytes` and setting
 /// `new_bytes`.
-pub(crate) fn contactless_manage_pin<Exchange: SingleBlockExchange>(
-    transport: AndroidCardTransport<Exchange>,
+pub(crate) fn contactless_manage_pin<T: CardTransport>(
+    transport: T,
     channel: ContactlessChannel,
     op: PinManageOp,
     mut first_bytes: Vec<u8>,
     mut new_bytes: Vec<u8>,
-) -> (Result<ManageOutcome, CardManagementFailure>, Exchange) {
+) -> (Result<ManageOutcome, CardManagementFailure>, T) {
     match open_contactless_channel(transport, channel) {
         Ok(mut open) => {
             let result = manage_pin(&mut open.secure, op, first_bytes, new_bytes);
             (result, close_contactless_channel(open))
         }
-        Err((failure, exchange)) => {
+        Err((failure, transport)) => {
             first_bytes.fill(0);
             new_bytes.fill(0);
-            (Err(management_open_failure(failure)), exchange)
+            (Err(management_open_failure(failure)), transport)
         }
     }
 }
 
 /// Card activation inside `channel`, under the scheme `scheme_byte` names.
-pub(crate) fn contactless_activate_card<Exchange: SingleBlockExchange>(
-    transport: AndroidCardTransport<Exchange>,
+pub(crate) fn contactless_activate_card<T: CardTransport>(
+    transport: T,
     channel: ContactlessChannel,
     scheme_byte: u8,
     mut code_bytes: Vec<u8>,
     mut new_pin1_bytes: Option<Vec<u8>>,
     mut new_pin2_bytes: Option<Vec<u8>>,
-) -> (Result<ActivationReport, CardManagementFailure>, Exchange) {
+) -> (Result<ActivationReport, CardManagementFailure>, T) {
     match open_contactless_channel(transport, channel) {
         Ok(mut open) => {
             let result = activate_card(
@@ -783,7 +767,7 @@ pub(crate) fn contactless_activate_card<Exchange: SingleBlockExchange>(
             );
             (result, close_contactless_channel(open))
         }
-        Err((failure, exchange)) => {
+        Err((failure, transport)) => {
             code_bytes.fill(0);
             for bytes in [new_pin1_bytes.as_mut(), new_pin2_bytes.as_mut()]
                 .into_iter()
@@ -791,25 +775,22 @@ pub(crate) fn contactless_activate_card<Exchange: SingleBlockExchange>(
             {
                 bytes.fill(0);
             }
-            (Err(management_open_failure(failure)), exchange)
+            (Err(management_open_failure(failure)), transport)
         }
     }
 }
 
 /// Reconstruct the typed CAN and run the PACE handshake. On failure the
-/// exchange is handed back so the JNI border can inspect it.
-fn open_secure_channel<Exchange: SingleBlockExchange>(
-    mut transport: AndroidCardTransport<Exchange>,
+/// transport is handed back so the JNI border can inspect it.
+fn open_secure_channel<T: CardTransport>(
+    mut transport: T,
     can_bytes: Vec<u8>,
-) -> Result<
-    SmTransport<AndroidCardTransport<Exchange>, OpenedByCan>,
-    (Exchange, SecureChannelFailure),
-> {
+) -> Result<SmTransport<T, OpenedByCan>, (T, SecureChannelFailure)> {
     let Some(can) = reconstruct_can(can_bytes) else {
-        return Err((transport.into_exchange(), SecureChannelFailure::Bridge));
+        return Err((transport, SecureChannelFailure::Bridge));
     };
     if let Err(failure) = abort_stale_secure_messaging(&mut transport) {
-        return Err((transport.into_exchange(), failure));
+        return Err((transport, failure));
     }
     // The PACE suite and its domain parameter come from EF.CardAccess in
     // the master file, read in plain before the handshake, and so does the
@@ -819,19 +800,16 @@ fn open_secure_channel<Exchange: SingleBlockExchange>(
         Ok(card_access) => card_access,
         Err(error) => {
             let failure = map_pace_error(&error);
-            return Err((transport.into_exchange(), failure));
+            return Err((transport, failure));
         }
     };
     match classify_contactless_card(&mut transport, &card_access) {
         Ok(Some(ContactlessCardKind::Personal)) => {}
         Ok(Some(ContactlessCardKind::Organization)) => {
-            return Err((
-                transport.into_exchange(),
-                SecureChannelFailure::OrganizationCard,
-            ));
+            return Err((transport, SecureChannelFailure::OrganizationCard));
         }
         Ok(None) => {
-            return Err((transport.into_exchange(), SecureChannelFailure::UnknownCard));
+            return Err((transport, SecureChannelFailure::UnknownCard));
         }
         Err(failure) => {
             let mapped = match failure {
@@ -839,7 +817,7 @@ fn open_secure_channel<Exchange: SingleBlockExchange>(
                 CardClassificationFailure::Transport => SecureChannelFailure::Transport,
                 CardClassificationFailure::Bridge => SecureChannelFailure::Bridge,
             };
-            return Err((transport.into_exchange(), mapped));
+            return Err((transport, mapped));
         }
     }
     // Every channel here is opened by the CAN, so the PIN commands on it
@@ -849,7 +827,7 @@ fn open_secure_channel<Exchange: SingleBlockExchange>(
         Ok(session) => Ok(SmTransport::new(transport, session)),
         Err(error) => {
             let failure = map_pace_error(&error);
-            Err((transport.into_exchange(), failure))
+            Err((transport, failure))
         }
     }
 }
@@ -1099,15 +1077,13 @@ mod tests {
         map_pace_error, open_preflight_failure, pin2_channel_failure, qualified_channel_failure,
         reconstruct_can, sign_channel_failure, sign_selection_failure,
     };
+    use crate::apdu_transport::{ApduCardTransport, SingleBlockExchange, SingleExchangeOutcome};
     use crate::authentication_signer::{
         AuthenticationSignFailure, AuthenticationSigningAlgorithm, AuthenticationSigningInput,
     };
     use crate::card_certificate::CertificateReadFailure;
     use crate::card_management::{
         ACTIVATION_SCHEME_PUK, CardManagementFailure, PinLengthsRead, PinManageOp,
-    };
-    use crate::card_transport::{
-        AndroidCardTransport, CardExchangeLevel, SingleBlockExchange, SingleExchangeOutcome,
     };
     use crate::pin_status::PinPreflightFailure;
     use crate::qualified_signer::{
@@ -1142,8 +1118,8 @@ mod tests {
         }
     }
 
-    fn transport() -> AndroidCardTransport<CountingExchange> {
-        AndroidCardTransport::new(CountingExchange::default(), CardExchangeLevel::Apdu)
+    fn transport() -> ApduCardTransport<CountingExchange> {
+        ApduCardTransport::new(CountingExchange::default())
     }
 
     #[test]
@@ -1218,7 +1194,7 @@ mod tests {
                 health,
                 Err(CardManagementFailure::CardUnavailable)
             ));
-            assert_eq!(exchange.blocks, 0);
+            assert_eq!(exchange.into_exchange().blocks, 0);
 
             let (change, exchange) = contactless_manage_pin(
                 transport(),
@@ -1228,7 +1204,7 @@ mod tests {
                 SYNTHETIC_NEW_PIN1.to_vec(),
             );
             assert_eq!(change, unavailable);
-            assert_eq!(exchange.blocks, 0);
+            assert_eq!(exchange.into_exchange().blocks, 0);
 
             let (unblock, exchange) = contactless_manage_pin(
                 transport(),
@@ -1238,7 +1214,7 @@ mod tests {
                 SYNTHETIC_NEW_PIN1.to_vec(),
             );
             assert_eq!(unblock, unavailable);
-            assert_eq!(exchange.blocks, 0);
+            assert_eq!(exchange.into_exchange().blocks, 0);
 
             let (activation, exchange) = contactless_activate_card(
                 transport(),
@@ -1249,7 +1225,7 @@ mod tests {
                 None,
             );
             assert_eq!(activation, Err(CardManagementFailure::CardUnavailable));
-            assert_eq!(exchange.blocks, 0);
+            assert_eq!(exchange.into_exchange().blocks, 0);
         }
     }
 
@@ -1383,7 +1359,7 @@ mod tests {
         ] {
             let (outcome, exchange) = contactless_connect(
                 ContactlessSessionOwner::Nfc,
-                AndroidCardTransport::new(card_access_exchange(domain), CardExchangeLevel::Apdu),
+                ApduCardTransport::new(card_access_exchange(domain)),
                 SYNTHETIC_CAN_DIGITS.to_vec(),
             );
             assert!(matches!(
@@ -1391,7 +1367,7 @@ mod tests {
                 ContactlessOpenOutcome::Failure(CertificateReadFailure::OrganizationCard)
             ));
             assert!(
-                sent_general_authenticate(&exchange).is_empty(),
+                sent_general_authenticate(&exchange.into_exchange()).is_empty(),
                 "no PACE GENERAL AUTHENTICATE starts against an organization card"
             );
         }
@@ -1407,7 +1383,7 @@ mod tests {
                 card_access_exchange_with_statuses(domain, SW_SUCCESS, SW_REFERENCE_NOT_FOUND);
             let (outcome, exchange) = contactless_connect(
                 ContactlessSessionOwner::Nfc,
-                AndroidCardTransport::new(exchange, CardExchangeLevel::Apdu),
+                ApduCardTransport::new(exchange),
                 SYNTHETIC_CAN_DIGITS.to_vec(),
             );
             assert!(matches!(
@@ -1415,7 +1391,7 @@ mod tests {
                 ContactlessOpenOutcome::Failure(CertificateReadFailure::PaceRejected)
             ));
             assert!(
-                !sent_general_authenticate(&exchange).is_empty(),
+                !sent_general_authenticate(&exchange.into_exchange()).is_empty(),
                 "NIST personal card proceeds to CAN PACE handshake"
             );
         }
@@ -1425,16 +1401,16 @@ mod tests {
     fn a_can_goes_to_a_citizen_card_under_the_can_reference_only() {
         let (outcome, exchange) = contactless_connect(
             ContactlessSessionOwner::Nfc,
-            AndroidCardTransport::new(
-                card_access_exchange(refineid_pace::PaceDomain::BrainpoolP384r1),
-                CardExchangeLevel::Apdu,
-            ),
+            ApduCardTransport::new(card_access_exchange(
+                refineid_pace::PaceDomain::BrainpoolP384r1,
+            )),
             SYNTHETIC_CAN_DIGITS.to_vec(),
         );
         assert!(matches!(
             outcome,
             ContactlessOpenOutcome::Failure(CertificateReadFailure::PaceRejected)
         ));
+        let exchange = exchange.into_exchange();
         let mse = sent_mse(&exchange);
         assert_eq!(mse.len(), 1);
         assert!(
@@ -1460,14 +1436,14 @@ mod tests {
         exchange.file = refineid_ber::tlv(TAG_SET, mixed).expect("the SET encodes");
         let (outcome, exchange) = contactless_connect(
             ContactlessSessionOwner::Nfc,
-            AndroidCardTransport::new(exchange, CardExchangeLevel::Apdu),
+            ApduCardTransport::new(exchange),
             SYNTHETIC_CAN_DIGITS.to_vec(),
         );
         assert!(matches!(
             outcome,
             ContactlessOpenOutcome::Failure(CertificateReadFailure::Rejected)
         ));
-        assert!(sent_general_authenticate(&exchange).is_empty());
+        assert!(sent_general_authenticate(&exchange.into_exchange()).is_empty());
     }
 
     #[test]
@@ -1509,13 +1485,10 @@ mod tests {
 
         set_last_read_root_ca(None);
         set_last_read_intermediate_ca(None);
-        let mut transport = AndroidCardTransport::new(
-            AbsentCaExchange {
-                commands: Vec::new(),
-                not_found_count: 0,
-            },
-            CardExchangeLevel::Apdu,
-        );
+        let mut transport = ApduCardTransport::new(AbsentCaExchange {
+            commands: Vec::new(),
+            not_found_count: 0,
+        });
         read_on_card_ca_certificates(&mut transport)
             .expect("PKCS#15 re-select succeeds when CA files are absent");
         let exchange = transport.into_exchange();
@@ -1559,8 +1532,7 @@ mod tests {
 
         set_last_read_root_ca(None);
         set_last_read_intermediate_ca(None);
-        let mut transport =
-            AndroidCardTransport::new(FailingRestoreExchange, CardExchangeLevel::Apdu);
+        let mut transport = ApduCardTransport::new(FailingRestoreExchange);
         assert_eq!(
             read_on_card_ca_certificates(&mut transport),
             Err(CertificateReadFailure::Rejected)
@@ -1609,12 +1581,9 @@ mod tests {
 
         set_last_read_root_ca(None);
         set_last_read_intermediate_ca(None);
-        let mut transport = AndroidCardTransport::new(
-            TimeoutOnIssuingCaExchange {
-                commands: Vec::new(),
-            },
-            CardExchangeLevel::Apdu,
-        );
+        let mut transport = ApduCardTransport::new(TimeoutOnIssuingCaExchange {
+            commands: Vec::new(),
+        });
         assert_eq!(
             read_on_card_ca_certificates(&mut transport),
             Err(CertificateReadFailure::Transport)
@@ -1650,7 +1619,7 @@ mod tests {
             missing_session.err(),
             Some(AuthenticationSignFailure::CardUnavailable)
         );
-        assert_eq!(exchange.blocks, 0);
+        assert_eq!(exchange.into_exchange().blocks, 0);
 
         let (invalid_can, exchange) = contactless_authenticate_and_sign(
             transport(),
@@ -1660,13 +1629,12 @@ mod tests {
             AuthenticationSigningInput::Message(SYNTHETIC_MESSAGE),
         );
         assert_eq!(invalid_can.err(), Some(AuthenticationSignFailure::Bridge));
-        assert_eq!(exchange.blocks, 0);
+        assert_eq!(exchange.into_exchange().blocks, 0);
 
         let (pace_rejected, exchange) = contactless_authenticate_and_sign(
-            AndroidCardTransport::new(
-                card_access_exchange(refineid_pace::PaceDomain::BrainpoolP384r1),
-                CardExchangeLevel::Apdu,
-            ),
+            ApduCardTransport::new(card_access_exchange(
+                refineid_pace::PaceDomain::BrainpoolP384r1,
+            )),
             ContactlessChannel::Pace(SYNTHETIC_CAN_DIGITS.to_vec()),
             AuthenticationSigningAlgorithm::EcdsaP384Sha256,
             SYNTHETIC_AUTH_PIN.to_vec(),
@@ -1676,13 +1644,10 @@ mod tests {
             pace_rejected.err(),
             Some(AuthenticationSignFailure::PaceRejected)
         );
-        assert_eq!(sent_mse(&exchange).len(), 1);
+        assert_eq!(sent_mse(&exchange.into_exchange()).len(), 1);
 
         let (organization_card, exchange) = contactless_authenticate_and_sign(
-            AndroidCardTransport::new(
-                card_access_exchange(refineid_pace::PaceDomain::NistP384),
-                CardExchangeLevel::Apdu,
-            ),
+            ApduCardTransport::new(card_access_exchange(refineid_pace::PaceDomain::NistP384)),
             ContactlessChannel::Pace(SYNTHETIC_CAN_DIGITS.to_vec()),
             AuthenticationSigningAlgorithm::EcdsaP384Sha256,
             SYNTHETIC_AUTH_PIN.to_vec(),
@@ -1692,7 +1657,7 @@ mod tests {
             organization_card.err(),
             Some(AuthenticationSignFailure::Transport)
         );
-        assert!(sent_general_authenticate(&exchange).is_empty());
+        assert!(sent_general_authenticate(&exchange.into_exchange()).is_empty());
 
         assert_eq!(
             sign_channel_failure(SecureChannelFailure::CardUnavailable),
@@ -1728,14 +1693,14 @@ mod tests {
             certificate,
             Err(CertificateReadFailure::CardUnavailable)
         ));
-        assert_eq!(exchange.blocks, 0);
+        assert_eq!(exchange.into_exchange().blocks, 0);
 
         let (pin2, exchange) = contactless_probe_pin2(
             transport(),
             ContactlessChannel::HeldSession(ContactlessSessionOwner::UsbCcid),
         );
         assert!(matches!(pin2, Err(PinPreflightFailure::CardUnavailable)));
-        assert_eq!(exchange.blocks, 0);
+        assert_eq!(exchange.into_exchange().blocks, 0);
 
         let (signature, exchange) = contactless_qualified_sign(
             transport(),
@@ -1749,7 +1714,7 @@ mod tests {
             signature,
             Err(QualifiedSignFailure::CardUnavailable)
         ));
-        assert_eq!(exchange.blocks, 0);
+        assert_eq!(exchange.into_exchange().blocks, 0);
     }
 
     #[test]

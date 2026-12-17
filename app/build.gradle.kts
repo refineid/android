@@ -402,6 +402,7 @@ android {
     testOptions {
         unitTests.isReturnDefaultValues = true
         unitTests.all { testTask ->
+            testTask.jvmArgs("--enable-native-access=ALL-UNNAMED")
             testTask.systemProperty(
                 "jna.library.path",
                 File(cargoTargetDir.get(), "debug").absolutePath,

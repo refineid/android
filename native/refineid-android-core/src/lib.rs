@@ -9,11 +9,12 @@
 
 #![allow(deprecated)]
 
+mod apdu_transport;
 mod authentication_signer;
 mod card_access;
 mod card_certificate;
 mod card_management;
-mod card_transport;
+mod ccid_transport;
 mod certificate_validity;
 mod contactless;
 mod jni_card_exchange;
@@ -32,7 +33,10 @@ use card_certificate::{
     CardCertificate, CardKeyProfile, CertificateReadFailure,
     read_authentication_certificate_contact, read_qualified_certificate_contact,
 };
-use card_transport::{AndroidCardTransport, CardExchangeLevel};
+use ccid_transport::{
+    CCID_CONNECT_BRIDGE_ERROR, DispatchTransport, ccid_connect, ccid_disconnect,
+    ccid_is_card_present, with_dispatch_transport, with_dispatch_transport_mut,
+};
 use contactless::{
     ContactlessChannel, ContactlessOpenOutcome, ContactlessSessionOwner, SESSION_OWNER_NONE,
     contactless_authenticate_and_sign, contactless_close, contactless_connect,
@@ -42,7 +46,6 @@ use contactless::{
 use jni::objects::{JByteArray, JClass, JObject};
 use jni::sys::{jboolean, jint};
 use jni::{Env, NativeMethod};
-use jni_card_exchange::JniBlockExchange;
 use organization_card::ContactlessCardKind;
 use pin_status::{PinPreflight, PinPreflightFailure, PinState, probe_pin_preflight};
 use qualified_signer::{
@@ -50,23 +53,8 @@ use qualified_signer::{
     QualifiedSigningAlgorithm, QualifiedSigningInput, qualified_sign,
 };
 use refineid_apdu::TransportOutcome;
-use refineid_atr::{Atr, Convention};
 use refineid_auth::{PinReferenceScheme, PinSlot};
 use refineid_pkcs15::{Pkcs15Error, Pkcs15Ops};
-
-const ATR_INVALID: jint = 0;
-const ATR_VALID_T0_DIRECT: jint = 1;
-const ATR_VALID_T0_INVERSE: jint = 2;
-const ATR_VALID_NON_T0_DIRECT: jint = 3;
-const ATR_VALID_NON_T0_INVERSE: jint = 4;
-
-const EXCHANGE_LEVEL_APDU: jint = 0;
-const EXCHANGE_LEVEL_T0_TPDU: jint = 1;
-
-const _: () = {
-    assert!(card_management::CHANNEL_MODE_WIRED_APDU == EXCHANGE_LEVEL_APDU);
-    assert!(card_management::CHANNEL_MODE_WIRED_T0_TPDU == EXCHANGE_LEVEL_T0_TPDU);
-};
 
 const CARD_OPERATION_BRIDGE_ERROR: jint = 0;
 const CARD_OPERATION_SUCCEEDED: jint = 1;
@@ -186,22 +174,35 @@ const MAXIMUM_EXPECTED_CERTIFICATE_LENGTH: usize = 16 * 1_024;
 const JAVA_ARRAY_CLEAR_CHUNK_LENGTH: usize = 64;
 
 const _: NativeMethod = jni::native_method! {
-    java_type = "fi.refineid.android.core.NativeCore",
-    static extern fn validate_atr_native(atr: [jbyte]) -> jint,
+    java_type = "fi.refineid.android.core.NativeCcidSession",
+    static extern fn ccid_connect_native(
+        raw_descriptors: [jbyte],
+        interface_number: jint,
+        alternate_setting: jint,
+        bulk_out_endpoint: jint,
+        bulk_in_endpoint: jint,
+        usb_io: JObject,
+    ) -> [jbyte],
+};
+
+const _: NativeMethod = jni::native_method! {
+    java_type = "fi.refineid.android.core.NativeCcidSession",
+    static extern fn ccid_disconnect_native() -> jint,
+};
+
+const _: NativeMethod = jni::native_method! {
+    java_type = "fi.refineid.android.core.NativeCcidSession",
+    static extern fn ccid_is_card_present_native() -> jboolean,
 };
 
 const _: NativeMethod = jni::native_method! {
     java_type = "fi.refineid.android.core.NativeQualifiedCore",
-    static extern fn read_qualified_certificate_native(
-        exchange_level: jint,
-        callback: JObject,
-    ) -> [jbyte],
+    static extern fn read_qualified_certificate_native(callback: JObject) -> [jbyte],
 };
 
 const _: NativeMethod = jni::native_method! {
     java_type = "fi.refineid.android.core.NativePin1Verification",
     static extern fn verify_pin1_native(
-        exchange_level: jint,
         held_session_owner: jint,
         pin: [jbyte],
         callback: JObject,
@@ -211,7 +212,6 @@ const _: NativeMethod = jni::native_method! {
 const _: NativeMethod = jni::native_method! {
     java_type = "fi.refineid.android.core.NativeCore",
     static extern fn authenticate_and_sign_native(
-        exchange_level: jint,
         request: jint,
         pin: [jbyte],
         message: [jbyte],
@@ -222,7 +222,6 @@ const _: NativeMethod = jni::native_method! {
 const _: NativeMethod = jni::native_method! {
     java_type = "fi.refineid.android.core.NativeQualifiedCore",
     static extern fn qualified_sign_native(
-        exchange_level: jint,
         algorithm: jint,
         pin: [jbyte],
         content: [jbyte],
@@ -233,34 +232,22 @@ const _: NativeMethod = jni::native_method! {
 
 const _: NativeMethod = jni::native_method! {
     java_type = "fi.refineid.android.core.NativeCore",
-    static extern fn probe_pin1_status_native(
-        exchange_level: jint,
-        callback: JObject,
-    ) -> [jbyte],
+    static extern fn probe_pin1_status_native(callback: JObject) -> [jbyte],
 };
 
 const _: NativeMethod = jni::native_method! {
     java_type = "fi.refineid.android.core.NativeQualifiedCore",
-    static extern fn probe_pin2_status_native(
-        exchange_level: jint,
-        callback: JObject,
-    ) -> [jbyte],
+    static extern fn probe_pin2_status_native(callback: JObject) -> [jbyte],
 };
 
 const _: NativeMethod = jni::native_method! {
     java_type = "fi.refineid.android.core.NativeCore",
-    static extern fn read_authentication_certificate_native(
-        exchange_level: jint,
-        callback: JObject,
-    ) -> [jbyte],
+    static extern fn read_authentication_certificate_native(callback: JObject) -> [jbyte],
 };
 
 const _: NativeMethod = jni::native_method! {
     java_type = "fi.refineid.android.core.NativeCore",
-    static extern fn select_pkcs15_application_native(
-        exchange_level: jint,
-        callback: JObject,
-    ) -> jint,
+    static extern fn select_pkcs15_application_native(callback: JObject) -> jint,
 };
 
 const _: NativeMethod = jni::native_method! {
@@ -280,10 +267,7 @@ const _: NativeMethod = jni::native_method! {
 
 const _: NativeMethod = jni::native_method! {
     java_type = "fi.refineid.android.core.NativeContactlessCore",
-    static extern fn probe_card_access_native(
-        exchange_level: jint,
-        callback: JObject,
-    ) -> [jbyte],
+    static extern fn probe_card_access_native(callback: JObject) -> [jbyte],
 };
 
 const _: NativeMethod = jni::native_method! {
@@ -413,44 +397,62 @@ const _: NativeMethod = jni::native_method! {
     ) -> [jbyte],
 };
 
-fn validate_atr_native<'local>(
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the static JNI ABI carries raw USB descriptors, interface/endpoint metadata, and the USB I/O callback"
+)]
+fn ccid_connect_native<'local>(
     env: &mut Env<'local>,
     _class: JClass<'local>,
-    atr: JByteArray<'local>,
-) -> Result<jint, jni::errors::Error> {
-    let mut bytes = env.convert_byte_array(&atr)?;
-    let status = validate_atr_bytes(&bytes);
-    bytes.fill(0);
-    Ok(status)
+    raw_descriptors: JByteArray<'local>,
+    interface_number: jint,
+    alternate_setting: jint,
+    bulk_out_endpoint: jint,
+    bulk_in_endpoint: jint,
+    usb_io: JObject<'local>,
+) -> Result<JByteArray<'local>, jni::errors::Error> {
+    if raw_descriptors.is_null() || usb_io.is_null() {
+        return one_byte_reply(env, CCID_CONNECT_BRIDGE_ERROR);
+    }
+    let (Ok(iface), Ok(alt), Ok(out_ep), Ok(in_ep)) = (
+        u8::try_from(interface_number),
+        u8::try_from(alternate_setting),
+        u8::try_from(bulk_out_endpoint),
+        u8::try_from(bulk_in_endpoint),
+    ) else {
+        return one_byte_reply(env, CCID_CONNECT_BRIDGE_ERROR);
+    };
+    let descriptors = env.convert_byte_array(&raw_descriptors)?;
+    let reply = ccid_connect(env, &descriptors, iface, alt, out_ep, in_ep, usb_io);
+    env.byte_array_from_slice(&reply)
 }
 
-fn validate_atr_bytes(bytes: &[u8]) -> jint {
-    match Atr::new(bytes) {
-        Ok(atr) => match (atr.supports_non_t0_protocol(), atr.convention()) {
-            (false, Convention::Direct) => ATR_VALID_T0_DIRECT,
-            (false, Convention::Inverse) => ATR_VALID_T0_INVERSE,
-            (true, Convention::Direct) => ATR_VALID_NON_T0_DIRECT,
-            (true, Convention::Inverse) => ATR_VALID_NON_T0_INVERSE,
-        },
-        Err(_) => ATR_INVALID,
-    }
+fn ccid_disconnect_native<'local>(
+    _env: &mut Env<'local>,
+    _class: JClass<'local>,
+) -> Result<jint, jni::errors::Error> {
+    ccid_disconnect();
+    Ok(0)
+}
+
+fn ccid_is_card_present_native<'local>(
+    _env: &mut Env<'local>,
+    _class: JClass<'local>,
+) -> Result<jboolean, jni::errors::Error> {
+    Ok(ccid_is_card_present())
 }
 
 fn select_pkcs15_application_native<'local>(
     env: &mut Env<'local>,
     _class: JClass<'local>,
-    exchange_level: jint,
     callback: JObject<'local>,
 ) -> Result<jint, jni::errors::Error> {
-    let Some(level) = exchange_level_from_jint(exchange_level) else {
+    let Some((result, bridge_failed)) = with_dispatch_transport_mut(env, callback, |transport| {
+        transport.select_pkcs15_application()
+    }) else {
         return Ok(CARD_OPERATION_BRIDGE_ERROR);
     };
-
-    let exchange = JniBlockExchange::new(env, callback);
-    let mut transport = AndroidCardTransport::new(exchange, level);
-    let result = transport.select_pkcs15_application();
-    let exchange = transport.into_exchange();
-    if exchange.bridge_failed() {
+    if bridge_failed {
         return Ok(CARD_OPERATION_BRIDGE_ERROR);
     }
 
@@ -460,19 +462,12 @@ fn select_pkcs15_application_native<'local>(
 fn read_authentication_certificate_native<'local>(
     env: &mut Env<'local>,
     _class: JClass<'local>,
-    exchange_level: jint,
     callback: JObject<'local>,
 ) -> Result<JByteArray<'local>, jni::errors::Error> {
-    let Some(level) = exchange_level_from_jint(exchange_level) else {
-        return env.byte_array_from_slice(&[CERTIFICATE_BRIDGE_ERROR]);
-    };
-
-    let (result, bridge_failed) = {
-        let exchange = JniBlockExchange::new(env, callback);
-        let mut transport = AndroidCardTransport::new(exchange, level);
-        let result = read_authentication_certificate_contact(&mut transport);
-        let exchange = transport.into_exchange();
-        (result, exchange.bridge_failed())
+    let Some((result, bridge_failed)) = with_dispatch_transport_mut(env, callback, |transport| {
+        read_authentication_certificate_contact(transport)
+    }) else {
+        return one_byte_reply(env, CERTIFICATE_BRIDGE_ERROR);
     };
 
     let mut reply = if bridge_failed {
@@ -488,19 +483,12 @@ fn read_authentication_certificate_native<'local>(
 fn read_qualified_certificate_native<'local>(
     env: &mut Env<'local>,
     _class: JClass<'local>,
-    exchange_level: jint,
     callback: JObject<'local>,
 ) -> Result<JByteArray<'local>, jni::errors::Error> {
-    let Some(level) = exchange_level_from_jint(exchange_level) else {
-        return env.byte_array_from_slice(&[CERTIFICATE_BRIDGE_ERROR]);
-    };
-
-    let (result, bridge_failed) = {
-        let exchange = JniBlockExchange::new(env, callback);
-        let mut transport = AndroidCardTransport::new(exchange, level);
-        let result = read_qualified_certificate_contact(&mut transport);
-        let exchange = transport.into_exchange();
-        (result, exchange.bridge_failed())
+    let Some((result, bridge_failed)) = with_dispatch_transport_mut(env, callback, |transport| {
+        read_qualified_certificate_contact(transport)
+    }) else {
+        return one_byte_reply(env, CERTIFICATE_BRIDGE_ERROR);
     };
 
     let mut reply = if bridge_failed {
@@ -516,19 +504,12 @@ fn read_qualified_certificate_native<'local>(
 fn probe_card_access_native<'local>(
     env: &mut Env<'local>,
     _class: JClass<'local>,
-    exchange_level: jint,
     callback: JObject<'local>,
 ) -> Result<JByteArray<'local>, jni::errors::Error> {
-    let Some(level) = exchange_level_from_jint(exchange_level) else {
-        return env.byte_array_from_slice(&[CARD_ACCESS_BRIDGE_ERROR]);
-    };
-
-    let (result, bridge_failed) = {
-        let exchange = JniBlockExchange::new(env, callback);
-        let mut transport = AndroidCardTransport::new(exchange, level);
-        let result = probe_card_access(&mut transport);
-        let exchange = transport.into_exchange();
-        (result, exchange.bridge_failed())
+    let Some((result, bridge_failed)) =
+        with_dispatch_transport_mut(env, callback, |transport| probe_card_access(transport))
+    else {
+        return one_byte_reply(env, CARD_ACCESS_BRIDGE_ERROR);
     };
 
     let mut reply = if bridge_failed {
@@ -551,17 +532,17 @@ fn contactless_connect_native<'local>(
     can: JByteArray<'local>,
     callback: JObject<'local>,
 ) -> Result<JByteArray<'local>, jni::errors::Error> {
-    let mut can_bytes = take_secret_bytes(env, &can)?;
+    let can_bytes = OwnedSecret(take_secret_bytes(env, &can)?);
     let Some(owner) = ContactlessSessionOwner::from_wire(owner) else {
-        can_bytes.fill(0);
-        return env.byte_array_from_slice(&[CERTIFICATE_BRIDGE_ERROR]);
+        return one_byte_reply(env, CERTIFICATE_BRIDGE_ERROR);
     };
 
-    let (result, bridge_failed) = {
-        let exchange = JniBlockExchange::new(env, callback);
-        let transport = AndroidCardTransport::new(exchange, CardExchangeLevel::Apdu);
-        let (result, exchange) = contactless_connect(owner, transport, can_bytes);
-        (result, exchange.bridge_failed())
+    let Some((result, bridge_failed)) = with_dispatch_transport(env, callback, |transport| {
+        let (result, transport) = contactless_connect(owner, transport, can_bytes.into_vec());
+        let bridge_failed = transport.bridge_failed();
+        (result, bridge_failed)
+    }) else {
+        return one_byte_reply(env, CERTIFICATE_BRIDGE_ERROR);
     };
 
     let mut reply = if bridge_failed {
@@ -722,9 +703,11 @@ fn contactless_authentication_sign_reply<'local>(
         pin,
         message,
         callback,
-        |exchange, algorithm, pin_bytes, input| {
-            let transport = AndroidCardTransport::new(exchange, CardExchangeLevel::Apdu);
-            contactless_authenticate_and_sign(transport, channel, algorithm, pin_bytes, input)
+        |transport, algorithm, pin_bytes, input| {
+            let (result, transport) =
+                contactless_authenticate_and_sign(transport, channel, algorithm, pin_bytes, input);
+            let bridge_failed = transport.bridge_failed();
+            (result, bridge_failed)
         },
     )
 }
@@ -756,11 +739,12 @@ fn contactless_qualified_certificate_reply<'local>(
     channel: ContactlessChannel,
     callback: JObject<'local>,
 ) -> Result<JByteArray<'local>, jni::errors::Error> {
-    let (result, bridge_failed) = {
-        let exchange = JniBlockExchange::new(env, callback);
-        let transport = AndroidCardTransport::new(exchange, CardExchangeLevel::Apdu);
-        let (result, exchange) = contactless_read_qualified_certificate(transport, channel);
-        (result, exchange.bridge_failed())
+    let Some((result, bridge_failed)) = with_dispatch_transport(env, callback, |transport| {
+        let (result, transport) = contactless_read_qualified_certificate(transport, channel);
+        let bridge_failed = transport.bridge_failed();
+        (result, bridge_failed)
+    }) else {
+        return one_byte_reply(env, CERTIFICATE_BRIDGE_ERROR);
     };
 
     let mut reply = if bridge_failed {
@@ -800,11 +784,12 @@ fn contactless_pin2_reply<'local>(
     channel: ContactlessChannel,
     callback: JObject<'local>,
 ) -> Result<JByteArray<'local>, jni::errors::Error> {
-    let (result, bridge_failed) = {
-        let exchange = JniBlockExchange::new(env, callback);
-        let transport = AndroidCardTransport::new(exchange, CardExchangeLevel::Apdu);
-        let (result, exchange) = contactless_probe_pin2(transport, channel);
-        (result, exchange.bridge_failed())
+    let Some((result, bridge_failed)) = with_dispatch_transport(env, callback, |transport| {
+        let (result, transport) = contactless_probe_pin2(transport, channel);
+        let bridge_failed = transport.bridge_failed();
+        (result, bridge_failed)
+    }) else {
+        return one_byte_reply(env, PIN_PREFLIGHT_BRIDGE_ERROR);
     };
 
     let mut reply = if bridge_failed {
@@ -900,9 +885,12 @@ fn contactless_qualified_sign_reply<'local>(
         env,
         request,
         callback,
-        |exchange, algorithm, pin_bytes, input, expected| {
-            let transport = AndroidCardTransport::new(exchange, CardExchangeLevel::Apdu);
-            contactless_qualified_sign(transport, channel, algorithm, pin_bytes, input, expected)
+        |transport, algorithm, pin_bytes, input, expected| {
+            let (result, transport) = contactless_qualified_sign(
+                transport, channel, algorithm, pin_bytes, input, expected,
+            );
+            let bridge_failed = transport.bridge_failed();
+            (result, bridge_failed)
         },
     )
 }
@@ -910,37 +898,28 @@ fn contactless_qualified_sign_reply<'local>(
 fn probe_pin1_status_native<'local>(
     env: &mut Env<'local>,
     _class: JClass<'local>,
-    exchange_level: jint,
     callback: JObject<'local>,
 ) -> Result<JByteArray<'local>, jni::errors::Error> {
-    probe_pin_status_reply(env, exchange_level, callback, PinSlot::Pin1)
+    probe_pin_status_reply(env, callback, PinSlot::Pin1)
 }
 
 fn probe_pin2_status_native<'local>(
     env: &mut Env<'local>,
     _class: JClass<'local>,
-    exchange_level: jint,
     callback: JObject<'local>,
 ) -> Result<JByteArray<'local>, jni::errors::Error> {
-    probe_pin_status_reply(env, exchange_level, callback, PinSlot::Pin2)
+    probe_pin_status_reply(env, callback, PinSlot::Pin2)
 }
 
 fn probe_pin_status_reply<'local>(
     env: &mut Env<'local>,
-    exchange_level: jint,
     callback: JObject<'local>,
     slot: PinSlot,
 ) -> Result<JByteArray<'local>, jni::errors::Error> {
-    let Some(level) = exchange_level_from_jint(exchange_level) else {
-        return env.byte_array_from_slice(&[PIN_PREFLIGHT_BRIDGE_ERROR]);
-    };
-
-    let (result, bridge_failed) = {
-        let exchange = JniBlockExchange::new(env, callback);
-        let mut transport = AndroidCardTransport::new(exchange, level);
-        let result = probe_pin_preflight(&mut transport, slot);
-        let exchange = transport.into_exchange();
-        (result, exchange.bridge_failed())
+    let Some((result, bridge_failed)) = with_dispatch_transport_mut(env, callback, |transport| {
+        probe_pin_preflight(transport, slot)
+    }) else {
+        return one_byte_reply(env, PIN_PREFLIGHT_BRIDGE_ERROR);
     };
 
     let mut reply = if bridge_failed {
@@ -971,7 +950,7 @@ impl Drop for OwnedSecret {
 
 /// Which card channel a management JNI entry point runs over.
 enum ManagementChannel {
-    Wired(CardExchangeLevel),
+    Wired,
     Contactless(ContactlessChannel),
 }
 
@@ -984,12 +963,7 @@ fn management_channel_from_wire(
     can: Option<OwnedSecret>,
 ) -> Option<ManagementChannel> {
     match (channel_mode, can) {
-        (card_management::CHANNEL_MODE_WIRED_APDU, None) => {
-            Some(ManagementChannel::Wired(CardExchangeLevel::Apdu))
-        }
-        (card_management::CHANNEL_MODE_WIRED_T0_TPDU, None) => {
-            Some(ManagementChannel::Wired(CardExchangeLevel::T0Tpdu))
-        }
+        (card_management::CHANNEL_MODE_WIRED, None) => Some(ManagementChannel::Wired),
         (card_management::CHANNEL_MODE_CONTACTLESS_PACE, Some(can)) => Some(
             ManagementChannel::Contactless(ContactlessChannel::Pace(can.into_vec())),
         ),
@@ -1031,32 +1005,28 @@ fn probe_credential_health_native<'local>(
     callback: JObject<'local>,
 ) -> Result<JByteArray<'local>, jni::errors::Error> {
     let can = take_nullable_secret_bytes(env, &can)?;
-    if callback.is_null() {
-        return one_byte_reply(env, card_management::MANAGEMENT_TAG_BRIDGE_ERROR);
-    }
     let Some(channel) = management_channel_from_wire(channel_mode, can) else {
         return one_byte_reply(env, card_management::MANAGEMENT_TAG_BRIDGE_ERROR);
     };
     let lengths_read = card_management::PinLengthsRead::from_flag(read_pin_lengths);
 
-    let (result, bridge_failed) = match channel {
-        ManagementChannel::Wired(level) => {
-            let exchange = JniBlockExchange::new(env, callback);
-            let mut transport = AndroidCardTransport::new(exchange, level);
-            let result = card_management::probe_credential_health(&mut transport, lengths_read);
-            let exchange = transport.into_exchange();
-            (result, exchange.bridge_failed())
-        }
+    let Some((result, bridge_failed)) = (match channel {
+        ManagementChannel::Wired => with_dispatch_transport_mut(env, callback, |transport| {
+            card_management::probe_credential_health(transport, lengths_read)
+        }),
         ManagementChannel::Contactless(contactless_channel) => {
-            let exchange = JniBlockExchange::new(env, callback);
-            let transport = AndroidCardTransport::new(exchange, CardExchangeLevel::Apdu);
-            let (result, exchange) = contactless::contactless_probe_credential_health(
-                transport,
-                contactless_channel,
-                lengths_read,
-            );
-            (result, exchange.bridge_failed())
+            with_dispatch_transport(env, callback, |transport| {
+                let (result, transport) = contactless::contactless_probe_credential_health(
+                    transport,
+                    contactless_channel,
+                    lengths_read,
+                );
+                let bridge_failed = transport.bridge_failed();
+                (result, bridge_failed)
+            })
         }
+    }) else {
+        return one_byte_reply(env, card_management::MANAGEMENT_TAG_BRIDGE_ERROR);
     };
 
     management_reply(
@@ -1099,9 +1069,6 @@ fn manage_pin_native<'local>(
     let (Some(first_secret), Some(second_secret)) = (first_secret, second_secret) else {
         return one_byte_reply(env, card_management::MANAGEMENT_TAG_BRIDGE_ERROR);
     };
-    if callback.is_null() {
-        return one_byte_reply(env, card_management::MANAGEMENT_TAG_BRIDGE_ERROR);
-    }
     let Some(op) = card_management::PinManageOp::from_wire(op) else {
         return one_byte_reply(env, card_management::MANAGEMENT_TAG_BRIDGE_ERROR);
     };
@@ -1109,31 +1076,30 @@ fn manage_pin_native<'local>(
         return one_byte_reply(env, card_management::MANAGEMENT_TAG_BRIDGE_ERROR);
     };
 
-    let (result, bridge_failed) = match channel {
-        ManagementChannel::Wired(level) => {
-            let exchange = JniBlockExchange::new(env, callback);
-            let mut transport = AndroidCardTransport::new(exchange, level);
-            let result = card_management::manage_pin(
-                &mut transport,
-                op,
-                first_secret.into_vec(),
-                second_secret.into_vec(),
-            );
-            let exchange = transport.into_exchange();
-            (result, exchange.bridge_failed())
-        }
-        ManagementChannel::Contactless(contactless_channel) => {
-            let exchange = JniBlockExchange::new(env, callback);
-            let transport = AndroidCardTransport::new(exchange, CardExchangeLevel::Apdu);
-            let (result, exchange) = contactless::contactless_manage_pin(
+    let Some((result, bridge_failed)) = (match channel {
+        ManagementChannel::Wired => with_dispatch_transport_mut(env, callback, |transport| {
+            card_management::manage_pin(
                 transport,
-                contactless_channel,
                 op,
                 first_secret.into_vec(),
                 second_secret.into_vec(),
-            );
-            (result, exchange.bridge_failed())
+            )
+        }),
+        ManagementChannel::Contactless(contactless_channel) => {
+            with_dispatch_transport(env, callback, |transport| {
+                let (result, transport) = contactless::contactless_manage_pin(
+                    transport,
+                    contactless_channel,
+                    op,
+                    first_secret.into_vec(),
+                    second_secret.into_vec(),
+                );
+                let bridge_failed = transport.bridge_failed();
+                (result, bridge_failed)
+            })
         }
+    }) else {
+        return one_byte_reply(env, card_management::MANAGEMENT_TAG_BRIDGE_ERROR);
     };
 
     management_reply(
@@ -1184,9 +1150,6 @@ fn activate_card_native<'local>(
     let Some(code) = code else {
         return one_byte_reply(env, card_management::MANAGEMENT_TAG_BRIDGE_ERROR);
     };
-    if callback.is_null() {
-        return one_byte_reply(env, card_management::MANAGEMENT_TAG_BRIDGE_ERROR);
-    }
     let Some(scheme_byte) = card_management::validate_activation_scheme_wire(scheme) else {
         return one_byte_reply(env, card_management::MANAGEMENT_TAG_BRIDGE_ERROR);
     };
@@ -1194,36 +1157,32 @@ fn activate_card_native<'local>(
         return one_byte_reply(env, card_management::MANAGEMENT_TAG_BRIDGE_ERROR);
     };
 
-    let new_pin1_bytes = new_pin1.map(OwnedSecret::into_vec);
-    let new_pin2_bytes = new_pin2.map(OwnedSecret::into_vec);
-
-    let (result, bridge_failed) = match channel {
-        ManagementChannel::Wired(level) => {
-            let exchange = JniBlockExchange::new(env, callback);
-            let mut transport = AndroidCardTransport::new(exchange, level);
-            let result = card_management::activate_card(
-                &mut transport,
-                scheme_byte,
-                code.into_vec(),
-                new_pin1_bytes,
-                new_pin2_bytes,
-            );
-            let exchange = transport.into_exchange();
-            (result, exchange.bridge_failed())
-        }
-        ManagementChannel::Contactless(contactless_channel) => {
-            let exchange = JniBlockExchange::new(env, callback);
-            let transport = AndroidCardTransport::new(exchange, CardExchangeLevel::Apdu);
-            let (result, exchange) = contactless::contactless_activate_card(
+    let Some((result, bridge_failed)) = (match channel {
+        ManagementChannel::Wired => with_dispatch_transport_mut(env, callback, |transport| {
+            card_management::activate_card(
                 transport,
-                contactless_channel,
                 scheme_byte,
                 code.into_vec(),
-                new_pin1_bytes,
-                new_pin2_bytes,
-            );
-            (result, exchange.bridge_failed())
+                new_pin1.map(OwnedSecret::into_vec),
+                new_pin2.map(OwnedSecret::into_vec),
+            )
+        }),
+        ManagementChannel::Contactless(contactless_channel) => {
+            with_dispatch_transport(env, callback, |transport| {
+                let (result, transport) = contactless::contactless_activate_card(
+                    transport,
+                    contactless_channel,
+                    scheme_byte,
+                    code.into_vec(),
+                    new_pin1.map(OwnedSecret::into_vec),
+                    new_pin2.map(OwnedSecret::into_vec),
+                );
+                let bridge_failed = transport.bridge_failed();
+                (result, bridge_failed)
+            })
         }
+    }) else {
+        return one_byte_reply(env, card_management::MANAGEMENT_TAG_BRIDGE_ERROR);
     };
 
     management_reply(
@@ -1290,40 +1249,34 @@ fn best_effort_clear_java_arrays(env: &Env<'_>, arrays: &[&JByteArray<'_>]) {
 fn verify_pin1_native<'local>(
     env: &mut Env<'local>,
     _class: JClass<'local>,
-    exchange_level: jint,
     held_session_owner: jint,
     pin: JByteArray<'local>,
     callback: JObject<'local>,
 ) -> Result<JByteArray<'local>, jni::errors::Error> {
-    let mut pin_bytes = take_secret_bytes(env, &pin)?;
-    let Some(level) = exchange_level_from_jint(exchange_level) else {
-        pin_bytes.fill(0);
-        return one_byte_reply(env, AUTHENTICATION_SIGNATURE_BRIDGE_ERROR);
-    };
+    let pin_bytes = OwnedSecret(take_secret_bytes(env, &pin)?);
     let held_owner = if held_session_owner == SESSION_OWNER_NONE {
         None
     } else if let Some(owner) = ContactlessSessionOwner::from_wire(held_session_owner) {
         Some(owner)
     } else {
-        pin_bytes.fill(0);
         return one_byte_reply(env, AUTHENTICATION_SIGNATURE_BRIDGE_ERROR);
     };
-    let (result, bridge_failed) = {
-        let exchange = JniBlockExchange::new(env, callback);
-        let mut transport = AndroidCardTransport::new(exchange, level);
-        let (result, exchange) = if let Some(owner) = held_owner {
-            contactless_verify_pin1_on_session(owner, transport, pin_bytes)
+    let Some((result, bridge_failed)) = with_dispatch_transport(env, callback, |mut transport| {
+        if let Some(owner) = held_owner {
+            let (result, transport) =
+                contactless_verify_pin1_on_session(owner, transport, pin_bytes.into_vec());
+            let bridge_failed = transport.bridge_failed();
+            (result, bridge_failed)
         } else {
             let result = match transport.select_pkcs15_application() {
-                Ok(()) => verify_authentication_pin(&mut transport, pin_bytes),
-                Err(error) => {
-                    pin_bytes.fill(0);
-                    Err(sign_selection_failure(error))
-                }
+                Ok(()) => verify_authentication_pin(&mut transport, pin_bytes.into_vec()),
+                Err(error) => Err(sign_selection_failure(error)),
             };
-            (result, transport.into_exchange())
-        };
-        (result, exchange.bridge_failed())
+            let bridge_failed = transport.bridge_failed();
+            (result, bridge_failed)
+        }
+    }) else {
+        return one_byte_reply(env, AUTHENTICATION_SIGNATURE_BRIDGE_ERROR);
     };
     let reply = if bridge_failed {
         vec![AUTHENTICATION_SIGNATURE_BRIDGE_ERROR]
@@ -1339,26 +1292,21 @@ fn verify_pin1_native<'local>(
 fn authenticate_and_sign_native<'local>(
     env: &mut Env<'local>,
     _class: JClass<'local>,
-    exchange_level: jint,
     request: jint,
     pin: JByteArray<'local>,
     message: JByteArray<'local>,
     callback: JObject<'local>,
 ) -> Result<JByteArray<'local>, jni::errors::Error> {
-    let Some(level) = exchange_level_from_jint(exchange_level) else {
-        let _pin = OwnedSecret(take_secret_bytes(env, &pin)?);
-        return one_byte_reply(env, AUTHENTICATION_SIGNATURE_BRIDGE_ERROR);
-    };
     jni_authentication_sign_reply(
         env,
         request,
         &pin,
         &message,
         callback,
-        |exchange, algorithm, pin_bytes, input| {
-            let mut transport = AndroidCardTransport::new(exchange, level);
+        |mut transport, algorithm, pin_bytes, input| {
             let result = authenticate_and_sign(&mut transport, algorithm, pin_bytes, input);
-            (result, transport.into_exchange())
+            let bridge_failed = transport.bridge_failed();
+            (result, bridge_failed)
         },
     )
 }
@@ -1370,17 +1318,12 @@ fn authenticate_and_sign_native<'local>(
 fn qualified_sign_native<'local>(
     env: &mut Env<'local>,
     _class: JClass<'local>,
-    exchange_level: jint,
     algorithm: jint,
     pin: JByteArray<'local>,
     content: JByteArray<'local>,
     expected_certificate: JByteArray<'local>,
     callback: JObject<'local>,
 ) -> Result<JByteArray<'local>, jni::errors::Error> {
-    let Some(level) = exchange_level_from_jint(exchange_level) else {
-        let _pin = OwnedSecret(take_secret_bytes(env, &pin)?);
-        return one_byte_reply(env, QUALIFIED_SIGNATURE_BRIDGE_ERROR);
-    };
     let request = QualifiedSignRequest {
         algorithm,
         pin: &pin,
@@ -1391,17 +1334,18 @@ fn qualified_sign_native<'local>(
         env,
         request,
         callback,
-        |exchange, algorithm, pin_bytes, input, expected| {
-            let mut transport = AndroidCardTransport::new(exchange, level);
+        |mut transport, algorithm, pin_bytes, input, expected| {
             let result = qualified_sign(&mut transport, algorithm, pin_bytes, input, expected);
-            (result, transport.into_exchange())
+            let bridge_failed = transport.bridge_failed();
+            (result, bridge_failed)
         },
     )
 }
 
 /// Validate one authentication-signature JNI request, clear the Java PIN copy
 /// immediately, bound the input length before copying, run `sign` over the JNI
-/// exchange, and encode the bounded reply. Any secondary secret owned by `sign`
+/// transport (NFC ISO-DEP when `callback` is non-null, held USB CCID when null),
+/// and encode the bounded reply. Any secondary secret owned by `sign`
 /// (such as a `ContactlessChannel::Pace` CAN) drops and wipes automatically on
 /// early exit or JNI error.
 pub(crate) fn jni_authentication_sign_reply<'local>(
@@ -1410,18 +1354,18 @@ pub(crate) fn jni_authentication_sign_reply<'local>(
     pin: &JByteArray<'local>,
     message: &JByteArray<'local>,
     callback: JObject<'local>,
-    sign: impl for<'env, 'input> FnOnce(
-        JniBlockExchange<'env, 'local>,
+    sign: impl for<'a, 'env, 'input> FnOnce(
+        DispatchTransport<'a, 'env, 'local>,
         AuthenticationSigningAlgorithm,
         Vec<u8>,
         AuthenticationSigningInput<'input>,
     ) -> (
         Result<AuthenticationSignature, AuthenticationSignFailure>,
-        JniBlockExchange<'env, 'local>,
+        bool,
     ),
 ) -> Result<JByteArray<'local>, jni::errors::Error> {
     let pin = OwnedSecret(take_secret_bytes(env, pin)?);
-    if callback.is_null() || message.is_null() {
+    if message.is_null() {
         return one_byte_reply(env, AUTHENTICATION_SIGNATURE_BRIDGE_ERROR);
     }
     let Some((algorithm, input_mode)) = authentication_request_from_jint(request) else {
@@ -1433,8 +1377,7 @@ pub(crate) fn jni_authentication_sign_reply<'local>(
     }
     let message_bytes = OwnedSecret(env.convert_byte_array(message)?);
 
-    let (result, bridge_failed) = {
-        let exchange = JniBlockExchange::new(env, callback);
+    let Some((result, bridge_failed)) = with_dispatch_transport(env, callback, |transport| {
         let input = match input_mode {
             AuthenticationSigningInputMode::Message => {
                 AuthenticationSigningInput::Message(&message_bytes.0)
@@ -1443,8 +1386,9 @@ pub(crate) fn jni_authentication_sign_reply<'local>(
                 AuthenticationSigningInput::Prehashed(&message_bytes.0)
             }
         };
-        let (result, exchange) = sign(exchange, algorithm, pin.into_vec(), input);
-        (result, exchange.bridge_failed())
+        sign(transport, algorithm, pin.into_vec(), input)
+    }) else {
+        return one_byte_reply(env, AUTHENTICATION_SIGNATURE_BRIDGE_ERROR);
     };
     drop(message_bytes);
 
@@ -1460,25 +1404,23 @@ pub(crate) fn jni_authentication_sign_reply<'local>(
 
 /// Validate one qualified-signature JNI request, clear the Java PIN copy
 /// immediately, bound the content and certificate lengths before copying, run
-/// `sign` over the JNI exchange, and encode the bounded reply. Any secondary
+/// `sign` over the JNI transport, and encode the bounded reply. Any secondary
 /// secret owned by `sign` drops and wipes automatically on early exit or error.
 pub(crate) fn jni_qualified_sign_reply<'local>(
     env: &mut Env<'local>,
     request: QualifiedSignRequest<'_, 'local>,
     callback: JObject<'local>,
-    sign: impl for<'env, 'input> FnOnce(
-        JniBlockExchange<'env, 'local>,
+    sign: impl for<'a, 'env, 'input> FnOnce(
+        DispatchTransport<'a, 'env, 'local>,
         QualifiedSigningAlgorithm,
         Vec<u8>,
         QualifiedSigningInput<'input>,
         &'input [u8],
-    ) -> (
-        Result<QualifiedSignature, QualifiedSignFailure>,
-        JniBlockExchange<'env, 'local>,
-    ),
+    )
+        -> (Result<QualifiedSignature, QualifiedSignFailure>, bool),
 ) -> Result<JByteArray<'local>, jni::errors::Error> {
     let pin = OwnedSecret(take_secret_bytes(env, request.pin)?);
-    if callback.is_null() || request.content.is_null() || request.expected_certificate.is_null() {
+    if request.content.is_null() || request.expected_certificate.is_null() {
         return one_byte_reply(env, QUALIFIED_SIGNATURE_BRIDGE_ERROR);
     }
     let Some((algorithm, input_mode)) = qualified_request_from_jint(request.algorithm) else {
@@ -1502,22 +1444,22 @@ pub(crate) fn jni_qualified_sign_reply<'local>(
     let content_bytes = OwnedSecret(env.convert_byte_array(request.content)?);
     let certificate_bytes = OwnedSecret(env.convert_byte_array(request.expected_certificate)?);
 
-    let (result, bridge_failed) = {
-        let exchange = JniBlockExchange::new(env, callback);
+    let Some((result, bridge_failed)) = with_dispatch_transport(env, callback, |transport| {
         let input = match input_mode {
             QualifiedSigningInputMode::Message => QualifiedSigningInput::Message(&content_bytes.0),
             QualifiedSigningInputMode::Prehashed => {
                 QualifiedSigningInput::Prehashed(&content_bytes.0)
             }
         };
-        let (result, exchange) = sign(
-            exchange,
+        sign(
+            transport,
             algorithm,
             pin.into_vec(),
             input,
             &certificate_bytes.0,
-        );
-        (result, exchange.bridge_failed())
+        )
+    }) else {
+        return one_byte_reply(env, QUALIFIED_SIGNATURE_BRIDGE_ERROR);
     };
     drop(content_bytes);
     drop(certificate_bytes);
@@ -1570,14 +1512,6 @@ fn one_byte_reply<'local>(
     tag: u8,
 ) -> Result<JByteArray<'local>, jni::errors::Error> {
     env.byte_array_from_slice(&[tag])
-}
-
-fn exchange_level_from_jint(value: jint) -> Option<CardExchangeLevel> {
-    match value {
-        EXCHANGE_LEVEL_APDU => Some(CardExchangeLevel::Apdu),
-        EXCHANGE_LEVEL_T0_TPDU => Some(CardExchangeLevel::T0Tpdu),
-        _ => None,
-    }
 }
 
 fn authentication_algorithm_from_jint(value: jint) -> Option<AuthenticationSigningAlgorithm> {
@@ -1699,9 +1633,7 @@ fn authentication_request_from_jint(
     }
 }
 
-fn map_pkcs15_selection_result(
-    result: Result<(), Pkcs15Error<card_transport::AndroidTransportError>>,
-) -> jint {
+fn map_pkcs15_selection_result<E>(result: Result<(), Pkcs15Error<E>>) -> jint {
     match result {
         Ok(()) => CARD_OPERATION_SUCCEEDED,
         Err(Pkcs15Error::Outcome(TransportOutcome::NoCard | TransportOutcome::ReaderRemoved)) => {
@@ -1940,7 +1872,6 @@ fn encode_qualified_signature_reply(
 #[cfg(test)]
 mod tests {
     use refineid_apdu::TransportOutcome;
-    use refineid_atr::{Convention, MINIMAL_DIRECT_ATR};
     use refineid_auth::PinReferenceScheme;
     use refineid_pkcs15::Pkcs15Error;
 
@@ -1981,7 +1912,6 @@ mod tests {
     }
 
     use super::{
-        ATR_INVALID, ATR_VALID_NON_T0_DIRECT, ATR_VALID_T0_DIRECT, ATR_VALID_T0_INVERSE,
         AUTHENTICATION_ALGORITHM_ECDSA_P384_SHA256, AUTHENTICATION_ALGORITHM_ECDSA_P384_SHA384,
         AUTHENTICATION_ALGORITHM_RSA_PKCS1_SHA256, AUTHENTICATION_ALGORITHM_RSA_PKCS1_SHA384,
         AUTHENTICATION_ALGORITHM_RSA_PKCS1_SHA512, AUTHENTICATION_ALGORITHM_RSA_PSS_SHA256,
@@ -1999,8 +1929,8 @@ mod tests {
         CARD_OPERATION_TRANSPORT_ERROR, CERTIFICATE_ACTIVATION_REQUIRED,
         CERTIFICATE_CARD_UNAVAILABLE, CERTIFICATE_INVALID, CERTIFICATE_PACE_REJECTED,
         CERTIFICATE_REPLY_HEADER_LENGTH, CERTIFICATE_SUCCEEDED, ContactlessOpenOutcome,
-        EXCHANGE_LEVEL_APDU, EXCHANGE_LEVEL_T0_TPDU, KEY_PROFILE_RSA_2048, NO_RETRY_COUNT,
-        PIN_PREFLIGHT_BRIDGE_ERROR, PIN_PREFLIGHT_CARD_UNAVAILABLE, PIN_PREFLIGHT_REPLY_LENGTH,
+        KEY_PROFILE_RSA_2048, NO_RETRY_COUNT, PIN_PREFLIGHT_BRIDGE_ERROR,
+        PIN_PREFLIGHT_CARD_UNAVAILABLE, PIN_PREFLIGHT_REPLY_LENGTH,
         PIN_PREFLIGHT_REPLY_LENGTH_BYTE, PIN_PREFLIGHT_SUCCEEDED, PIN_PREFLIGHT_TRANSPORT_ERROR,
         PIN_REFERENCE_CITIZEN, PIN_REFERENCE_ESTONIAN, PIN_REFERENCE_ORGANIZATIONAL,
         PIN_STATE_REMAINING, POLICY_PERMITTED, QUALIFIED_ALGORITHM_ECDSA_P384_SHA384,
@@ -2011,9 +1941,10 @@ mod tests {
         authentication_algorithm_from_jint, authentication_request_from_jint,
         encode_authentication_signature_reply, encode_card_access_reply, encode_certificate_reply,
         encode_contactless_open_reply, encode_pin_preflight_reply,
-        encode_qualified_signature_reply, exchange_level_from_jint, map_pkcs15_selection_result,
-        qualified_algorithm_from_jint, qualified_request_from_jint, validate_atr_bytes,
+        encode_qualified_signature_reply, map_pkcs15_selection_result,
+        qualified_algorithm_from_jint, qualified_request_from_jint,
     };
+    use crate::apdu_transport::AndroidTransportError;
     use crate::authentication_signer::{
         AuthenticationSignFailure, AuthenticationSignature, AuthenticationSigningAlgorithm,
     };
@@ -2021,7 +1952,6 @@ mod tests {
     use crate::card_certificate::{
         CardCertificate, CardKeyProfile, CertificateDer, CertificateReadFailure,
     };
-    use crate::card_transport::{AndroidTransportError, CardExchangeLevel};
     use crate::pin_status::{PinPreflight, PinPreflightFailure, PinState};
     use crate::qualified_signer::{
         QualifiedSignFailure, QualifiedSignature, QualifiedSigningAlgorithm,
@@ -2031,8 +1961,6 @@ mod tests {
     const AUTHENTICATION_SIGNATURE_ALGORITHM_OFFSET: usize = 1;
     const QUALIFIED_SIGNATURE_TAG_OFFSET: usize = 0;
     const QUALIFIED_SIGNATURE_ALGORITHM_OFFSET: usize = 1;
-    const ATR_CONVENTION_OFFSET: usize = 0;
-    const UNSUPPORTED_EXCHANGE_LEVEL: i32 = 2;
     const AUTHENTICATION_ALGORITHM_BELOW_RANGE: i32 = -1;
     const AUTHENTICATION_ALGORITHM_NON_MESSAGE_CODE: i32 =
         AUTHENTICATION_PREHASHED_RSA_PKCS1_SHA256 as i32;
@@ -2047,47 +1975,6 @@ mod tests {
     const SYNTHETIC_DER_EMPTY_LENGTH: u8 = 0x00;
     const SYNTHETIC_PIN_RETRY_COUNT: u8 = 3;
     const PIN_PREFLIGHT_RETRY_COUNT_OFFSET: usize = 3;
-
-    #[test]
-    fn accepts_minimal_direct_atr() {
-        assert_eq!(validate_atr_bytes(&MINIMAL_DIRECT_ATR), ATR_VALID_T0_DIRECT);
-    }
-
-    #[test]
-    fn accepts_minimal_inverse_atr() {
-        let mut atr = MINIMAL_DIRECT_ATR;
-        atr[ATR_CONVENTION_OFFSET] = Convention::Inverse.as_ts();
-
-        assert_eq!(validate_atr_bytes(&atr), ATR_VALID_T0_INVERSE);
-    }
-
-    #[test]
-    fn classifies_a_non_t0_protocol() {
-        const T0_WITH_TD1: u8 = 1 << 7;
-        const TD1_T1: u8 = 1;
-        let tck = T0_WITH_TD1 ^ TD1_T1;
-        let atr = [Convention::Direct.as_ts(), T0_WITH_TD1, TD1_T1, tck];
-
-        assert_eq!(validate_atr_bytes(&atr), ATR_VALID_NON_T0_DIRECT);
-    }
-
-    #[test]
-    fn rejects_truncated_atr() {
-        assert_eq!(validate_atr_bytes(&[]), ATR_INVALID);
-    }
-
-    #[test]
-    fn accepts_only_stable_exchange_level_codes() {
-        assert_eq!(
-            exchange_level_from_jint(EXCHANGE_LEVEL_APDU),
-            Some(CardExchangeLevel::Apdu)
-        );
-        assert_eq!(
-            exchange_level_from_jint(EXCHANGE_LEVEL_T0_TPDU),
-            Some(CardExchangeLevel::T0Tpdu)
-        );
-        assert_eq!(exchange_level_from_jint(UNSUPPORTED_EXCHANGE_LEVEL), None);
-    }
 
     #[test]
     fn accepts_only_stable_authentication_algorithm_codes() {
@@ -2289,15 +2176,17 @@ mod tests {
     #[test]
     fn maps_pkcs15_selection_outcomes_without_exposing_details() {
         assert_eq!(
-            map_pkcs15_selection_result(Ok(())),
+            map_pkcs15_selection_result::<AndroidTransportError>(Ok(())),
             CARD_OPERATION_SUCCEEDED
         );
         assert_eq!(
-            map_pkcs15_selection_result(Err(Pkcs15Error::Outcome(TransportOutcome::NoCard))),
+            map_pkcs15_selection_result::<AndroidTransportError>(Err(Pkcs15Error::Outcome(
+                TransportOutcome::NoCard
+            ))),
             CARD_OPERATION_CARD_UNAVAILABLE
         );
         assert_eq!(
-            map_pkcs15_selection_result(Err(Pkcs15Error::Outcome(
+            map_pkcs15_selection_result::<AndroidTransportError>(Err(Pkcs15Error::Outcome(
                 TransportOutcome::ProtocolDesync
             ))),
             CARD_OPERATION_TRANSPORT_ERROR
@@ -2309,7 +2198,7 @@ mod tests {
             CARD_OPERATION_TRANSPORT_ERROR
         );
         assert_eq!(
-            map_pkcs15_selection_result(Err(Pkcs15Error::Status(
+            map_pkcs15_selection_result::<AndroidTransportError>(Err(Pkcs15Error::Status(
                 refineid_apdu::StatusWord::Other(SYNTHETIC_REJECTED_STATUS_WORD)
             ))),
             CARD_OPERATION_REJECTED
@@ -2597,8 +2486,8 @@ mod tests {
     #[test]
     fn decodes_only_valid_management_channel_wire_combinations() {
         use super::{
-            CardExchangeLevel, ContactlessChannel, ContactlessSessionOwner, ManagementChannel,
-            OwnedSecret, management_channel_from_wire,
+            ContactlessChannel, ContactlessSessionOwner, ManagementChannel, OwnedSecret,
+            management_channel_from_wire,
         };
         const SYNTHETIC_CAN: &[u8] = b"aaaaaa";
         const NEGATIVE_CHANNEL_MODE: i32 = -1;
@@ -2606,12 +2495,8 @@ mod tests {
             card_management::CHANNEL_MODE_CONTACTLESS_USB_HELD_SESSION + 1;
 
         assert!(matches!(
-            management_channel_from_wire(card_management::CHANNEL_MODE_WIRED_APDU, None),
-            Some(ManagementChannel::Wired(CardExchangeLevel::Apdu))
-        ));
-        assert!(matches!(
-            management_channel_from_wire(card_management::CHANNEL_MODE_WIRED_T0_TPDU, None),
-            Some(ManagementChannel::Wired(CardExchangeLevel::T0Tpdu))
+            management_channel_from_wire(card_management::CHANNEL_MODE_WIRED, None),
+            Some(ManagementChannel::Wired)
         ));
         assert!(matches!(
             management_channel_from_wire(
@@ -2646,8 +2531,7 @@ mod tests {
                 .is_none()
         );
         for non_pace_mode in [
-            card_management::CHANNEL_MODE_WIRED_APDU,
-            card_management::CHANNEL_MODE_WIRED_T0_TPDU,
+            card_management::CHANNEL_MODE_WIRED,
             card_management::CHANNEL_MODE_CONTACTLESS_HELD_SESSION,
             card_management::CHANNEL_MODE_CONTACTLESS_USB_HELD_SESSION,
         ] {

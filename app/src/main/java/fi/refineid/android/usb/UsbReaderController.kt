@@ -112,7 +112,6 @@ internal class UsbReaderController(
     private val ccidSessionOpener =
         CcidUsbSessionOpener(
             usbManager = usbManager,
-            validateAtr = NativeCore::validateAtr,
         )
     private val mainHandler = Handler(Looper.getMainLooper())
     private val ioExecutor: ExecutorService = Executors.newSingleThreadExecutor()

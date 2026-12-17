@@ -132,7 +132,7 @@ class StreamRelayListenerConnectionTest {
         onEvent: (StreamRelayEvent) -> Unit,
     ): StreamRelayListener {
         val othersAccepting = acceptingThreads()
-        val listener = StreamRelayListener(DummyContext(), scope, handshakeDeadlineMs, onEvent)
+        val listener = StreamRelayListener(DummyContext(), scope, handshakeDeadlineMs, onEvent = onEvent)
         listener.start(INSTANCE_NAME, emptyMap())
         awaitCondition("the listener never accepted") { (acceptingThreads() - othersAccepting).isNotEmpty() }
         acceptor = (acceptingThreads() - othersAccepting).single()

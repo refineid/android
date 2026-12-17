@@ -28,6 +28,7 @@ import uniffi.refineid_rapp.RappCloseReason
 import uniffi.refineid_rapp.RappPairRecord
 import uniffi.refineid_rapp.rappSessionRecord
 import uniffi.refineid_rapp.rappWithdrawnRecord
+import java.net.InetAddress
 import java.net.ServerSocket
 import java.net.Socket
 import java.util.Collections
@@ -188,7 +189,7 @@ class RappRequesterModelLoopbackTest {
     }
 
     private fun harness(fixture: Fixture): Harness {
-        val server = ServerSocket(0)
+        val server = ServerSocket(0, 0, InetAddress.getLoopbackAddress())
         val settings = RappSettings(FakeSharedPreferences())
         val discoveries = Collections.synchronizedList(mutableListOf<FakeDiscovery>())
         val model =

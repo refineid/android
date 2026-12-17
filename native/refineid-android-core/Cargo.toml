@@ -1,6 +1,6 @@
 [package]
 name = "refineid-android-core"
-version = "26.9.24"
+version = "26.12.17"
 edition = "2024"
 license = "Apache-2.0"
 publish = false
@@ -13,8 +13,8 @@ jni = "=0.22.4"
 refineid-apdu = { path = "../../core/crates/apdu" }
 refineid-auth = { path = "../../core/crates/auth" }
 refineid-ber = { path = "../../core/crates/ber" }
+refineid-ccid = { path = "../../core/crates/ccid" }
 refineid-cms = { path = "../../core/crates/cms" }
-refineid-atr = { path = "../../core/crates/atr" }
 refineid-doc-sign = { path = "../../core/crates/doc-sign", default-features = false }
 refineid-digest = { path = "../../core/crates/digest" }
 refineid-pace = { path = "../../core/crates/pace" }

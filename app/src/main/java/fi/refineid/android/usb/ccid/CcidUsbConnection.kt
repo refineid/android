@@ -97,55 +97,107 @@ internal enum class CcidBulkOutOutcome {
     }
 }
 
-internal class AndroidCcidBulkIo(
+/**
+ * Thin Android USB Host I/O callback invoked by Rust `JniUsbHostTransport`
+ * (`refineid_ccid::UsbHostTransport`).
+ *
+ * Outbound buffers are zeroized in `finally` in addition to native JNI cleanup
+ * so transient credential bytes never linger on the JVM heap.
+ */
+internal class CcidUsbHostIo(
     private val connection: UsbDeviceConnection,
     private val endpoints: CcidUsbEndpoints,
-) : CcidBulkIo {
-    override fun write(frame: ByteArray): Int =
-        transfer(
-            endpoint = endpoints.bulkOut,
-            frame = frame,
-        ).also { transferred ->
+) {
+    @Suppress("unused") // Invoked via JNI from JniUsbHostTransport::bulk_out.
+    fun bulkOut(
+        endpoint: Int,
+        data: ByteArray,
+        timeoutMs: Int,
+    ): Int {
+        if (endpoint != endpoints.bulkOut.address) {
+            data.fill(0)
+            return TRANSFER_FAILED
+        }
+        return try {
+            val transferred =
+                try {
+                    connection.bulkTransfer(
+                        endpoints.bulkOut,
+                        data,
+                        0,
+                        data.size,
+                        timeoutMs,
+                    )
+                } catch (_: SecurityException) {
+                    TRANSFER_FAILED
+                }
             AppTrace.ccidBulkOut(
                 CcidBulkOutOutcome.of(
-                    requested = frame.size,
+                    requested = data.size,
                     transferred = transferred,
                 ),
             )
+            transferred
+        } finally {
+            data.fill(0)
         }
+    }
 
     // The capacity is the fixed response buffer. The count is a reader
     // response frame: the card answers a credential command with a status
     // word and no data derived from the credential, so the inbound size
     // does not depend on the credential length.
-    override fun read(frame: ByteArray): Int =
-        transfer(
-            endpoint = endpoints.bulkIn,
-            frame = frame,
-        ).also { transferred ->
+    @Suppress("unused") // Invoked via JNI from JniUsbHostTransport::bulk_in.
+    fun bulkIn(
+        endpoint: Int,
+        buffer: ByteArray,
+        timeoutMs: Int,
+    ): Int {
+        if (endpoint != endpoints.bulkIn.address) {
+            return TRANSFER_FAILED
+        }
+        return try {
+            connection.bulkTransfer(
+                endpoints.bulkIn,
+                buffer,
+                0,
+                buffer.size,
+                timeoutMs,
+            )
+        } catch (_: SecurityException) {
+            TRANSFER_FAILED
+        }.also { transferred ->
             AppTrace.ccidBulkIn(
-                capacity = frame.size,
+                capacity = buffer.size,
                 transferred = transferred,
             )
         }
+    }
 
-    private fun transfer(
-        endpoint: UsbEndpoint,
-        frame: ByteArray,
+    @Suppress("unused", "LongParameterList") // Invoked via JNI from JniUsbHostTransport::control_transfer.
+    fun controlTransfer(
+        requestType: Int,
+        request: Int,
+        value: Int,
+        index: Int,
+        data: ByteArray,
+        timeoutMs: Int,
     ): Int =
         try {
-            connection.bulkTransfer(
-                endpoint,
-                frame,
-                0,
-                frame.size,
-                USB_TRANSFER_TIMEOUT_MILLISECONDS,
+            connection.controlTransfer(
+                requestType,
+                request,
+                value,
+                index,
+                if (data.isEmpty()) null else data,
+                data.size,
+                timeoutMs,
             )
         } catch (_: SecurityException) {
-            -1
+            TRANSFER_FAILED
         }
 
     private companion object {
-        const val USB_TRANSFER_TIMEOUT_MILLISECONDS = 2_000
+        const val TRANSFER_FAILED = -1
     }
 }

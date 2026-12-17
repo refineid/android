@@ -100,10 +100,18 @@ internal class StreamRelayListener(
     private val context: Context,
     private val scope: CoroutineScope,
     private val handshakeTimeoutMs: Long = DEFAULT_HANDSHAKE_TIMEOUT_MS,
+    private val bindAddress: InetAddress? = InetAddress.getLoopbackAddress(),
     private val onEvent: (StreamRelayEvent) -> Unit,
 ) : AutoCloseable {
     companion object {
         const val SERVICE_TYPE = "_refineid-stream._tcp"
+
+        /**
+         * Wildcard bind address for Android LAN mDNS responders; non-local
+         * peers are still rejected by [isPermittedPeerAddress]. Callers that
+         * only need localhost should keep the loopback default.
+         */
+        val LAN_BIND_ADDRESS: InetAddress? = null
 
         /**
          * Tight unauthenticated handshake deadline so a stalling LAN peer
@@ -317,7 +325,7 @@ internal class StreamRelayListener(
         }
         try {
             // nosemgrep: kotlin.lang.security.unencrypted-socket.unencrypted-socket
-            val server = ServerSocket(0)
+            val server = ServerSocket(0, 0, bindAddress)
             serverSocket = server
             AppTrace.rappListenerStarted(server.localPort)
             if (BuildConfig.DEBUG) {

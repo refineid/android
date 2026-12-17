@@ -286,7 +286,11 @@ internal class RappPhoneProxyDispatcher(
 
     private fun listen(vault: AndroidRappVault) {
         val listener =
-            StreamRelayListener(context, scope) { event ->
+            StreamRelayListener(
+                context = context,
+                scope = scope,
+                bindAddress = StreamRelayListener.LAN_BIND_ADDRESS,
+            ) { event ->
                 handleRelayEvent(event)
             }
         activeListener = listener

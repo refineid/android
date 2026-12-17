@@ -17,6 +17,7 @@ if [[ -n "$whatsup_files" ]]; then
 fi
 
 python3 -B tools/check-spdx-headers.py --staged
+python3 -B tools/check-loopback-binds.py --staged
 
 scope=$(python3 -B tools/push-scope.py --staged)
 lane=$(printf '%s\n' "$scope" | sed -n 's/^LANE=//p')

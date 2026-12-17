@@ -5,22 +5,6 @@ package fi.refineid.android.core
 
 import fi.refineid.android.diagnostics.AppTrace
 
-internal enum class AtrValidation {
-    VALID_T0_DIRECT,
-    VALID_T0_INVERSE,
-    VALID_NON_T0_DIRECT,
-    VALID_NON_T0_INVERSE,
-    INVALID,
-    BRIDGE_ERROR,
-}
-
-internal enum class NativeCardExchangeLevel(
-    val wireValue: Int,
-) {
-    APDU(0),
-    T0_TPDU(1),
-}
-
 internal enum class NativeCardOperationResult {
     SUCCEEDED,
     CARD_UNAVAILABLE,
@@ -153,11 +137,6 @@ internal enum class NativeExchangeReplyTag(
 
 internal object NativeCore {
     private const val LIBRARY_NAME = "refineid_android_core"
-    private const val ATR_INVALID = 0
-    private const val ATR_VALID_T0_DIRECT = 1
-    private const val ATR_VALID_T0_INVERSE = 2
-    private const val ATR_VALID_NON_T0_DIRECT = 3
-    private const val ATR_VALID_NON_T0_INVERSE = 4
     private const val CARD_OPERATION_BRIDGE_ERROR = 0
     private const val CARD_OPERATION_SUCCEEDED = 1
     private const val CARD_OPERATION_CARD_UNAVAILABLE = 2
@@ -171,44 +150,14 @@ internal object NativeCore {
             AppTrace.nativeLibraryLoadCompleted(isSuccessful = result.isSuccess)
         }.isSuccess
 
-    fun validateAtr(atr: ByteArray): AtrValidation {
-        val result =
-            if (!isLoaded) {
-                AtrValidation.BRIDGE_ERROR
-            } else {
-                try {
-                    when (validateAtrNative(atr)) {
-                        ATR_VALID_T0_DIRECT -> AtrValidation.VALID_T0_DIRECT
-                        ATR_VALID_T0_INVERSE -> AtrValidation.VALID_T0_INVERSE
-                        ATR_VALID_NON_T0_DIRECT -> AtrValidation.VALID_NON_T0_DIRECT
-                        ATR_VALID_NON_T0_INVERSE -> AtrValidation.VALID_NON_T0_INVERSE
-                        ATR_INVALID -> AtrValidation.INVALID
-                        else -> AtrValidation.BRIDGE_ERROR
-                    }
-                } catch (_: LinkageError) {
-                    AtrValidation.BRIDGE_ERROR
-                }
-            }
-        AppTrace.nativeAtrValidationCompleted(result)
-        return result
-    }
-
-    fun selectPkcs15Application(
-        exchangeLevel: NativeCardExchangeLevel,
-        exchange: NativeBlockExchange,
-    ): NativeCardOperationResult {
-        val startedAt = AppTrace.nativePkcs15SelectionStarted(exchangeLevel)
+    fun selectPkcs15Application(exchange: NativeBlockExchange?): NativeCardOperationResult {
+        val startedAt = AppTrace.nativePkcs15SelectionStarted()
         val result =
             if (!isLoaded) {
                 NativeCardOperationResult.BRIDGE_ERROR
             } else {
                 try {
-                    when (
-                        selectPkcs15ApplicationNative(
-                            exchangeLevel = exchangeLevel.wireValue,
-                            callback = exchange,
-                        )
-                    ) {
+                    when (selectPkcs15ApplicationNative(callback = exchange)) {
                         CARD_OPERATION_SUCCEEDED -> {
                             NativeCardOperationResult.SUCCEEDED
                         }
@@ -247,10 +196,9 @@ internal object NativeCore {
     }
 
     fun readAuthenticationCertificate(
-        exchangeLevel: NativeCardExchangeLevel,
-        exchange: NativeBlockExchange,
+        exchange: NativeBlockExchange?,
     ): NativeCertificateReadResult<NativeAuthenticationCertificate> {
-        val startedAt = AppTrace.nativeAuthenticationCertificateReadStarted(exchangeLevel)
+        val startedAt = AppTrace.nativeAuthenticationCertificateReadStarted()
         val result =
             if (!isLoaded) {
                 NativeCertificateReadResult.Failure(
@@ -259,11 +207,7 @@ internal object NativeCore {
             } else {
                 try {
                     NativeCertificateReply.decode(
-                        reply =
-                            readAuthenticationCertificateNative(
-                                exchangeLevel = exchangeLevel.wireValue,
-                                callback = exchange,
-                            ),
+                        reply = readAuthenticationCertificateNative(callback = exchange),
                         certificate = { profile, der ->
                             NativeAuthenticationCertificate(
                                 keyProfile = profile,
@@ -288,21 +232,15 @@ internal object NativeCore {
         return result
     }
 
-    fun probePin1Status(
-        exchangeLevel: NativeCardExchangeLevel,
-        exchange: NativeBlockExchange,
-    ): NativePin1PreflightResult {
-        val startedAt = AppTrace.nativePin1StatusProbeStarted(exchangeLevel)
+    fun probePin1Status(exchange: NativeBlockExchange?): NativePin1PreflightResult {
+        val startedAt = AppTrace.nativePin1StatusProbeStarted()
         val result =
             if (!isLoaded) {
                 NativePin1PreflightResult.Failure(NativePin1PreflightFailure.BRIDGE_ERROR)
             } else {
                 try {
                     NativePin1PreflightReply.decode(
-                        probePin1StatusNative(
-                            exchangeLevel = exchangeLevel.wireValue,
-                            callback = exchange,
-                        ),
+                        probePin1StatusNative(callback = exchange),
                     )
                 } catch (_: LinkageError) {
                     NativePin1PreflightResult.Failure(NativePin1PreflightFailure.BRIDGE_ERROR)
@@ -318,14 +256,12 @@ internal object NativeCore {
     }
 
     fun authenticateAndSign(
-        exchangeLevel: NativeCardExchangeLevel,
         algorithm: AuthenticationSigningAlgorithm,
         pin1: Pin1Submission,
         message: ByteArray,
-        exchange: NativeBlockExchange,
+        exchange: NativeBlockExchange?,
     ): NativeAuthenticationSignResult =
         authenticateAndSignInput(
-            exchangeLevel = exchangeLevel,
             algorithm = algorithm,
             inputMode = AuthenticationSigningInputMode.MESSAGE,
             pin1 = pin1,
@@ -334,14 +270,12 @@ internal object NativeCore {
         )
 
     fun authenticateAndSignPrehashed(
-        exchangeLevel: NativeCardExchangeLevel,
         algorithm: AuthenticationSigningAlgorithm,
         pin1: Pin1Submission,
         digest: ByteArray,
-        exchange: NativeBlockExchange,
+        exchange: NativeBlockExchange?,
     ): NativeAuthenticationSignResult =
         authenticateAndSignInput(
-            exchangeLevel = exchangeLevel,
             algorithm = algorithm,
             inputMode = AuthenticationSigningInputMode.PREHASHED,
             pin1 = pin1,
@@ -350,12 +284,11 @@ internal object NativeCore {
         )
 
     private fun authenticateAndSignInput(
-        exchangeLevel: NativeCardExchangeLevel,
         algorithm: AuthenticationSigningAlgorithm,
         inputMode: AuthenticationSigningInputMode,
         pin1: Pin1Submission,
         input: ByteArray,
-        exchange: NativeBlockExchange,
+        exchange: NativeBlockExchange?,
     ): NativeAuthenticationSignResult {
         val startedAt =
             AppTrace.nativeAuthenticationSignStarted(
@@ -379,7 +312,6 @@ internal object NativeCore {
                         } else {
                             NativeAuthenticationSignReply.decode(
                                 authenticateAndSignNative(
-                                    exchangeLevel = exchangeLevel.wireValue,
                                     request = algorithm.requestWireValue(inputMode),
                                     pin = pinBytes,
                                     input = input,
@@ -406,33 +338,20 @@ internal object NativeCore {
     }
 
     @JvmStatic
-    private external fun validateAtrNative(atr: ByteArray): Int
+    private external fun selectPkcs15ApplicationNative(callback: Any?): Int
 
     @JvmStatic
-    private external fun selectPkcs15ApplicationNative(
-        exchangeLevel: Int,
-        callback: Any,
-    ): Int
+    private external fun readAuthenticationCertificateNative(callback: Any?): ByteArray
 
     @JvmStatic
-    private external fun readAuthenticationCertificateNative(
-        exchangeLevel: Int,
-        callback: Any,
-    ): ByteArray
-
-    @JvmStatic
-    private external fun probePin1StatusNative(
-        exchangeLevel: Int,
-        callback: Any,
-    ): ByteArray
+    private external fun probePin1StatusNative(callback: Any?): ByteArray
 
     @JvmStatic
     private external fun authenticateAndSignNative(
-        exchangeLevel: Int,
         request: Int,
         pin: ByteArray,
         input: ByteArray,
-        callback: Any,
+        callback: Any?,
     ): ByteArray
 }
 
