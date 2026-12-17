@@ -25,6 +25,7 @@ import uniffi.refineid_rapp.RappPairingBridge
 import java.io.DataInputStream
 import java.io.DataOutputStream
 import java.io.IOException
+import java.net.InetAddress
 import java.net.ServerSocket
 import java.net.Socket
 import java.security.SecureRandom
@@ -230,7 +231,7 @@ class RappPairingSearchLoopbackTest {
             val code = RappPairingCode.generate()
             val requesterVault = RappMemoryVault()
             val custodianVault = RappMemoryVault()
-            val server = ServerSocket(0)
+            val server = ServerSocket(0, 0, InetAddress.getLoopbackAddress())
             try {
                 val peerPairId =
                     scope.async {
@@ -272,7 +273,7 @@ class RappPairingSearchLoopbackTest {
             }
             val requesterVault = RappMemoryVault()
             val custodianVault = RappMemoryVault()
-            val server = ServerSocket(0)
+            val server = ServerSocket(0, 0, InetAddress.getLoopbackAddress())
             try {
                 val peerDone =
                     scope.launch {
@@ -301,7 +302,7 @@ class RappPairingSearchLoopbackTest {
             val code = RappPairingCode.generate()
             val requesterVault = RappMemoryVault()
             val custodianVault = RappMemoryVault()
-            val server = ServerSocket(0)
+            val server = ServerSocket(0, 0, InetAddress.getLoopbackAddress())
             var peerDone: Job? = null
             try {
                 peerDone =
@@ -335,9 +336,9 @@ class RappPairingSearchLoopbackTest {
             val custodianVault = RappMemoryVault()
             // A listener the phone no longer runs: its port refuses connections.
             // It closes only once the live listener holds its own port.
-            val staleListener = ServerSocket(0)
+            val staleListener = ServerSocket(0, 0, InetAddress.getLoopbackAddress())
             val stalePort = staleListener.localPort
-            val server = ServerSocket(0)
+            val server = ServerSocket(0, 0, InetAddress.getLoopbackAddress())
             staleListener.close()
             try {
                 val peerDone =
@@ -368,8 +369,8 @@ class RappPairingSearchLoopbackTest {
     fun onlyStaleRecordsOfAPhoneAreUnreachable() =
         runBlocking {
             val code = RappPairingCode.generate()
-            val first = ServerSocket(0)
-            val second = ServerSocket(0)
+            val first = ServerSocket(0, 0, InetAddress.getLoopbackAddress())
+            val second = ServerSocket(0, 0, InetAddress.getLoopbackAddress())
             val stalePorts = listOf(first.localPort, second.localPort)
             first.close()
             second.close()
@@ -385,7 +386,7 @@ class RappPairingSearchLoopbackTest {
     fun aListenerThatServesNoOfferIsNoPhoneInPairingMode() =
         runBlocking {
             val code = RappPairingCode.generate()
-            val server = ServerSocket(0)
+            val server = ServerSocket(0, 0, InetAddress.getLoopbackAddress())
             try {
                 val peerDone =
                     scope.launch {
@@ -411,9 +412,9 @@ class RappPairingSearchLoopbackTest {
     fun aStaleRecordBesideAListenerWithoutOfferIsNoPhoneInPairingMode() =
         runBlocking {
             val code = RappPairingCode.generate()
-            val staleListener = ServerSocket(0)
+            val staleListener = ServerSocket(0, 0, InetAddress.getLoopbackAddress())
             val stalePort = staleListener.localPort
-            val server = ServerSocket(0)
+            val server = ServerSocket(0, 0, InetAddress.getLoopbackAddress())
             staleListener.close()
             try {
                 val peerDone =
@@ -450,8 +451,8 @@ class RappPairingSearchLoopbackTest {
                 wrong = RappPairingCode.generate()
             }
             val offerId = ByteArray(OFFER_ID_BYTES).also(SecureRandom()::nextBytes)
-            val before = ServerSocket(0)
-            val after = ServerSocket(0)
+            val before = ServerSocket(0, 0, InetAddress.getLoopbackAddress())
+            val after = ServerSocket(0, 0, InetAddress.getLoopbackAddress())
             try {
                 val refused =
                     scope.launch {

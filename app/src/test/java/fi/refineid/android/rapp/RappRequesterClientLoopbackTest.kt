@@ -24,6 +24,7 @@ import org.junit.Test
 import uniffi.refineid_rapp.RappCloseReason
 import uniffi.refineid_rapp.RappPairRecord
 import uniffi.refineid_rapp.RappRequesterSessionEnd
+import java.net.InetAddress
 import java.net.ServerSocket
 import java.net.Socket
 import java.util.Collections
@@ -136,7 +137,7 @@ class RappRequesterClientLoopbackTest {
     fun aSessionOpensServesAnOperationAndClosesAcknowledged() =
         runBlocking {
             fixture().use { held ->
-                val server = ServerSocket(0)
+                val server = ServerSocket(0, 0, InetAddress.getLoopbackAddress())
                 try {
                     val endpoint = RappDialCandidates.Endpoint(LOOPBACK_HOST, server.localPort)
                     val peerDone =
@@ -186,7 +187,7 @@ class RappRequesterClientLoopbackTest {
         end: RappRequesterSessionEnd,
     ) = runBlocking {
         fixture().use { held ->
-            val server = ServerSocket(0)
+            val server = ServerSocket(0, 0, InetAddress.getLoopbackAddress())
             try {
                 val endpoint = RappDialCandidates.Endpoint(LOOPBACK_HOST, server.localPort)
                 val peerDone =
@@ -218,7 +219,7 @@ class RappRequesterClientLoopbackTest {
     fun aDroppedTransportIsALoss() =
         runBlocking {
             fixture().use { held ->
-                val server = ServerSocket(0)
+                val server = ServerSocket(0, 0, InetAddress.getLoopbackAddress())
                 try {
                     val endpoint = RappDialCandidates.Endpoint(LOOPBACK_HOST, server.localPort)
                     val peerDone =

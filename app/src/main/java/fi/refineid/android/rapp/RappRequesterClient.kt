@@ -132,6 +132,7 @@ internal class RappRequesterClient(
     private val closing = AtomicBoolean(false)
     private val tornDown = AtomicBoolean(false)
 
+    @Volatile
     private var browser: StreamRelayBrowser? = null
     private var session: RappSessionBridge? = null
 

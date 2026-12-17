@@ -227,6 +227,7 @@ internal class RappPairingModel(
                     context = context,
                     scope = scope,
                     handshakeTimeoutMs = handshakeDeadlineMs,
+                    bindAddress = StreamRelayListener.LAN_BIND_ADDRESS,
                 ) { event ->
                     handleProxyListenerEvent(relayListener, event, proxyBridge, code)
                 }
