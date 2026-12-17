@@ -3,6 +3,10 @@
 
 package fi.refineid.android.rapp
 
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import uniffi.refineid_rapp.RappProgressEvent
+
 /**
  * This phone's keyguard as the custodian reads it (ADR 0040).
  *
@@ -19,34 +23,27 @@ internal interface RappKeyguard {
     suspend fun awaitUnlocked()
 }
 
-/**
- * The held PIN 1 serves a browser authentication without a prompt, but
- * never on a locked phone (ADR 0040): the holder unlocks first, and the
- * request then proceeds with no PIN prompt. The wait is on the holder, like
- * a wait for consent, and ends the same way when the operation's deadline
- * passes first: the engine answers the requester and the operation's
- * coroutine is cancelled, so nothing is signed.
- */
+/** RAPP v26.11.8 section 8.2 item 3. One progress event per continuous unlock wait. */
 internal object RappUnlockGate {
-    /**
-     * Returns once [keyguard] is unlocked: at once, with nothing told, while
-     * it is not showing; otherwise after [tell] has told the holder a
-     * request waits on the unlock and the holder dismissed the keyguard.
-     * [withdraw] takes the telling back once the wait ends, by the unlock or
-     * by cancellation. True when the holder had to unlock.
-     */
     suspend fun awaitUnlocked(
         keyguard: RappKeyguard,
-        tell: suspend () -> Unit,
+        action: RappAuthAction,
+        progress: (RappProgressEvent) -> Unit,
+        tell: suspend (RappAuthAction) -> Unit,
         withdraw: suspend () -> Unit,
     ): Boolean {
+        currentCoroutineContext().ensureActive()
         if (!keyguard.isLocked) return false
-        tell()
-        try {
-            keyguard.awaitUnlocked()
-        } finally {
-            withdraw()
-        }
+        do {
+            progress(RappProgressEvent.WAITING_FOR_UNLOCK)
+            try {
+                tell(action)
+                while (keyguard.isLocked) keyguard.awaitUnlocked()
+            } finally {
+                withdraw()
+            }
+            currentCoroutineContext().ensureActive()
+        } while (keyguard.isLocked)
         return true
     }
 }

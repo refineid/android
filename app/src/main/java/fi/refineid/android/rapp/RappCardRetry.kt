@@ -35,25 +35,44 @@ internal object RappCardRetry {
     }
 
     /**
-     * The result of [command]; when [cardLeft] says the first run went
-     * unanswered, waits through [awaitCard] and runs it again only when
-     * [attemptsLeft] reads [before], the count read before the first run.
+     * A null command result means the phone locked before dispatch. Recheck
+     * the card and counter after unlocking without spending the one retry.
+     * Only a command actually sent can have consumed an attempt.
      */
-    suspend fun <T> run(
+    suspend fun <T : Any> run(
         before: Int?,
         attemptsLeft: suspend () -> Int?,
-        command: suspend () -> T,
+        command: suspend () -> T?,
         cardLeft: (T) -> Boolean,
-        awaitCard: suspend () -> Boolean,
+        awaitUnlock: suspend () -> Boolean,
+        awaitCard: suspend (forcePrompt: Boolean) -> Boolean,
     ): Run<T> {
-        val first = command()
-        if (!cardLeft(first)) return Run.Answered(first)
-        if (!awaitCard()) return Run.CardMissing
-        val after = attemptsLeft()
-        return when {
-            before == null || after == null -> Run.Unproven
-            after < before -> Run.Counted(after)
-            else -> Run.Answered(command())
+        var baseline = before
+        var sent = false
+        var refresh = false
+        var forcePrompt = false
+        while (true) {
+            if (awaitUnlock() || refresh) {
+                if (!awaitCard(forcePrompt)) return Run.CardMissing
+                forcePrompt = false
+                val after = attemptsLeft()
+                if (awaitUnlock()) {
+                    refresh = true
+                    continue
+                }
+                // Only an unsent command can establish its first baseline after a lock.
+                if (!sent && baseline == null) baseline = after
+                if (baseline == null || after == null) return Run.Unproven
+                if (sent && after < baseline) return Run.Counted(after)
+                if (after != baseline) return Run.Unproven
+            }
+            refresh = true
+            val result = command()
+            if (result != null) {
+                if (sent || !cardLeft(result)) return Run.Answered(result)
+                sent = true
+                forcePrompt = true
+            }
         }
     }
 }

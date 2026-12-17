@@ -52,6 +52,7 @@ class RappCardRetryTest {
             attemptsLeft = { attemptsLeft() },
             command = { command() },
             cardLeft = { it == Answer.CARD_LEFT },
+            awaitUnlock = { false },
             awaitCard = { awaitCard(cardComesBack) },
         )
 
@@ -99,5 +100,64 @@ class RappCardRetryTest {
             assertSame(RappCardRetry.Run.CardMissing, card.run(cardComesBack = false))
             assertEquals(listOf(false), card.waits)
             assertEquals(listOf(Answer.CARD_LEFT), card.commands)
+        }
+
+    @Test
+    fun relockBeforeRetryRequiresAnotherCounterRead() =
+        runBlocking {
+            val card = ScriptedCard(listOf(Answer.CARD_LEFT), listOf(ATTEMPTS, ONE_COUNTED))
+            var relocked = false
+            val result =
+                RappCardRetry.run(
+                    before = ATTEMPTS,
+                    attemptsLeft = card::attemptsLeft,
+                    command = {
+                        if (card.commands.isEmpty()) {
+                            card.command()
+                        } else {
+                            relocked = true
+                            null
+                        }
+                    },
+                    cardLeft = { it == Answer.CARD_LEFT },
+                    awaitUnlock = { relocked.also { relocked = false } },
+                    awaitCard = { card.awaitCard(true) },
+                )
+            assertEquals(ONE_COUNTED, (result as RappCardRetry.Run.Counted).attemptsLeft)
+            assertEquals(listOf(Answer.CARD_LEFT), card.commands)
+        }
+
+    @Test
+    fun aChangedCardDuringUnlockNeverGetsTheCommand() =
+        runBlocking {
+            val card = ScriptedCard(emptyList(), emptyList())
+            val result =
+                RappCardRetry.run(
+                    before = ATTEMPTS,
+                    attemptsLeft = card::attemptsLeft,
+                    command = card::command,
+                    cardLeft = { false },
+                    awaitUnlock = { true },
+                    awaitCard = { card.awaitCard(false) },
+                )
+            assertSame(RappCardRetry.Run.CardMissing, result)
+            assertTrue(card.commands.isEmpty())
+        }
+
+    @Test
+    fun unlockBeforeDispatchCanEstablishAnUnreadableBaseline() =
+        runBlocking {
+            val card = ScriptedCard(listOf(Answer.SIGNED), listOf(ATTEMPTS))
+            var locked = true
+            val result =
+                RappCardRetry.run(
+                    before = null,
+                    attemptsLeft = card::attemptsLeft,
+                    command = card::command,
+                    cardLeft = { false },
+                    awaitUnlock = { locked.also { locked = false } },
+                    awaitCard = { card.awaitCard(true) },
+                )
+            assertSame(Answer.SIGNED, (result as RappCardRetry.Run.Answered).result)
         }
 }

@@ -58,18 +58,20 @@ held against it unless the card is on the contactless interface.
   heads-up folds away. While the request waits on the card it counts down to
   the moment the phone stops waiting. The consent activity does not
   show over the keyguard: on a locked phone the holder unlocks first, so
-  an approval comes from the device owner. A login that the held PIN 1
-  serves under the core
-  [credential custody contract](https://github.com/refineid/refineid-core/blob/main/doc/security/credential-custody.md)
-  needs no consent activity, but a locked phone does not serve it either:
-  the request posts the same notification, waits within the request's
-  deadline for the holder to unlock, and then proceeds with no PIN prompt.
-  A deadline that passes with the phone still locked ends the operation
-  as any expired request. On an unlocked phone the held PIN 1 answers at
+  an approval comes from the device owner. Under the core
+  [credential custody contract](https://github.com/refineid/core/blob/main/Documentation/security/credential-custody.md)
+  and [RAPP section 8.2 item 3](https://github.com/refineid/core/blob/main/Documentation/protocols/rapp-v26.11.8.md),
+  the dispatcher reports `waiting_for_unlock` and names the requesting
+  computer and action (login or signature) under "Unlock to continue".
+  A pending approval expires even while locked. Unlocking
+  resumes a held PIN 1 login without prompting if custody still holds.
+  The phone checks the keyguard before each prompt and credential command,
+  including retries and subsequent signatures in a batch. Locking leaves
+  a command already sent to finish. An unlocked phone proceeds at
   once. Locked means the keyguard is showing
   (`KeyguardManager.isKeyguardLocked`), whatever secures it: that is the
-  state in which the consent activity cannot show either, and its end is
-  the `ACTION_USER_PRESENT` broadcast. A phone with no keyguard is never
+  state in which the consent activity cannot show either. The dispatcher
+  rechecks while a request waits. A phone with no keyguard is never
   locked. Local use, the in-app browser and the KeyChain path, is not
   gated: it runs on the phone's own screen.
 - **Permissions.** RefineID asks for `POST_NOTIFICATIONS` when Remote Access
@@ -97,8 +99,13 @@ Observed on a stock Android 16 phone with a debug build:
 - A Mac on the same network browsed `_refineid-stream._tcp` and found the
   phone's session instance while no RefineID activity had been started.
 
-Not yet observed: delivery after a reboot, the request notification on a
-locked phone, and the held PIN 1 wait on a locked phone.
+On a test phone, `LiveRappUnlockTest` exercised the Android keyguard and
+the app's notification channel with synthetic requests. The login timed
+out while locked and its notification cleared. The signature request
+resumed on unlock and its notification cleared. No card was used.
+
+Not yet observed: delivery after a reboot and a live held PIN 1 login on
+a locked phone.
 
 ## Consequences
 

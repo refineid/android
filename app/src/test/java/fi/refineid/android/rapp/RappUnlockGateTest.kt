@@ -14,6 +14,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import uniffi.refineid_rapp.RappProgressEvent
 
 /**
  * The held PIN 1 answers a browser authentication with no prompt, but a
@@ -41,6 +42,10 @@ class RappUnlockGateTest {
 
         override suspend fun awaitUnlocked() = dismissed.await()
 
+        fun lock() {
+            dismissed = CompletableDeferred()
+        }
+
         fun unlock() {
             dismissed.complete(Unit)
         }
@@ -48,7 +53,8 @@ class RappUnlockGateTest {
 
     /** The holder's view of one wait: the request notification posted and withdrawn. */
     private class Holder {
-        var told = 0
+        val progress = mutableListOf<RappProgressEvent>()
+        val requests = mutableListOf<RappAuthAction>()
         var withdrawn = 0
     }
 
@@ -64,7 +70,9 @@ class RappUnlockGateTest {
             waited =
                 RappUnlockGate.awaitUnlocked(
                     keyguard,
-                    tell = { holder.told++ },
+                    action = RappAuthAction.BROWSER_AUTH,
+                    progress = { holder.progress.add(it) },
+                    tell = { holder.requests.add(it) },
                     withdraw = { holder.withdrawn++ },
                 )
             signed = true
@@ -85,7 +93,8 @@ class RappUnlockGateTest {
 
             assertTrue("the held PIN 1 signs with no wait", authentication.signed)
             assertFalse(authentication.waited)
-            assertEquals("nothing is told to a holder who is already there", 0, authentication.holder.told)
+            assertTrue(authentication.holder.progress.isEmpty())
+            assertEquals("nothing is told to a holder who is already there", 0, authentication.holder.requests.size)
             assertEquals(0, authentication.holder.withdrawn)
         }
 
@@ -99,7 +108,8 @@ class RappUnlockGateTest {
 
             assertTrue("the request waits while the keyguard shows", operation.stillWaiting())
             assertFalse("nothing is signed on a locked phone", authentication.signed)
-            assertEquals("the holder is told once a request waits on the unlock", 1, authentication.holder.told)
+            assertEquals(listOf(RappAuthAction.BROWSER_AUTH), authentication.holder.requests)
+            assertEquals(listOf(RappProgressEvent.WAITING_FOR_UNLOCK), authentication.holder.progress)
             assertEquals(0, authentication.holder.withdrawn)
 
             keyguard.unlock()
@@ -127,5 +137,86 @@ class RappUnlockGateTest {
             assertFalse("a wait the deadline ended never signs", authentication.signed)
             assertEquals("the telling is withdrawn when the deadline ends the wait", 1, authentication.holder.withdrawn)
             assertTrue("the phone is still locked", keyguard.isLocked)
+        }
+
+    @Test
+    fun firstUseAndSigningPromptWaitForUnlock() =
+        runBlocking {
+            for (action in RappAuthAction.entries) {
+                val keyguard = ScriptedKeyguard(locked = true)
+                val holder = Holder()
+                var prompted = false
+                val operation =
+                    async {
+                        RappUnlockGate.awaitUnlocked(
+                            keyguard,
+                            action,
+                            progress = { holder.progress.add(it) },
+                            tell = { holder.requests.add(it) },
+                            withdraw = { holder.withdrawn++ },
+                        )
+                        prompted = true
+                    }
+
+                assertTrue(operation.stillWaiting())
+                assertFalse(prompted)
+                assertEquals(listOf(action), holder.requests)
+                assertEquals(listOf(RappProgressEvent.WAITING_FOR_UNLOCK), holder.progress)
+                keyguard.unlock()
+                withTimeout(SETTLE_MS) { operation.await() }
+                assertTrue(prompted)
+                assertEquals(1, holder.withdrawn)
+            }
+        }
+
+    @Test
+    fun cancellationDuringNotificationPostingWithdrawsTheRequest() =
+        runBlocking {
+            val posted = CompletableDeferred<Unit>()
+            var withdrawn = false
+            val operation =
+                async {
+                    RappUnlockGate.awaitUnlocked(
+                        ScriptedKeyguard(locked = true),
+                        RappAuthAction.DOCUMENT_SIGN,
+                        progress = {},
+                        tell = {
+                            posted.complete(Unit)
+                            kotlinx.coroutines.awaitCancellation()
+                        },
+                        withdraw = { withdrawn = true },
+                    )
+                }
+            withTimeout(SETTLE_MS) { posted.await() }
+            operation.cancelAndJoin()
+            assertTrue(withdrawn)
+        }
+
+    @Test
+    fun relockingDuringNotificationCleanupStartsAnotherWait() =
+        runBlocking {
+            val guard = ScriptedKeyguard(locked = true)
+            val holder = Holder()
+            val operation =
+                async {
+                    RappUnlockGate.awaitUnlocked(
+                        guard,
+                        RappAuthAction.DOCUMENT_SIGN,
+                        progress = { holder.progress.add(it) },
+                        tell = { holder.requests.add(it) },
+                        withdraw = {
+                            holder.withdrawn++
+                            if (holder.withdrawn == 1) guard.lock()
+                        },
+                    )
+                    Unit
+                }
+            assertTrue(operation.stillWaiting())
+            guard.unlock()
+            assertTrue(operation.stillWaiting())
+            assertEquals(2, holder.progress.size)
+            guard.unlock()
+            withTimeout(SETTLE_MS) { operation.await() }
+            assertEquals(2, holder.withdrawn)
         }
 }
