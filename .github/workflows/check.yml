@@ -73,22 +73,43 @@ jobs:
           path: /usr/local/lib/android/sdk/ndk
           key: ndk-${{ runner.os }}-${{ hashFiles('refineid-android/app/build.gradle.kts') }}
 
+      - name: Restore cached Android NDK (pull request)
+        if: github.event_name == 'pull_request'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: /usr/local/lib/android/sdk/ndk
+          key: ndk-${{ runner.os }}-${{ hashFiles('refineid-android/app/build.gradle.kts') }}
+
       - name: Install the pinned Android SDK platform and NDK
         working-directory: refineid-android
         run: |
+          set -euo pipefail
           ndk_version=$(sed -n 's/^ *ndkVersion = "\(.*\)"$/\1/p' app/build.gradle.kts)
           platform_api=$(sed -n 's/^val currentAndroidApi = \([0-9]*\)$/\1/p' app/build.gradle.kts)
           platform_minor=$(sed -n 's/^val currentAndroidApiMinor = \([0-9]*\)$/\1/p' app/build.gradle.kts)
           sdkmanager="${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager"
+          install_sdk_pkg() {
+            local pkg="$1" attempt
+            for attempt in 1 2 3; do
+              if "${sdkmanager}" "${pkg}"; then
+                return 0
+              fi
+              if [ "${attempt}" -lt 3 ]; then
+                echo "::warning::sdkmanager ${pkg} failed (attempt ${attempt}/3); retrying in 10s" >&2
+                sleep 10
+              fi
+            done
+            return 1
+          }
           yes | "${sdkmanager}" --licenses > /dev/null || true
           if [ -n "${platform_minor}" ]; then
-            "${sdkmanager}" "platforms;android-${platform_api}.${platform_minor}"
+            install_sdk_pkg "platforms;android-${platform_api}.${platform_minor}"
           else
-            "${sdkmanager}" "platforms;android-${platform_api}" ||
-              "${sdkmanager}" "platforms;android-${platform_api}.0"
+            install_sdk_pkg "platforms;android-${platform_api}" ||
+              install_sdk_pkg "platforms;android-${platform_api}.0"
           fi
           if [ ! -d "${ANDROID_HOME}/ndk/${ndk_version}" ]; then
-            "${sdkmanager}" "ndk;${ndk_version}"
+            install_sdk_pkg "ndk;${ndk_version}"
           fi
           echo "ANDROID_NDK_ROOT=${ANDROID_HOME}/ndk/${ndk_version}" >> "$GITHUB_ENV"
           echo "ANDROID_NDK_HOME=${ANDROID_HOME}/ndk/${ndk_version}" >> "$GITHUB_ENV"

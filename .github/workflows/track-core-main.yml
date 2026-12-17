@@ -31,6 +31,7 @@ jobs:
       moved: ${{ steps.precheck.outputs.moved }}
       core_sha: ${{ steps.precheck.outputs.core_sha }}
       short_sha: ${{ steps.precheck.outputs.short_sha }}
+      compat_failed: ${{ steps.failure_class.outputs.compat_failed }}
     steps:
       - name: Check out the repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -66,6 +67,7 @@ jobs:
         run: git submodule update --init --recursive
 
       - name: Advance core submodule and refresh native Cargo.lock files
+        id: cargo_check
         if: steps.precheck.outputs.moved == 'yes'
         working-directory: refineid-android
         env:
@@ -94,6 +96,13 @@ jobs:
         with:
           cache-read-only: true
 
+      - name: Restore cached Android NDK
+        if: steps.precheck.outputs.moved == 'yes'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: /usr/local/lib/android/sdk/ndk
+          key: ndk-${{ runner.os }}-${{ hashFiles('refineid-android/app/build.gradle.kts') }}
+
       - name: Install the pinned Android SDK platform and NDK
         if: steps.precheck.outputs.moved == 'yes'
         working-directory: refineid-android
@@ -103,15 +112,28 @@ jobs:
           platform_api=$(sed -n 's/^val currentAndroidApi = \([0-9]*\)$/\1/p' app/build.gradle.kts)
           platform_minor=$(sed -n 's/^val currentAndroidApiMinor = \([0-9]*\)$/\1/p' app/build.gradle.kts)
           sdkmanager="${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager"
+          install_sdk_pkg() {
+            local pkg="$1" attempt
+            for attempt in 1 2 3; do
+              if "${sdkmanager}" "${pkg}"; then
+                return 0
+              fi
+              if [ "${attempt}" -lt 3 ]; then
+                echo "::warning::sdkmanager ${pkg} failed (attempt ${attempt}/3); retrying in 10s" >&2
+                sleep 10
+              fi
+            done
+            return 1
+          }
           yes | "${sdkmanager}" --licenses > /dev/null || true
           if [ -n "${platform_minor}" ]; then
-            "${sdkmanager}" "platforms;android-${platform_api}.${platform_minor}"
+            install_sdk_pkg "platforms;android-${platform_api}.${platform_minor}"
           else
-            "${sdkmanager}" "platforms;android-${platform_api}" ||
-              "${sdkmanager}" "platforms;android-${platform_api}.0"
+            install_sdk_pkg "platforms;android-${platform_api}" ||
+              install_sdk_pkg "platforms;android-${platform_api}.0"
           fi
           if [ ! -d "${ANDROID_HOME}/ndk/${ndk_version}" ]; then
-            "${sdkmanager}" "ndk;${ndk_version}"
+            install_sdk_pkg "ndk;${ndk_version}"
           fi
           echo "ANDROID_NDK_ROOT=${ANDROID_HOME}/ndk/${ndk_version}" >> "$GITHUB_ENV"
           echo "ANDROID_NDK_HOME=${ANDROID_HOME}/ndk/${ndk_version}" >> "$GITHUB_ENV"
@@ -128,6 +150,7 @@ jobs:
           tool: cargo-ndk@4.1.2
 
       - name: Run full Gradle quality floor and EU DSS gate
+        id: compat_check
         if: steps.precheck.outputs.moved == 'yes'
         working-directory: refineid-android
         env:
@@ -161,6 +184,19 @@ jobs:
           name: core-update
           path: ${{ runner.temp }}/core-update-artifact
           if-no-files-found: error
+
+      - name: Classify failure for reporting
+        id: failure_class
+        if: failure()
+        env:
+          CARGO_OUTCOME: ${{ steps.cargo_check.outcome }}
+          COMPAT_OUTCOME: ${{ steps.compat_check.outcome }}
+        run: |
+          if [ "$CARGO_OUTCOME" = "failure" ] || [ "$COMPAT_OUTCOME" = "failure" ]; then
+            echo "compat_failed=yes" >> "$GITHUB_OUTPUT"
+          else
+            echo "compat_failed=no" >> "$GITHUB_OUTPUT"
+          fi
 
   update-main:
     name: Merge verified core submodule update
@@ -248,7 +284,7 @@ jobs:
   report:
     name: Report a core main incompatibility
     needs: check
-    if: failure() && needs.check.result == 'failure'
+    if: failure() && needs.check.result == 'failure' && needs.check.outputs.compat_failed == 'yes'
     runs-on: ubuntu-latest
     permissions:
       issues: write
