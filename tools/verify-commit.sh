@@ -16,6 +16,8 @@ if [[ -n "$whatsup_files" ]]; then
     exit 1
 fi
 
+python3 -B tools/check-spdx-headers.py --staged
+
 scope=$(python3 -B tools/push-scope.py --staged)
 lane=$(printf '%s\n' "$scope" | sed -n 's/^LANE=//p')
 crates=$(printf '%s\n' "$scope" | sed -n 's/^CRATES=//p')

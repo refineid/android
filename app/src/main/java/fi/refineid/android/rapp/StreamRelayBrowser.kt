@@ -1,3 +1,6 @@
+// Copyright 2026 Petri Koistinen
+// SPDX-License-Identifier: Apache-2.0
+
 @file:Suppress("TooGenericExceptionCaught", "SwallowedException", "MagicNumber", "MaxLineLength", "DEPRECATION")
 
 package fi.refineid.android.rapp

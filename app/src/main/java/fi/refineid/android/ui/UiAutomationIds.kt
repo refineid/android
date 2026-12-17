@@ -1,3 +1,6 @@
+// Copyright 2026 Petri Koistinen
+// SPDX-License-Identifier: Apache-2.0
+
 package fi.refineid.android.ui
 
 /** Stable, locale-independent identifiers shared by Android UI automation. */

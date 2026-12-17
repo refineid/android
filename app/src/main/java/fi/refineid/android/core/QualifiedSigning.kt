@@ -1,3 +1,6 @@
+// Copyright 2026 Petri Koistinen
+// SPDX-License-Identifier: Apache-2.0
+
 package fi.refineid.android.core
 
 /** Signing sends any 4 to 12 digit PIN 2 to the card, which decides; it reads no lengths from the card. */

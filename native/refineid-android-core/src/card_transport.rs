@@ -1,3 +1,5 @@
+// Copyright 2026 Petri Koistinen
+// SPDX-License-Identifier: Apache-2.0
 //! Logical APDU transport over one Android-owned CCID block session.
 //!
 //! Kotlin moves one validated CCID transfer block. This module retains the

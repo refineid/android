@@ -1,3 +1,5 @@
+// Copyright 2026 Petri Koistinen
+// SPDX-License-Identifier: Apache-2.0
 //! One-shot contactless card operations behind the PACE secure channel.
 //!
 //! Each operation owns one raw ISO-DEP transport for its whole lifetime:

@@ -1,3 +1,6 @@
+// Copyright 2026 Petri Koistinen
+// SPDX-License-Identifier: Apache-2.0
+
 package fi.refineid.android.core
 
 /** Converts the card's fixed-width P-384 `r || s` signature into X.509 DER. */

@@ -1,3 +1,5 @@
+// Copyright 2026 Petri Koistinen
+// SPDX-License-Identifier: Apache-2.0
 //! Generates the Kotlin binding for the shared RAPP core.
 //!
 //! The Apple side has an equivalent Swift generator. Both read the same

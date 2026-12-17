@@ -1,3 +1,6 @@
+// Copyright 2026 Petri Koistinen
+// SPDX-License-Identifier: Apache-2.0
+
 package fi.refineid.android.core
 
 private const val MAXIMUM_PIN_RETRY_NIBBLE = 0x0F

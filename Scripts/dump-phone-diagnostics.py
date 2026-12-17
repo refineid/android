@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-# Copyright 2026 Petri Koistinen. Licensed under the Apache License, Version 2.0.
+# Copyright 2026 Petri Koistinen
+# SPDX-License-Identifier: Apache-2.0
 """Trigger and print or clear plaintext diagnostics on one Android debug target.
 
 Uses `adb_ui` for SDK `adb` lookup and strict single-device targeting so

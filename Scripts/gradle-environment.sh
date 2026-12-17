@@ -1,4 +1,5 @@
-# Copyright 2026 Petri Koistinen. Licensed under the Apache License, Version 2.0.
+# Copyright 2026 Petri Koistinen
+# SPDX-License-Identifier: Apache-2.0
 #
 # Shared build-environment resolution for hook and helper scripts. Sourced,
 # not executed, from the repository root. Exports JAVA_HOME as a JDK of the

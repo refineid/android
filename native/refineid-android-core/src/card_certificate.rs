@@ -1,3 +1,5 @@
+// Copyright 2026 Petri Koistinen
+// SPDX-License-Identifier: Apache-2.0
 //! Typed public-certificate reads and public-key classification.
 
 use refineid_apdu::{Aid, CardTransport, StatusWord, TransportOutcome};

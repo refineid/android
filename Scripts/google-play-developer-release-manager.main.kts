@@ -1,5 +1,6 @@
 #!/usr/bin/env kotlin
-// Copyright 2026 RefineID contributors. Licensed under the Apache License, Version 2.0.
+// Copyright 2026 Petri Koistinen
+// SPDX-License-Identifier: Apache-2.0
 //
 // Drive the complete Google Play Developer release lifecycle in Kotlin
 // with zero external dependencies (pure standard JVM / Kotlin runtime).

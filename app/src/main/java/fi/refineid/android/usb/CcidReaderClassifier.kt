@@ -1,3 +1,6 @@
+// Copyright 2026 Petri Koistinen
+// SPDX-License-Identifier: Apache-2.0
+
 package fi.refineid.android.usb
 
 internal const val CCID_INTERFACE_CLASS = 0x0B

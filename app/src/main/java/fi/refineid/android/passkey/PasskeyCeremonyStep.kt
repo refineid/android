@@ -1,4 +1,6 @@
-// Copyright 2026 Petri Koistinen. Licensed under the Apache License, Version 2.0.
+// Copyright 2026 Petri Koistinen
+// SPDX-License-Identifier: Apache-2.0
+
 package fi.refineid.android.passkey
 
 /** One step of a passkey ceremony, named in the debug trace so a refusal says where it happened. */

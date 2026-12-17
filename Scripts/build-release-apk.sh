@@ -1,4 +1,6 @@
 #!/usr/bin/env -S -i PATH=/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin /bin/sh
+# Copyright 2026 Petri Koistinen
+# SPDX-License-Identifier: Apache-2.0
 # shellcheck shell=sh
 # Copyright 2026 Petri Koistinen. Licensed under the Apache License, Version 2.0.
 

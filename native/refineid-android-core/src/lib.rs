@@ -1,3 +1,5 @@
+// Copyright 2026 Petri Koistinen
+// SPDX-License-Identifier: Apache-2.0
 //! Narrow JNI border between Android and the reviewed RefineID core.
 //!
 //! ATR bytes return only a small typed status. Public authentication and

@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Copyright 2026 Petri Koistinen. Licensed under the Apache License, Version 2.0.
+# Copyright 2026 Petri Koistinen
+# SPDX-License-Identifier: Apache-2.0
 #
 # Bootstrap a macOS development environment for refineid-android using
 # Homebrew: JDK, Android SDK command-line tools, the SDK platform and NDK

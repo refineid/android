@@ -1,3 +1,5 @@
+// Copyright 2026 Petri Koistinen
+// SPDX-License-Identifier: Apache-2.0
 //! Android shared library for the shared RAPP core.
 //!
 //! The protocol lives in `refineid-rapp` and stays there. This crate only

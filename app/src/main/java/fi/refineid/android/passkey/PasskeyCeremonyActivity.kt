@@ -1,4 +1,5 @@
-// Copyright 2026 Petri Koistinen. Licensed under the Apache License, Version 2.0.
+// Copyright 2026 Petri Koistinen
+// SPDX-License-Identifier: Apache-2.0
 // A card, a reader or the platform can fail in any way mid-ceremony, and every
 // such failure has to close the PIN and answer the screen, so the catch is broad.
 @file:Suppress("TooGenericExceptionCaught")

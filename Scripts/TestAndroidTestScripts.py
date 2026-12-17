@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-# Copyright 2026 Petri Koistinen. Licensed under the Apache License, Version 2.0.
+# Copyright 2026 Petri Koistinen
+# SPDX-License-Identifier: Apache-2.0
 """Usage: python3 -B -W error Scripts/TestAndroidTestScripts.py.
 
 Hermetic tests for the Python Android test scripts (`adb_ui.py`,

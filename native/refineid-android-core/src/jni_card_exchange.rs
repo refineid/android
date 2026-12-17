@@ -1,3 +1,5 @@
+// Copyright 2026 Petri Koistinen
+// SPDX-License-Identifier: Apache-2.0
 //! Synchronous JNI callback adapter for one Android-owned CCID session.
 //!
 //! The callback ABI returns a tagged byte array. Tag zero carries one card
