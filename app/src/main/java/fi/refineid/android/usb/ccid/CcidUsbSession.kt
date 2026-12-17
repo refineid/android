@@ -9,7 +9,6 @@ import android.hardware.usb.UsbEndpoint
 import android.hardware.usb.UsbInterface
 import android.hardware.usb.UsbManager
 import fi.refineid.android.core.ActivationReport
-import fi.refineid.android.core.AtrValidation
 import fi.refineid.android.core.AuthenticationSignFailure
 import fi.refineid.android.core.AuthenticationSignResult
 import fi.refineid.android.core.AuthenticationSigningAlgorithm
@@ -22,11 +21,12 @@ import fi.refineid.android.core.CredentialHealth
 import fi.refineid.android.core.ManageOutcome
 import fi.refineid.android.core.NativeAuthenticationCertificate
 import fi.refineid.android.core.NativeAuthenticationSignResult
-import fi.refineid.android.core.NativeCardExchangeLevel
 import fi.refineid.android.core.NativeCardKeyProfile
 import fi.refineid.android.core.NativeCardManagement
 import fi.refineid.android.core.NativeCardOperationResult
 import fi.refineid.android.core.NativeCardSessionMaterial
+import fi.refineid.android.core.NativeCcidConnectResult
+import fi.refineid.android.core.NativeCcidSession
 import fi.refineid.android.core.NativeCertificateReadFailure
 import fi.refineid.android.core.NativeCertificateReadResult
 import fi.refineid.android.core.NativeContactlessOpenResult
@@ -88,30 +88,11 @@ internal sealed interface CcidSessionOpenResult {
 internal class CcidUsbSession(
     private val connection: UsbDeviceConnection,
     private val usbInterface: UsbInterface,
-    descriptor: CcidFunctionalDescriptor,
-    private val exchange: CcidCommandExchange,
-    private val sequenceCounter: CcidSequenceCounter,
     private val interruptIn: UsbEndpoint? = null,
 ) : CardManagementSessionOps,
     QualifiedCardSessionOps,
     AutoCloseable {
     private val ownerThread = Thread.currentThread()
-    private val exchangeLevel =
-        when (descriptor.exchangeLevel) {
-            CcidExchangeLevel.TPDU -> NativeCardExchangeLevel.T0_TPDU
-
-            CcidExchangeLevel.SHORT_APDU,
-            CcidExchangeLevel.SHORT_AND_EXTENDED_APDU,
-            -> NativeCardExchangeLevel.APDU
-        }
-    private val nativeExchange =
-        CcidNativeBlockExchange(
-            CcidBlockTransport(
-                exchange = exchange,
-                maximumBlockLength = descriptor.maximumTransferBlockLength,
-                sequenceCounter = sequenceCounter,
-            ),
-        )
 
     @Volatile
     private var isClosed = false
@@ -138,7 +119,7 @@ internal class CcidUsbSession(
                 override fun connect(canCopy: ByteArray): NativeContactlessOpenResult =
                     NativeContactlessSession.connect(
                         canCopy = canCopy,
-                        exchange = nativeExchange,
+                        exchange = null,
                         owner = fi.refineid.android.core.ContactlessSessionOwner.USB_CCID,
                     )
 
@@ -153,7 +134,7 @@ internal class CcidUsbSession(
                         inputMode = inputMode,
                         pin1 = pin1,
                         input = input,
-                        exchange = nativeExchange,
+                        exchange = null,
                         owner = fi.refineid.android.core.ContactlessSessionOwner.USB_CCID,
                     )
 
@@ -212,12 +193,12 @@ internal class CcidUsbSession(
         val messageType = buffer[0].toInt() and 0xFF
         val isRemoval =
             when (messageType) {
-                CcidWire.RDR_TO_PC_NOTIFY_SLOT_CHANGE -> {
+                RDR_TO_PC_NOTIFY_SLOT_CHANGE -> {
                     val slotIccState = buffer[1].toInt() and 0xFF
                     (slotIccState and 0x01) == 0
                 }
 
-                CcidWire.RDR_TO_PC_HARDWARE_ERROR -> {
+                RDR_TO_PC_HARDWARE_ERROR -> {
                     true
                 }
 
@@ -245,10 +226,7 @@ internal class CcidUsbSession(
         if (contactlessChannel.isContactless) {
             return NativeCardOperationResult.BRIDGE_ERROR
         }
-        return NativeCore.selectPkcs15Application(
-            exchangeLevel = exchangeLevel,
-            exchange = nativeExchange,
-        )
+        return NativeCore.selectPkcs15Application(exchange = null)
     }
 
     /**
@@ -288,11 +266,7 @@ internal class CcidUsbSession(
         if (contactlessChannel.isContactless) {
             return NativeCertificateReadResult.Failure(NativeCertificateReadFailure.BRIDGE_ERROR)
         }
-        val result =
-            NativeCore.readAuthenticationCertificate(
-                exchangeLevel = exchangeLevel,
-                exchange = nativeExchange,
-            )
+        val result = NativeCore.readAuthenticationCertificate(exchange = null)
         if (result is NativeCertificateReadResult.Success) {
             sessionMaterial.cacheAuthenticationCertificate(result.certificate)
         }
@@ -315,15 +289,11 @@ internal class CcidUsbSession(
                 return NativeCertificateReadResult.Failure(failure)
             }
             return NativeContactlessSession.readQualifiedCertificateOnSession(
-                exchange = nativeExchange,
+                exchange = null,
                 owner = fi.refineid.android.core.ContactlessSessionOwner.USB_CCID,
             )
         }
-        val result =
-            NativeQualifiedCore.readQualifiedCertificate(
-                exchangeLevel = exchangeLevel,
-                exchange = nativeExchange,
-            )
+        val result = NativeQualifiedCore.readQualifiedCertificate(exchange = null)
         if (!result.allowsContextRestore()) {
             return result
         }
@@ -384,11 +354,7 @@ internal class CcidUsbSession(
                 NativePin1PreflightResult.Success(opened)
             }
         }
-        val result =
-            NativeCore.probePin1Status(
-                exchangeLevel = exchangeLevel,
-                exchange = nativeExchange,
-            )
+        val result = NativeCore.probePin1Status(exchange = null)
         if (result is NativePin1PreflightResult.Success) {
             sessionMaterial.cachePin1Preflight(result.preflight)
         }
@@ -405,14 +371,11 @@ internal class CcidUsbSession(
                 return NativePin2PreflightResult.Failure(failure.toPin2PreflightFailure())
             }
             return NativeContactlessSession.probePin2OnSession(
-                exchange = nativeExchange,
+                exchange = null,
                 owner = fi.refineid.android.core.ContactlessSessionOwner.USB_CCID,
             )
         }
-        return NativeQualifiedCore.probePin2Status(
-            exchangeLevel = exchangeLevel,
-            exchange = nativeExchange,
-        )
+        return NativeQualifiedCore.probePin2Status(exchange = null)
     }
 
     fun isCardPresent(): Boolean {
@@ -420,51 +383,7 @@ internal class CcidUsbSession(
         if (isClosed || cardRemoved) {
             return false
         }
-        val command =
-            CcidCommand.getSlotStatus(
-                slot = FIRST_SLOT,
-                sequence = sequenceCounter.take(),
-            )
-        return try {
-            when (val result = exchange.exchange(command)) {
-                is CcidExchangeResult.Failure -> {
-                    AppTrace.ccidSlotExchangeFailed(result.kind)
-                    false
-                }
-
-                is CcidExchangeResult.Response -> {
-                    when (val response = result.value) {
-                        is CcidSlotStatus -> {
-                            if (response.cardStatus == CcidCardStatus.NOT_PRESENT) {
-                                AppTrace.ccidCardState(response.cardStatus)
-                            }
-                            response.cardStatus != CcidCardStatus.NOT_PRESENT
-                        }
-
-                        is CcidCommandFailure -> {
-                            AppTrace.ccidCommandFailed(response.errorCode, response.cardStatus)
-                            response.cardStatus != CcidCardStatus.NOT_PRESENT
-                        }
-
-                        is CcidTimeExtension -> {
-                            false
-                        }
-
-                        is CcidDataBlock -> {
-                            response.close()
-                            false
-                        }
-
-                        is CcidParameters -> {
-                            response.close()
-                            false
-                        }
-                    }
-                }
-            }
-        } finally {
-            command.close()
-        }
+        return NativeCcidSession.isCardPresent()
     }
 
     fun copyAuthenticationCertificate(): NativeAuthenticationCertificate {
@@ -494,8 +413,7 @@ internal class CcidUsbSession(
         val verification =
             fi.refineid.android.core.NativePin1Verification.verify(
                 pin1 = pin1,
-                exchange = nativeExchange,
-                exchangeLevel = exchangeLevel,
+                exchange = null,
                 heldSessionOwner =
                     if (contactlessChannel.isContactless) {
                         fi.refineid.android.core.ContactlessSessionOwner.USB_CCID
@@ -570,21 +488,19 @@ internal class CcidUsbSession(
                 when (inputMode) {
                     AuthenticationSigningInputMode.MESSAGE -> {
                         NativeCore.authenticateAndSign(
-                            exchangeLevel = exchangeLevel,
                             algorithm = algorithm,
                             pin1 = pin1,
                             message = input,
-                            exchange = nativeExchange,
+                            exchange = null,
                         )
                     }
 
                     AuthenticationSigningInputMode.PREHASHED -> {
                         NativeCore.authenticateAndSignPrehashed(
-                            exchangeLevel = exchangeLevel,
                             algorithm = algorithm,
                             pin1 = pin1,
                             digest = input,
-                            exchange = nativeExchange,
+                            exchange = null,
                         )
                     }
                 }
@@ -636,7 +552,7 @@ internal class CcidUsbSession(
                         pin2 = pin2,
                         input = input,
                         expectedCertificate = expectedCertificate,
-                        exchange = nativeExchange,
+                        exchange = null,
                         owner = fi.refineid.android.core.ContactlessSessionOwner.USB_CCID,
                     )
                 if (result is NativeQualifiedSignResult.Failure) {
@@ -645,13 +561,12 @@ internal class CcidUsbSession(
                 result
             } else {
                 NativeQualifiedCore.qualifiedSignInput(
-                    exchangeLevel = exchangeLevel,
                     algorithm = algorithm,
                     inputMode = inputMode,
                     pin2 = pin2,
                     input = input,
                     expectedCertificate = expectedCertificate,
-                    exchange = nativeExchange,
+                    exchange = null,
                 )
             }
         val verifiedResult =
@@ -735,9 +650,13 @@ internal class CcidUsbSession(
         interruptThread?.interrupt()
         interruptThread = null
         try {
-            contactlessChannel.close()
+            try {
+                contactlessChannel.close()
+            } finally {
+                sessionMaterial.close()
+            }
         } finally {
-            sessionMaterial.close()
+            NativeCcidSession.disconnect()
         }
 
         val interfaceReleased =
@@ -771,11 +690,11 @@ internal class CcidUsbSession(
             }
             NativeCardManagement.contactlessProbeCredentialHealthOnSession(
                 readPinLengths = readPinLengths,
-                exchange = nativeExchange,
+                exchange = null,
                 owner = fi.refineid.android.core.ContactlessSessionOwner.USB_CCID,
             )
         } else {
-            NativeCardManagement.probeCredentialHealth(exchangeLevel, readPinLengths, nativeExchange)
+            NativeCardManagement.probeCredentialHealth(readPinLengths, exchange = null)
         }
     }
 
@@ -797,11 +716,11 @@ internal class CcidUsbSession(
             NativeCardManagement.contactlessChangePin1OnSession(
                 currentPin = currentPin,
                 newPin = newPin,
-                exchange = nativeExchange,
+                exchange = null,
                 owner = fi.refineid.android.core.ContactlessSessionOwner.USB_CCID,
             )
         } else {
-            NativeCardManagement.changePin1(exchangeLevel, currentPin, newPin, nativeExchange)
+            NativeCardManagement.changePin1(currentPin, newPin, exchange = null)
         }
     }
 
@@ -823,11 +742,11 @@ internal class CcidUsbSession(
             NativeCardManagement.contactlessChangePin2OnSession(
                 currentPin = currentPin,
                 newPin = newPin,
-                exchange = nativeExchange,
+                exchange = null,
                 owner = fi.refineid.android.core.ContactlessSessionOwner.USB_CCID,
             )
         } else {
-            NativeCardManagement.changePin2(exchangeLevel, currentPin, newPin, nativeExchange)
+            NativeCardManagement.changePin2(currentPin, newPin, exchange = null)
         }
     }
 
@@ -849,11 +768,11 @@ internal class CcidUsbSession(
             NativeCardManagement.contactlessUnblockPin1OnSession(
                 puk = puk,
                 newPin = newPin,
-                exchange = nativeExchange,
+                exchange = null,
                 owner = fi.refineid.android.core.ContactlessSessionOwner.USB_CCID,
             )
         } else {
-            NativeCardManagement.unblockPin1(exchangeLevel, puk, newPin, nativeExchange)
+            NativeCardManagement.unblockPin1(puk, newPin, exchange = null)
         }
     }
 
@@ -875,11 +794,11 @@ internal class CcidUsbSession(
             NativeCardManagement.contactlessUnblockPin2OnSession(
                 puk = puk,
                 newPin = newPin,
-                exchange = nativeExchange,
+                exchange = null,
                 owner = fi.refineid.android.core.ContactlessSessionOwner.USB_CCID,
             )
         } else {
-            NativeCardManagement.unblockPin2(exchangeLevel, puk, newPin, nativeExchange)
+            NativeCardManagement.unblockPin2(puk, newPin, exchange = null)
         }
     }
 
@@ -906,11 +825,11 @@ internal class CcidUsbSession(
                 code = code,
                 newPin1 = newPin1,
                 newPin2 = newPin2,
-                exchange = nativeExchange,
+                exchange = null,
                 owner = fi.refineid.android.core.ContactlessSessionOwner.USB_CCID,
             )
         } else {
-            NativeCardManagement.activateCard(exchangeLevel, scheme, code, newPin1, newPin2, nativeExchange)
+            NativeCardManagement.activateCard(scheme, code, newPin1, newPin2, exchange = null)
         }
     }
 
@@ -923,8 +842,13 @@ internal class CcidUsbSession(
     }
 
     private companion object {
-        const val FIRST_SLOT = 0
         const val INTERRUPT_POLL_TIMEOUT_MILLISECONDS = 500
+
+        /** USB-IF CCID Rev 1.1 section 6.3.1 RDR_to_PC_NotifySlotChange. */
+        const val RDR_TO_PC_NOTIFY_SLOT_CHANGE = 0x50
+
+        /** USB-IF CCID Rev 1.1 section 6.3.2 RDR_to_PC_HardwareError. */
+        const val RDR_TO_PC_HARDWARE_ERROR = 0x51
     }
 }
 
@@ -983,7 +907,6 @@ private fun QualifiedSignResult.closeSignature() {
 
 internal class CcidUsbSessionOpener(
     private val usbManager: UsbManager,
-    private val validateAtr: (ByteArray) -> AtrValidation,
 ) {
     fun open(device: UsbDevice): CcidSessionOpenResult {
         val candidates = CcidUsbEndpointFinder.findAll(device)
@@ -1041,20 +964,6 @@ internal class CcidUsbSessionOpener(
         var ownsConnection = true
         var isClaimed = false
         return try {
-            val descriptor =
-                CcidFunctionalDescriptor.parse(
-                    rawDescriptors = rawDescriptors,
-                    interfaceNumber = endpoints.usbInterface.id,
-                    alternateSetting = endpoints.usbInterface.alternateSetting,
-                )
-            AppTrace.ccidDescriptorAccepted(
-                level = descriptor.exchangeLevel,
-                maximumMessageLength = descriptor.maximumMessageLength,
-                features = descriptor.features,
-                interfaceNumber = endpoints.usbInterface.id,
-                vendorId = device.vendorId,
-                productId = device.productId,
-            )
             AppTrace.ccidEndpoints(
                 interfaceNumber = endpoints.usbInterface.id,
                 bulkInMaxPacketSize = endpoints.bulkIn.maxPacketSize,
@@ -1067,53 +976,64 @@ internal class CcidUsbSessionOpener(
                 AppTrace.ccidClaimFailed()
                 CcidSessionOpenResult.TransportError
             } else {
-                val sequenceCounter = CcidSequenceCounter()
-                val exchange =
-                    CcidCommandExchange(
-                        bulkIo = AndroidCcidBulkIo(this, endpoints),
-                        maximumMessageLength = descriptor.maximumMessageLength,
-                    )
-                val activation =
-                    CcidCardActivator(
-                        validateAtr = validateAtr,
-                        sequenceCounter = sequenceCounter,
-                        hostPpsRequired = descriptor.hostPpsExchangeRequired,
-                    ).activate(
-                        exchange = exchange,
-                        exchangeLevel = descriptor.exchangeLevel,
-                    )
-                when (activation) {
-                    CcidActivationResult.READY -> {
-                        val session =
-                            CcidUsbSession(
-                                connection = this,
-                                usbInterface = endpoints.usbInterface,
-                                descriptor = descriptor,
-                                exchange = exchange,
-                                sequenceCounter = sequenceCounter,
-                                interruptIn = endpoints.interruptIn,
+                val descriptors = rawDescriptors
+                if (descriptors == null) {
+                    AppTrace.ccidDescriptorRejected()
+                    CcidSessionOpenResult.TransportError
+                } else {
+                    val hostIo = CcidUsbHostIo(this, endpoints)
+                    when (
+                        val connected =
+                            NativeCcidSession.connect(
+                                rawDescriptors = descriptors,
+                                interfaceNumber = endpoints.usbInterface.id,
+                                alternateSetting = endpoints.usbInterface.alternateSetting,
+                                bulkOutEndpoint = endpoints.bulkOut.address,
+                                bulkInEndpoint = endpoints.bulkIn.address,
+                                usbIo = hostIo,
                             )
-                        ownsConnection = false
-                        isClaimed = false
-                        prepareSession(session)
-                    }
+                    ) {
+                        is NativeCcidConnectResult.Ready -> {
+                            AppTrace.ccidDescriptorAccepted(
+                                level = connected.exchangeLevel,
+                                maximumMessageLength = connected.maximumMessageLength,
+                                features = connected.features,
+                                interfaceNumber = endpoints.usbInterface.id,
+                                vendorId = device.vendorId,
+                                productId = device.productId,
+                            )
+                            val session =
+                                CcidUsbSession(
+                                    connection = this,
+                                    usbInterface = endpoints.usbInterface,
+                                    interruptIn = endpoints.interruptIn,
+                                )
+                            ownsConnection = false
+                            isClaimed = false
+                            prepareSession(session)
+                        }
 
-                    CcidActivationResult.NO_CARD -> {
-                        CcidSessionOpenResult.NoCard
-                    }
+                        NativeCcidConnectResult.NoCard -> {
+                            CcidSessionOpenResult.NoCard
+                        }
 
-                    CcidActivationResult.CARD_ERROR -> {
-                        CcidSessionOpenResult.CardError
-                    }
+                        NativeCcidConnectResult.CardError -> {
+                            CcidSessionOpenResult.CardError
+                        }
 
-                    CcidActivationResult.TRANSPORT_ERROR -> {
-                        CcidSessionOpenResult.TransportError
+                        NativeCcidConnectResult.DescriptorError -> {
+                            AppTrace.ccidDescriptorRejected()
+                            CcidSessionOpenResult.TransportError
+                        }
+
+                        NativeCcidConnectResult.TransportError,
+                        NativeCcidConnectResult.BridgeError,
+                        -> {
+                            CcidSessionOpenResult.TransportError
+                        }
                     }
                 }
             }
-        } catch (error: CcidDescriptorException) {
-            AppTrace.ccidDescriptorRejected(error.kind, detail = error.detail)
-            CcidSessionOpenResult.TransportError
         } catch (_: SecurityException) {
             AppTrace.ccidSecurityFailure()
             CcidSessionOpenResult.TransportError

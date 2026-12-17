@@ -551,13 +551,13 @@ checksum = "63b8176103e19a2643978565ca18b50549f6101881c443590420e4dc998a3c69"
 
 [[package]]
 name = "refineid-android-core"
-version = "26.9.24"
+version = "26.12.17"
 dependencies = [
  "jni",
  "refineid-apdu",
- "refineid-atr",
  "refineid-auth",
  "refineid-ber",
+ "refineid-ccid",
  "refineid-cms",
  "refineid-digest",
  "refineid-doc-sign",
@@ -600,6 +600,15 @@ version = "26.12.16"
 [[package]]
 name = "refineid-build-number"
 version = "26.12.16"
+
+[[package]]
+name = "refineid-ccid"
+version = "26.12.16"
+dependencies = [
+ "refineid-apdu",
+ "refineid-atr",
+ "zeroize",
+]
 
 [[package]]
 name = "refineid-cms"

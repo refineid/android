@@ -8,7 +8,6 @@ import fi.refineid.android.browser.BrowserClientCertificateOutcome
 import fi.refineid.android.browser.BrowserSignatureStatus
 import fi.refineid.android.browser.WebEidAction
 import fi.refineid.android.browser.WebEidTraceOutcome
-import fi.refineid.android.core.AtrValidation
 import fi.refineid.android.core.AuthenticationSignFailure
 import fi.refineid.android.core.AuthenticationSigningAlgorithm
 import fi.refineid.android.core.AuthenticationSigningInputMode
@@ -17,8 +16,8 @@ import fi.refineid.android.core.CredentialHealth
 import fi.refineid.android.core.NativeAuthenticationCertificate
 import fi.refineid.android.core.NativeAuthenticationSignResult
 import fi.refineid.android.core.NativeCardAccessResult
-import fi.refineid.android.core.NativeCardExchangeLevel
 import fi.refineid.android.core.NativeCardOperationResult
+import fi.refineid.android.core.NativeCcidExchangeLevel
 import fi.refineid.android.core.NativeCertificateReadResult
 import fi.refineid.android.core.NativeContactlessOpenResult
 import fi.refineid.android.core.NativePin1PreflightResult
@@ -43,13 +42,7 @@ import fi.refineid.android.usb.AuthenticationStatus
 import fi.refineid.android.usb.CardPresence
 import fi.refineid.android.usb.ReaderConnectionStatus
 import fi.refineid.android.usb.ReaderRefreshCause
-import fi.refineid.android.usb.ccid.CcidBlockFailureKind
 import fi.refineid.android.usb.ccid.CcidBulkOutOutcome
-import fi.refineid.android.usb.ccid.CcidCardStatus
-import fi.refineid.android.usb.ccid.CcidDescriptorErrorKind
-import fi.refineid.android.usb.ccid.CcidExchangeFailureKind
-import fi.refineid.android.usb.ccid.CcidExchangeLevel
-import fi.refineid.android.usb.ccid.CcidProtocolErrorKind
 import fi.refineid.android.usb.ccid.CcidSessionOpenResult
 
 /**
@@ -79,13 +72,9 @@ internal object AppTrace {
         debug("native:library-loaded successful=" + isSuccessful)
     }
 
-    fun nativeAtrValidationCompleted(result: AtrValidation) {
-        debug("native:atr-validation result=" + result)
-    }
-
-    fun nativePkcs15SelectionStarted(level: NativeCardExchangeLevel): Long =
+    fun nativePkcs15SelectionStarted(): Long =
         System.nanoTime().also {
-            debug("native:pkcs15-select start level=" + level)
+            debug("native:pkcs15-select start")
         }
 
     fun nativePkcs15SelectionCompleted(
@@ -98,9 +87,9 @@ internal object AppTrace {
         )
     }
 
-    fun nativeAuthenticationCertificateReadStarted(level: NativeCardExchangeLevel): Long =
+    fun nativeAuthenticationCertificateReadStarted(): Long =
         System.nanoTime().also {
-            debug("native:authentication-certificate-read start level=" + level)
+            debug("native:authentication-certificate-read start")
         }
 
     fun nativeAuthenticationCertificateReadCompleted(
@@ -124,9 +113,9 @@ internal object AppTrace {
         )
     }
 
-    fun nativeQualifiedCertificateReadStarted(level: NativeCardExchangeLevel): Long =
+    fun nativeQualifiedCertificateReadStarted(): Long =
         System.nanoTime().also {
-            debug("native:qualified-certificate-read start level=" + level)
+            debug("native:qualified-certificate-read start")
         }
 
     fun nativeQualifiedCertificateReadCompleted(
@@ -150,9 +139,9 @@ internal object AppTrace {
         )
     }
 
-    fun nativePin1StatusProbeStarted(level: NativeCardExchangeLevel): Long =
+    fun nativePin1StatusProbeStarted(): Long =
         System.nanoTime().also {
-            debug("native:pin1-status-probe start level=" + level)
+            debug("native:pin1-status-probe start")
         }
 
     fun nativePin1StatusProbeCompleted(
@@ -177,9 +166,9 @@ internal object AppTrace {
         )
     }
 
-    fun nativePin2StatusProbeStarted(level: NativeCardExchangeLevel): Long =
+    fun nativePin2StatusProbeStarted(): Long =
         System.nanoTime().also {
-            debug("native:pin2-status-probe start level=" + level)
+            debug("native:pin2-status-probe start")
         }
 
     fun nativePin2StatusProbeCompleted(
@@ -204,9 +193,9 @@ internal object AppTrace {
         )
     }
 
-    fun nativeCardAccessProbeStarted(level: NativeCardExchangeLevel): Long =
+    fun nativeCardAccessProbeStarted(): Long =
         System.nanoTime().also {
-            debug("native:card-access-probe start level=" + level)
+            debug("native:card-access-probe start")
         }
 
     fun nativeCardAccessProbeCompleted(
@@ -974,22 +963,15 @@ internal object AppTrace {
         DevErrorLog.report("ccid:open-failed")
     }
 
-    fun ccidDescriptorRejected(
-        kind: CcidDescriptorErrorKind,
-        detail: String = "",
-    ) {
-        var line = "ccid:descriptor-rejected kind=" + kind
-        if (detail.isNotEmpty()) {
-            line += " " + detail
-        }
-        debug(line)
-        DevErrorLog.report("ccid:descriptor-rejected", kind.toString())
+    fun ccidDescriptorRejected() {
+        debug("ccid:descriptor-rejected")
+        DevErrorLog.report("ccid:descriptor-rejected")
     }
 
     fun ccidDescriptorAccepted(
-        level: CcidExchangeLevel,
+        level: NativeCcidExchangeLevel,
         maximumMessageLength: Int,
-        features: Long = 0L,
+        features: Int = 0,
         interfaceNumber: Int = -1,
         vendorId: Int = -1,
         productId: Int = -1,
@@ -997,8 +979,8 @@ internal object AppTrace {
         var line =
             "ccid:descriptor-accepted level=" + level +
                 " max-message=" + maximumMessageLength
-        if (features != 0L) {
-            line += " features=" + features.toString(HEX_RADIX)
+        if (features != 0) {
+            line += " features=" + (features.toLong() and 0xFFFFFFFFL).toString(HEX_RADIX)
         }
         if (interfaceNumber >= 0) {
             line += " iface=" + interfaceNumber
@@ -1035,155 +1017,8 @@ internal object AppTrace {
         debug("ccid:session-closed interface-released=" + interfaceReleased)
     }
 
-    fun ccidSlotExchangeFailed(kind: CcidExchangeFailureKind) {
-        debug("ccid:slot-failed kind=" + kind)
-        DevErrorLog.report("ccid:slot-failed", kind.toString())
-    }
-
-    fun ccidPowerExchangeFailed(kind: CcidExchangeFailureKind) {
-        debug("ccid:power-failed kind=" + kind)
-        DevErrorLog.report("ccid:power-failed", kind.toString())
-    }
-
-    fun ccidParameters(
-        protocolNum: Int,
-        dataHex: String,
-    ) {
-        debug("ccid:parameters protocol=" + protocolNum + " data=" + dataHex)
-    }
-
-    fun ccidParametersFailure(errorCode: Int) {
-        debug("ccid:parameters-failure error=" + errorCode)
-    }
-
-    fun ccidParametersExchangeFailed(kind: CcidExchangeFailureKind) {
-        debug("ccid:parameters-exchange-failed kind=" + kind)
-        DevErrorLog.report("ccid:parameters-exchange-failed", kind.toString())
-    }
-
-    fun ccidSetParametersResult(
-        succeeded: Boolean,
-        detail: String = "",
-    ) {
-        val extra = if (detail.isNotEmpty()) " " + detail else ""
-        debug("ccid:set-parameters succeeded=" + succeeded + extra)
-    }
-
-    fun ccidPpsLinkCheck(alive: Boolean) {
-        debug("ccid:pps-link-check alive=" + alive)
-    }
-
-    fun ccidPpsExchange(detail: String) {
-        debug("ccid:pps-exchange " + detail)
-    }
-
-    fun ccidCardState(state: CcidCardStatus) {
-        debug("ccid:card-state " + state)
-    }
-
     fun ccidCardRemovalDetected() {
         debug("ccid:card-removal-detected")
-    }
-
-    fun ccidCommandFailed(
-        errorCode: Int,
-        cardStatus: CcidCardStatus,
-    ) {
-        debug(
-            "ccid:command-failed error=" + errorCode +
-                " card=" + cardStatus,
-        )
-        DevErrorLog.report("ccid:command-failed", cardStatus.toString())
-    }
-
-    /**
-     * The ATR is emitted by the card at reset before any application is
-     * selected, so its hex is safe to log and identifies the card model.
-     */
-    fun ccidAtrResult(
-        length: Int,
-        validation: AtrValidation,
-        isSupported: Boolean,
-        atrHex: String = "",
-    ) {
-        var line =
-            "ccid:atr length=" + length +
-                " validation=" + validation +
-                " supported=" + isSupported
-        if (atrHex.isNotEmpty()) {
-            line += " atr=" + atrHex
-        }
-        debug(line)
-    }
-
-    fun ccidTimeExtension(
-        count: Int,
-        multiplier: Int,
-    ) {
-        debug(
-            "ccid:time-extension count=" + count +
-                " multiplier=" + multiplier,
-        )
-    }
-
-    /**
-     * A CCID framing violation. Expected/actual carry the response message
-     * type bytes when the kind is UNEXPECTED_MESSAGE_TYPE, otherwise -1.
-     * Detail carries integers only (slots, sequences, status bytes,
-     * lengths) — never response payloads.
-     */
-    fun ccidResponseRejected(
-        kind: CcidProtocolErrorKind,
-        expected: Int = -1,
-        actual: Int = -1,
-        frameLength: Int = -1,
-        detail: String = "",
-    ) {
-        var line = "ccid:response-rejected kind=" + kind
-        if (expected >= 0 && actual >= 0) {
-            line += " expected=" + hexByte(expected) + " actual=" + hexByte(actual)
-        }
-        if (frameLength >= 0) {
-            line += " frame-length=" + frameLength
-        }
-        if (detail.isNotEmpty()) {
-            line += " " + detail
-        }
-        debug(line)
-        DevErrorLog.report("ccid:response-rejected", kind.toString())
-    }
-
-    /**
-     * One CCID command submitted to bulk out. Only the message type,
-     * slot, and sequence are logged. Neither the block bytes nor the frame
-     * length are: a transfer block may carry a PIN, PUK, or activation PIN,
-     * this layer cannot tell which one does, and the length of an unpadded
-     * credential block is the credential length plus a fixed header.
-     */
-    fun ccidExchangeStarted(
-        messageType: Int,
-        slot: Int,
-        sequence: Int,
-    ) {
-        debug(
-            "ccid:exchange cmd=" + hexByte(messageType) +
-                " slot=" + slot +
-                " seq=" + sequence,
-        )
-    }
-
-    fun ccidCommandExchangeFailed(
-        kind: CcidExchangeFailureKind,
-        messageType: Int = -1,
-        slot: Int = -1,
-        sequence: Int = -1,
-    ) {
-        var line = "ccid:exchange-failed kind=" + kind
-        if (messageType >= 0) {
-            line += " cmd=" + hexByte(messageType) + " slot=" + slot + " seq=" + sequence
-        }
-        debug(line)
-        DevErrorLog.report("ccid:exchange-failed", kind.toString())
     }
 
     /**
@@ -1240,120 +1075,6 @@ internal object AppTrace {
     /** The holder was prompted to present the card (Apple-sheet equivalent). */
     fun nfcAwaitingCard() {
         debug("nfc:awaiting-card")
-    }
-
-    /**
-     * A power-on answered with a data block the activator rejects:
-     * card/chain state plus ATR length. The ATR bytes themselves stay
-     * out — an over-long payload may carry more than reset bytes.
-     */
-    fun ccidPowerResult(
-        cardStatus: CcidCardStatus,
-        chainParameter: String,
-        payloadLength: Int,
-    ) {
-        debug(
-            "ccid:power-result card=" + cardStatus +
-                " chain=" + chainParameter +
-                " payload-length=" + payloadLength,
-        )
-    }
-
-    fun cardPublicCommandStarted(
-        classByte: Int,
-        instruction: Int,
-        parameterOne: Int,
-        parameterTwo: Int,
-        commandLength: Int,
-    ): Long =
-        System.nanoTime().also {
-            debug(
-                "card:public tx cla=" + hexByte(classByte) +
-                    " ins=" + hexByte(instruction) +
-                    " p1=" + hexByte(parameterOne) +
-                    " p2=" + hexByte(parameterTwo) +
-                    " length=" + commandLength,
-            )
-        }
-
-    fun cardPublicMalformedCommandStarted(commandLength: Int): Long =
-        System.nanoTime().also {
-            debug("card:public tx malformed length=" + commandLength)
-        }
-
-    fun cardPublicCommandResponded(
-        startedAt: Long,
-        statusWord: Int,
-        responseBodyLength: Int,
-    ) {
-        debug(
-            "card:public rx sw=" + hexStatus(statusWord) +
-                " body-length=" + responseBodyLength +
-                " duration-us=" + elapsedMicroseconds(startedAt),
-        )
-    }
-
-    fun cardPublicCommandFailed(
-        startedAt: Long,
-        kind: CcidBlockFailureKind,
-    ) {
-        debug(
-            "card:public failed kind=" + kind +
-                " duration-us=" + elapsedMicroseconds(startedAt),
-        )
-        DevErrorLog.report("card:public-failed", kind.toString())
-    }
-
-    fun cardSensitiveCommandStarted(): Long =
-        System.nanoTime().also {
-            debug("card:sensitive tx redacted")
-        }
-
-    fun cardSensitiveCommandResponded(
-        startedAt: Long,
-        statusWord: Int,
-    ) {
-        debug(
-            "card:sensitive rx sw=" + hexStatus(statusWord) +
-                " duration-us=" + elapsedMicroseconds(startedAt),
-        )
-    }
-
-    fun cardSensitiveCommandFailed(
-        startedAt: Long,
-        kind: CcidBlockFailureKind,
-    ) {
-        debug(
-            "card:sensitive failed kind=" + kind +
-                " duration-us=" + elapsedMicroseconds(startedAt),
-        )
-        DevErrorLog.report("card:sensitive-failed", kind.toString())
-    }
-
-    fun cardCredentialCommandStarted(): Long =
-        System.nanoTime().also {
-            debug("card:credential tx redacted")
-        }
-
-    fun cardCredentialCommandResponded(
-        startedAt: Long,
-        statusWord: Int,
-    ) {
-        debug(
-            "card:credential rx sw=" + hexStatus(statusWord) +
-                " duration-us=" + elapsedMicroseconds(startedAt),
-        )
-    }
-
-    fun cardCredentialCommandFailed(
-        startedAt: Long,
-        kind: CcidBlockFailureKind,
-    ) {
-        debug(
-            "card:credential failed kind=" + kind +
-                " duration-us=" + elapsedMicroseconds(startedAt),
-        )
-        DevErrorLog.report("card:credential-failed", kind.toString())
     }
 
     private fun elapsedMicroseconds(startedAt: Long): Long =

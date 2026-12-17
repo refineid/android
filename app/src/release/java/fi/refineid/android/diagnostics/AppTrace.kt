@@ -7,7 +7,6 @@ import fi.refineid.android.browser.BrowserClientCertificateOutcome
 import fi.refineid.android.browser.BrowserSignatureStatus
 import fi.refineid.android.browser.WebEidAction
 import fi.refineid.android.browser.WebEidTraceOutcome
-import fi.refineid.android.core.AtrValidation
 import fi.refineid.android.core.AuthenticationSignFailure
 import fi.refineid.android.core.AuthenticationSigningAlgorithm
 import fi.refineid.android.core.AuthenticationSigningInputMode
@@ -16,8 +15,8 @@ import fi.refineid.android.core.CredentialHealth
 import fi.refineid.android.core.NativeAuthenticationCertificate
 import fi.refineid.android.core.NativeAuthenticationSignResult
 import fi.refineid.android.core.NativeCardAccessResult
-import fi.refineid.android.core.NativeCardExchangeLevel
 import fi.refineid.android.core.NativeCardOperationResult
+import fi.refineid.android.core.NativeCcidExchangeLevel
 import fi.refineid.android.core.NativeCertificateReadResult
 import fi.refineid.android.core.NativeContactlessOpenResult
 import fi.refineid.android.core.NativePin1PreflightResult
@@ -39,13 +38,7 @@ import fi.refineid.android.usb.AuthenticationStatus
 import fi.refineid.android.usb.CardPresence
 import fi.refineid.android.usb.ReaderConnectionStatus
 import fi.refineid.android.usb.ReaderRefreshCause
-import fi.refineid.android.usb.ccid.CcidBlockFailureKind
 import fi.refineid.android.usb.ccid.CcidBulkOutOutcome
-import fi.refineid.android.usb.ccid.CcidCardStatus
-import fi.refineid.android.usb.ccid.CcidDescriptorErrorKind
-import fi.refineid.android.usb.ccid.CcidExchangeFailureKind
-import fi.refineid.android.usb.ccid.CcidExchangeLevel
-import fi.refineid.android.usb.ccid.CcidProtocolErrorKind
 import fi.refineid.android.usb.ccid.CcidSessionOpenResult
 
 /** Release sink: deliberately empty. */
@@ -58,44 +51,42 @@ internal object AppTrace {
 
     fun nativeLibraryLoadCompleted(isSuccessful: Boolean) = Unit
 
-    fun nativeAtrValidationCompleted(result: AtrValidation) = Unit
-
-    fun nativePkcs15SelectionStarted(level: NativeCardExchangeLevel): Long = 0L
+    fun nativePkcs15SelectionStarted(): Long = 0L
 
     fun nativePkcs15SelectionCompleted(
         startedAt: Long,
         result: NativeCardOperationResult,
     ) = Unit
 
-    fun nativeAuthenticationCertificateReadStarted(level: NativeCardExchangeLevel): Long = 0L
+    fun nativeAuthenticationCertificateReadStarted(): Long = 0L
 
     fun nativeAuthenticationCertificateReadCompleted(
         startedAt: Long,
         result: NativeCertificateReadResult<NativeAuthenticationCertificate>,
     ) = Unit
 
-    fun nativeQualifiedCertificateReadStarted(level: NativeCardExchangeLevel): Long = 0L
+    fun nativeQualifiedCertificateReadStarted(): Long = 0L
 
     fun nativeQualifiedCertificateReadCompleted(
         startedAt: Long,
         result: NativeCertificateReadResult<NativeQualifiedCertificate>,
     ) = Unit
 
-    fun nativePin1StatusProbeStarted(level: NativeCardExchangeLevel): Long = 0L
+    fun nativePin1StatusProbeStarted(): Long = 0L
 
     fun nativePin1StatusProbeCompleted(
         startedAt: Long,
         result: NativePin1PreflightResult,
     ) = Unit
 
-    fun nativePin2StatusProbeStarted(level: NativeCardExchangeLevel): Long = 0L
+    fun nativePin2StatusProbeStarted(): Long = 0L
 
     fun nativePin2StatusProbeCompleted(
         startedAt: Long,
         result: NativePin2PreflightResult,
     ) = Unit
 
-    fun nativeCardAccessProbeStarted(level: NativeCardExchangeLevel): Long = 0L
+    fun nativeCardAccessProbeStarted(): Long = 0L
 
     fun nativeCardAccessProbeCompleted(
         startedAt: Long,
@@ -427,15 +418,12 @@ internal object AppTrace {
 
     fun ccidOpenFailed() = Unit
 
-    fun ccidDescriptorRejected(
-        kind: CcidDescriptorErrorKind,
-        detail: String = "",
-    ) = Unit
+    fun ccidDescriptorRejected() = Unit
 
     fun ccidDescriptorAccepted(
-        level: CcidExchangeLevel,
+        level: NativeCcidExchangeLevel,
         maximumMessageLength: Int,
-        features: Long = 0L,
+        features: Int = 0,
         interfaceNumber: Int = -1,
         vendorId: Int = -1,
         productId: Int = -1,
@@ -448,68 +436,6 @@ internal object AppTrace {
     fun ccidSecurityFailure() = Unit
 
     fun ccidSessionClosed(interfaceReleased: Boolean) = Unit
-
-    fun ccidSlotExchangeFailed(kind: CcidExchangeFailureKind) = Unit
-
-    fun ccidPowerExchangeFailed(kind: CcidExchangeFailureKind) = Unit
-
-    fun ccidParameters(
-        protocolNum: Int,
-        dataHex: String,
-    ) = Unit
-
-    fun ccidParametersFailure(errorCode: Int) = Unit
-
-    fun ccidParametersExchangeFailed(kind: CcidExchangeFailureKind) = Unit
-
-    fun ccidSetParametersResult(
-        succeeded: Boolean,
-        detail: String = "",
-    ) = Unit
-
-    fun ccidPpsLinkCheck(alive: Boolean) = Unit
-
-    fun ccidPpsExchange(detail: String) = Unit
-
-    fun ccidCardState(state: CcidCardStatus) = Unit
-
-    fun ccidCommandFailed(
-        errorCode: Int,
-        cardStatus: CcidCardStatus,
-    ) = Unit
-
-    fun ccidAtrResult(
-        length: Int,
-        validation: AtrValidation,
-        isSupported: Boolean,
-        atrHex: String = "",
-    ) = Unit
-
-    fun ccidTimeExtension(
-        count: Int,
-        multiplier: Int,
-    ) = Unit
-
-    fun ccidResponseRejected(
-        kind: CcidProtocolErrorKind,
-        expected: Int = -1,
-        actual: Int = -1,
-        frameLength: Int = -1,
-        detail: String = "",
-    ) = Unit
-
-    fun ccidExchangeStarted(
-        messageType: Int,
-        slot: Int,
-        sequence: Int,
-    ) = Unit
-
-    fun ccidCommandExchangeFailed(
-        kind: CcidExchangeFailureKind,
-        messageType: Int = -1,
-        slot: Int = -1,
-        sequence: Int = -1,
-    ) = Unit
 
     fun ccidBulkOut(outcome: CcidBulkOutOutcome) = Unit
 
@@ -532,58 +458,7 @@ internal object AppTrace {
 
     fun nfcAwaitingCard() = Unit
 
-    fun ccidPowerResult(
-        cardStatus: CcidCardStatus,
-        chainParameter: String,
-        payloadLength: Int,
-    ) = Unit
-
     fun ccidCardRemovalDetected() = Unit
-
-    fun cardPublicCommandStarted(
-        classByte: Int,
-        instruction: Int,
-        parameterOne: Int,
-        parameterTwo: Int,
-        commandLength: Int,
-    ): Long = 0L
-
-    fun cardPublicMalformedCommandStarted(commandLength: Int): Long = 0L
-
-    fun cardPublicCommandResponded(
-        startedAt: Long,
-        statusWord: Int,
-        responseBodyLength: Int,
-    ) = Unit
-
-    fun cardPublicCommandFailed(
-        startedAt: Long,
-        kind: CcidBlockFailureKind,
-    ) = Unit
-
-    fun cardSensitiveCommandStarted(): Long = 0L
-
-    fun cardSensitiveCommandResponded(
-        startedAt: Long,
-        statusWord: Int,
-    ) = Unit
-
-    fun cardSensitiveCommandFailed(
-        startedAt: Long,
-        kind: CcidBlockFailureKind,
-    ) = Unit
-
-    fun cardCredentialCommandStarted(): Long = 0L
-
-    fun cardCredentialCommandResponded(
-        startedAt: Long,
-        statusWord: Int,
-    ) = Unit
-
-    fun cardCredentialCommandFailed(
-        startedAt: Long,
-        kind: CcidBlockFailureKind,
-    ) = Unit
 
     fun uncaughtException(
         thread: Thread,

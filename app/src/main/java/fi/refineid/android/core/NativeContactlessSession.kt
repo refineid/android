@@ -39,7 +39,7 @@ internal object NativeContactlessSession {
      */
     fun connect(
         canCopy: ByteArray,
-        exchange: NativeBlockExchange,
+        exchange: NativeBlockExchange?,
         owner: ContactlessSessionOwner = ContactlessSessionOwner.NFC,
     ): NativeContactlessOpenResult {
         val startedAt = AppTrace.nativeContactlessOpenStarted()
@@ -83,7 +83,7 @@ internal object NativeContactlessSession {
         inputMode: AuthenticationSigningInputMode,
         pin1: Pin1Submission,
         input: ByteArray,
-        exchange: NativeBlockExchange,
+        exchange: NativeBlockExchange?,
         owner: ContactlessSessionOwner = ContactlessSessionOwner.NFC,
     ): NativeAuthenticationSignResult {
         val startedAt =
@@ -139,10 +139,10 @@ internal object NativeContactlessSession {
      * no PACE, only a re-select inside the retained channel.
      */
     fun readQualifiedCertificateOnSession(
-        exchange: NativeBlockExchange,
+        exchange: NativeBlockExchange?,
         owner: ContactlessSessionOwner = ContactlessSessionOwner.NFC,
     ): NativeCertificateReadResult<NativeQualifiedCertificate> {
-        val startedAt = AppTrace.nativeQualifiedCertificateReadStarted(NativeCardExchangeLevel.APDU)
+        val startedAt = AppTrace.nativeQualifiedCertificateReadStarted()
         val result =
             if (!NativeCore.isLoaded) {
                 NativeCertificateReadResult.Failure(NativeCertificateReadFailure.BRIDGE_ERROR)
@@ -176,10 +176,10 @@ internal object NativeContactlessSession {
 
     /** The counter-safe PIN2 preflight on the session a prior [connect] left open. */
     fun probePin2OnSession(
-        exchange: NativeBlockExchange,
+        exchange: NativeBlockExchange?,
         owner: ContactlessSessionOwner = ContactlessSessionOwner.NFC,
     ): NativePin2PreflightResult {
-        val startedAt = AppTrace.nativePin2StatusProbeStarted(NativeCardExchangeLevel.APDU)
+        val startedAt = AppTrace.nativePin2StatusProbeStarted()
         val result =
             if (!NativeCore.isLoaded) {
                 NativePin2PreflightResult.Failure(NativePin2PreflightFailure.BRIDGE_ERROR)
@@ -215,7 +215,7 @@ internal object NativeContactlessSession {
         pin2: Pin2Submission,
         input: ByteArray,
         expectedCertificate: NativeQualifiedCertificate,
-        exchange: NativeBlockExchange,
+        exchange: NativeBlockExchange?,
         owner: ContactlessSessionOwner = ContactlessSessionOwner.NFC,
     ): NativeQualifiedSignResult {
         val startedAt =
@@ -292,7 +292,7 @@ internal object NativeContactlessSession {
     private external fun contactlessConnectNative(
         owner: Int,
         can: ByteArray,
-        callback: Any,
+        callback: Any?,
     ): ByteArray
 
     @JvmStatic
@@ -301,19 +301,19 @@ internal object NativeContactlessSession {
         request: Int,
         pin: ByteArray,
         message: ByteArray,
-        callback: Any,
+        callback: Any?,
     ): ByteArray
 
     @JvmStatic
     private external fun contactlessReadQualifiedCertificateOnSessionNative(
         owner: Int,
-        callback: Any,
+        callback: Any?,
     ): ByteArray
 
     @JvmStatic
     private external fun contactlessProbePin2OnSessionNative(
         owner: Int,
-        callback: Any,
+        callback: Any?,
     ): ByteArray
 
     @JvmStatic
@@ -323,7 +323,7 @@ internal object NativeContactlessSession {
         pin: ByteArray,
         content: ByteArray,
         expectedCertificate: ByteArray,
-        callback: Any,
+        callback: Any?,
     ): ByteArray
 
     @JvmStatic

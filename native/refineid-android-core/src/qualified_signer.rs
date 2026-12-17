@@ -28,7 +28,7 @@ use crate::card_certificate::{
     CardCertificate, CardKeyProfile, CertificateReadFailure, DiscoveredQualifiedCert,
     read_qualified_certificate_contact, read_qualified_certificate_with_discovery,
 };
-use crate::card_transport::{AndroidCardTransport, SingleBlockExchange};
+use crate::ccid_transport::DispatchTransport;
 use crate::pin_status::{PinPreflightFailure, PinState, map_auth_error, probe_pin_preflight};
 
 /// Upper bound for the exact CMS signed-attribute bytes hashed here.
@@ -141,10 +141,7 @@ pub(crate) trait QualifiedCertificateSource: CardTransport {
     }
 }
 
-impl<Exchange> QualifiedCertificateSource for AndroidCardTransport<Exchange>
-where
-    Exchange: SingleBlockExchange,
-{
+impl QualifiedCertificateSource for DispatchTransport<'_, '_, '_> {
     fn read_qualified_certificate_for_signing(
         &mut self,
     ) -> Result<CardCertificate, CertificateReadFailure> {

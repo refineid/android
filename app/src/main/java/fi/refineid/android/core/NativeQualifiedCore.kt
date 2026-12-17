@@ -8,10 +8,9 @@ import fi.refineid.android.diagnostics.AppTrace
 /** Native boundary for credential-free PIN2 state and qualified signing. */
 internal object NativeQualifiedCore {
     fun readQualifiedCertificate(
-        exchangeLevel: NativeCardExchangeLevel,
-        exchange: NativeBlockExchange,
+        exchange: NativeBlockExchange?,
     ): NativeCertificateReadResult<NativeQualifiedCertificate> {
-        val startedAt = AppTrace.nativeQualifiedCertificateReadStarted(exchangeLevel)
+        val startedAt = AppTrace.nativeQualifiedCertificateReadStarted()
         val result =
             if (!NativeCore.isLoaded) {
                 NativeCertificateReadResult.Failure(
@@ -20,11 +19,7 @@ internal object NativeQualifiedCore {
             } else {
                 try {
                     NativeCertificateReply.decode(
-                        reply =
-                            readQualifiedCertificateNative(
-                                exchangeLevel = exchangeLevel.wireValue,
-                                callback = exchange,
-                            ),
+                        reply = readQualifiedCertificateNative(callback = exchange),
                         certificate = { profile, der ->
                             NativeQualifiedCertificate(
                                 keyProfile = profile,
@@ -49,21 +44,15 @@ internal object NativeQualifiedCore {
         return result
     }
 
-    fun probePin2Status(
-        exchangeLevel: NativeCardExchangeLevel,
-        exchange: NativeBlockExchange,
-    ): NativePin2PreflightResult {
-        val startedAt = AppTrace.nativePin2StatusProbeStarted(exchangeLevel)
+    fun probePin2Status(exchange: NativeBlockExchange?): NativePin2PreflightResult {
+        val startedAt = AppTrace.nativePin2StatusProbeStarted()
         val result =
             if (!NativeCore.isLoaded) {
                 NativePin2PreflightResult.Failure(NativePin2PreflightFailure.BRIDGE_ERROR)
             } else {
                 try {
                     NativePin2PreflightReply.decode(
-                        probePin2StatusNative(
-                            exchangeLevel = exchangeLevel.wireValue,
-                            callback = exchange,
-                        ),
+                        probePin2StatusNative(callback = exchange),
                     )
                 } catch (_: LinkageError) {
                     NativePin2PreflightResult.Failure(NativePin2PreflightFailure.BRIDGE_ERROR)
@@ -79,15 +68,13 @@ internal object NativeQualifiedCore {
     }
 
     fun qualifiedSign(
-        exchangeLevel: NativeCardExchangeLevel,
         algorithm: QualifiedSigningAlgorithm,
         pin2: Pin2Submission,
         content: ByteArray,
         expectedCertificate: NativeQualifiedCertificate,
-        exchange: NativeBlockExchange,
+        exchange: NativeBlockExchange?,
     ): NativeQualifiedSignResult =
         qualifiedSignInput(
-            exchangeLevel = exchangeLevel,
             algorithm = algorithm,
             inputMode = QualifiedSigningInputMode.MESSAGE,
             pin2 = pin2,
@@ -97,13 +84,12 @@ internal object NativeQualifiedCore {
         )
 
     fun qualifiedSignInput(
-        exchangeLevel: NativeCardExchangeLevel,
         algorithm: QualifiedSigningAlgorithm,
         inputMode: QualifiedSigningInputMode,
         pin2: Pin2Submission,
         input: ByteArray,
         expectedCertificate: NativeQualifiedCertificate,
-        exchange: NativeBlockExchange,
+        exchange: NativeBlockExchange?,
     ): NativeQualifiedSignResult {
         val startedAt =
             AppTrace.nativeQualifiedSignStarted(
@@ -134,7 +120,6 @@ internal object NativeQualifiedCore {
                             } else {
                                 NativeQualifiedSignReply.decode(
                                     qualifiedSignNative(
-                                        exchangeLevel = exchangeLevel.wireValue,
                                         algorithm = algorithm.requestWireValue(inputMode),
                                         pin = pinBytes,
                                         content = input,
@@ -165,25 +150,18 @@ internal object NativeQualifiedCore {
     }
 
     @JvmStatic
-    private external fun readQualifiedCertificateNative(
-        exchangeLevel: Int,
-        callback: Any,
-    ): ByteArray
+    private external fun readQualifiedCertificateNative(callback: Any?): ByteArray
 
     @JvmStatic
-    private external fun probePin2StatusNative(
-        exchangeLevel: Int,
-        callback: Any,
-    ): ByteArray
+    private external fun probePin2StatusNative(callback: Any?): ByteArray
 
     @JvmStatic
     private external fun qualifiedSignNative(
-        exchangeLevel: Int,
         algorithm: Int,
         pin: ByteArray,
         content: ByteArray,
         expectedCertificate: ByteArray,
-        callback: Any,
+        callback: Any?,
     ): ByteArray
 
     private const val ZERO_BYTE: Byte = 0

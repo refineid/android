@@ -1,7 +1,7 @@
 [package]
 name = "refineid-doc-sign-android"
 description = "Android shared library and Kotlin binding for document signing and verification on refineid-doc-sign"
-version = "26.9.24"
+version = "26.12.17"
 edition = "2024"
 license = "Apache-2.0"
 publish = false

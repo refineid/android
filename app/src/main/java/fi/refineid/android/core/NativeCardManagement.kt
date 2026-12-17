@@ -134,20 +134,10 @@ internal sealed interface CardManagementResult<out T> {
 internal enum class CardManagementChannelMode(
     val wireValue: Int,
 ) {
-    WIRED_APDU(NativeCardManagementWire.CHANNEL_MODE_WIRED_APDU),
-    WIRED_T0_TPDU(NativeCardManagementWire.CHANNEL_MODE_WIRED_T0_TPDU),
+    WIRED(NativeCardManagementWire.CHANNEL_MODE_WIRED),
     CONTACTLESS_PACE(NativeCardManagementWire.CHANNEL_MODE_CONTACTLESS_PACE),
     CONTACTLESS_HELD_SESSION(NativeCardManagementWire.CHANNEL_MODE_CONTACTLESS_HELD_SESSION),
     CONTACTLESS_USB_HELD_SESSION(NativeCardManagementWire.CHANNEL_MODE_CONTACTLESS_USB_HELD_SESSION),
-    ;
-
-    companion object {
-        fun fromExchangeLevel(exchangeLevel: NativeCardExchangeLevel): CardManagementChannelMode =
-            when (exchangeLevel) {
-                NativeCardExchangeLevel.APDU -> WIRED_APDU
-                NativeCardExchangeLevel.T0_TPDU -> WIRED_T0_TPDU
-            }
-    }
 }
 
 /** Which PIN management operation a parameterized JNI call executes. */
@@ -162,11 +152,10 @@ internal enum class PinManageOp(
 
 /** Named wire constants shared with `native/refineid-android-core/src/card_management.rs`. */
 internal object NativeCardManagementWire {
-    const val CHANNEL_MODE_WIRED_APDU = 0
-    const val CHANNEL_MODE_WIRED_T0_TPDU = 1
-    const val CHANNEL_MODE_CONTACTLESS_PACE = 2
-    const val CHANNEL_MODE_CONTACTLESS_HELD_SESSION = 3
-    const val CHANNEL_MODE_CONTACTLESS_USB_HELD_SESSION = 4
+    const val CHANNEL_MODE_WIRED = 0
+    const val CHANNEL_MODE_CONTACTLESS_PACE = 1
+    const val CHANNEL_MODE_CONTACTLESS_HELD_SESSION = 2
+    const val CHANNEL_MODE_CONTACTLESS_USB_HELD_SESSION = 3
 
     const val PIN_OP_CHANGE_PIN1 = 0
     const val PIN_OP_CHANGE_PIN2 = 1
@@ -254,24 +243,22 @@ internal object NativeCardManagement {
      * [readPinLengths] asks for them: only where PINs are set.
      */
     fun probeCredentialHealth(
-        exchangeLevel: NativeCardExchangeLevel,
         readPinLengths: Boolean,
-        exchange: NativeBlockExchange,
+        exchange: NativeBlockExchange?,
     ): CardManagementResult<CredentialHealth> =
         executeProbeCredentialHealth(
-            target = ChannelTarget.wired(exchangeLevel),
+            target = ChannelTarget.wired(),
             readPinLengths = readPinLengths,
             exchange = exchange,
         )
 
     fun changePin1(
-        exchangeLevel: NativeCardExchangeLevel,
         currentPin: ByteArray,
         newPin: ByteArray,
-        exchange: NativeBlockExchange,
+        exchange: NativeBlockExchange?,
     ): CardManagementResult<ManageOutcome> =
         executeManagePin(
-            target = ChannelTarget.wired(exchangeLevel),
+            target = ChannelTarget.wired(),
             op = PinManageOp.CHANGE_PIN1,
             firstSecret = currentPin,
             secondSecret = newPin,
@@ -279,13 +266,12 @@ internal object NativeCardManagement {
         )
 
     fun changePin2(
-        exchangeLevel: NativeCardExchangeLevel,
         currentPin: ByteArray,
         newPin: ByteArray,
-        exchange: NativeBlockExchange,
+        exchange: NativeBlockExchange?,
     ): CardManagementResult<ManageOutcome> =
         executeManagePin(
-            target = ChannelTarget.wired(exchangeLevel),
+            target = ChannelTarget.wired(),
             op = PinManageOp.CHANGE_PIN2,
             firstSecret = currentPin,
             secondSecret = newPin,
@@ -293,13 +279,12 @@ internal object NativeCardManagement {
         )
 
     fun unblockPin1(
-        exchangeLevel: NativeCardExchangeLevel,
         puk: ByteArray,
         newPin: ByteArray,
-        exchange: NativeBlockExchange,
+        exchange: NativeBlockExchange?,
     ): CardManagementResult<ManageOutcome> =
         executeManagePin(
-            target = ChannelTarget.wired(exchangeLevel),
+            target = ChannelTarget.wired(),
             op = PinManageOp.UNBLOCK_PIN1,
             firstSecret = puk,
             secondSecret = newPin,
@@ -307,13 +292,12 @@ internal object NativeCardManagement {
         )
 
     fun unblockPin2(
-        exchangeLevel: NativeCardExchangeLevel,
         puk: ByteArray,
         newPin: ByteArray,
-        exchange: NativeBlockExchange,
+        exchange: NativeBlockExchange?,
     ): CardManagementResult<ManageOutcome> =
         executeManagePin(
-            target = ChannelTarget.wired(exchangeLevel),
+            target = ChannelTarget.wired(),
             op = PinManageOp.UNBLOCK_PIN2,
             firstSecret = puk,
             secondSecret = newPin,
@@ -321,15 +305,14 @@ internal object NativeCardManagement {
         )
 
     fun activateCard(
-        exchangeLevel: NativeCardExchangeLevel,
         scheme: CardManagementScheme,
         code: ByteArray,
         newPin1: ByteArray?,
         newPin2: ByteArray?,
-        exchange: NativeBlockExchange,
+        exchange: NativeBlockExchange?,
     ): CardManagementResult<ActivationReport> =
         executeActivateCard(
-            target = ChannelTarget.wired(exchangeLevel),
+            target = ChannelTarget.wired(),
             scheme = scheme,
             code = code,
             newPin1 = newPin1,
@@ -428,7 +411,7 @@ internal object NativeCardManagement {
     // reader holding that session sends management through these.
     fun contactlessProbeCredentialHealthOnSession(
         readPinLengths: Boolean,
-        exchange: NativeBlockExchange,
+        exchange: NativeBlockExchange?,
         owner: ContactlessSessionOwner = ContactlessSessionOwner.NFC,
     ): CardManagementResult<CredentialHealth> =
         executeProbeCredentialHealth(
@@ -440,7 +423,7 @@ internal object NativeCardManagement {
     fun contactlessChangePin1OnSession(
         currentPin: ByteArray,
         newPin: ByteArray,
-        exchange: NativeBlockExchange,
+        exchange: NativeBlockExchange?,
         owner: ContactlessSessionOwner = ContactlessSessionOwner.NFC,
     ): CardManagementResult<ManageOutcome> =
         executeManagePin(
@@ -454,7 +437,7 @@ internal object NativeCardManagement {
     fun contactlessChangePin2OnSession(
         currentPin: ByteArray,
         newPin: ByteArray,
-        exchange: NativeBlockExchange,
+        exchange: NativeBlockExchange?,
         owner: ContactlessSessionOwner = ContactlessSessionOwner.NFC,
     ): CardManagementResult<ManageOutcome> =
         executeManagePin(
@@ -468,7 +451,7 @@ internal object NativeCardManagement {
     fun contactlessUnblockPin1OnSession(
         puk: ByteArray,
         newPin: ByteArray,
-        exchange: NativeBlockExchange,
+        exchange: NativeBlockExchange?,
         owner: ContactlessSessionOwner = ContactlessSessionOwner.NFC,
     ): CardManagementResult<ManageOutcome> =
         executeManagePin(
@@ -482,7 +465,7 @@ internal object NativeCardManagement {
     fun contactlessUnblockPin2OnSession(
         puk: ByteArray,
         newPin: ByteArray,
-        exchange: NativeBlockExchange,
+        exchange: NativeBlockExchange?,
         owner: ContactlessSessionOwner = ContactlessSessionOwner.NFC,
     ): CardManagementResult<ManageOutcome> =
         executeManagePin(
@@ -498,7 +481,7 @@ internal object NativeCardManagement {
         code: ByteArray,
         newPin1: ByteArray?,
         newPin2: ByteArray?,
-        exchange: NativeBlockExchange,
+        exchange: NativeBlockExchange?,
         owner: ContactlessSessionOwner = ContactlessSessionOwner.NFC,
     ): CardManagementResult<ActivationReport> =
         executeActivateCard(
@@ -513,7 +496,7 @@ internal object NativeCardManagement {
     private fun executeProbeCredentialHealth(
         target: ChannelTarget,
         readPinLengths: Boolean,
-        exchange: NativeBlockExchange,
+        exchange: NativeBlockExchange?,
     ): CardManagementResult<CredentialHealth> =
         try {
             if (!NativeCore.isLoaded) {
@@ -541,7 +524,7 @@ internal object NativeCardManagement {
         op: PinManageOp,
         firstSecret: ByteArray,
         secondSecret: ByteArray,
-        exchange: NativeBlockExchange,
+        exchange: NativeBlockExchange?,
     ): CardManagementResult<ManageOutcome> =
         try {
             if (!NativeCore.isLoaded) {
@@ -574,7 +557,7 @@ internal object NativeCardManagement {
         code: ByteArray,
         newPin1: ByteArray?,
         newPin2: ByteArray?,
-        exchange: NativeBlockExchange,
+        exchange: NativeBlockExchange?,
     ): CardManagementResult<ActivationReport> =
         try {
             if (!NativeCore.isLoaded) {
@@ -920,8 +903,7 @@ internal object NativeCardManagement {
         val can: ByteArray? = null,
     ) {
         companion object {
-            fun wired(exchangeLevel: NativeCardExchangeLevel): ChannelTarget =
-                ChannelTarget(mode = CardManagementChannelMode.fromExchangeLevel(exchangeLevel))
+            fun wired(): ChannelTarget = ChannelTarget(mode = CardManagementChannelMode.WIRED)
 
             fun pace(can: ByteArray): ChannelTarget =
                 ChannelTarget(
@@ -945,7 +927,7 @@ internal object NativeCardManagement {
         channelMode: Int,
         can: ByteArray?,
         readPinLengths: Boolean,
-        callback: Any,
+        callback: Any?,
     ): ByteArray
 
     @JvmStatic
@@ -955,7 +937,7 @@ internal object NativeCardManagement {
         can: ByteArray?,
         firstSecret: ByteArray,
         secondSecret: ByteArray,
-        callback: Any,
+        callback: Any?,
     ): ByteArray
 
     @JvmStatic
@@ -967,7 +949,7 @@ internal object NativeCardManagement {
         code: ByteArray,
         newPin1: ByteArray?,
         newPin2: ByteArray?,
-        callback: Any,
+        callback: Any?,
     ): ByteArray
 }
 

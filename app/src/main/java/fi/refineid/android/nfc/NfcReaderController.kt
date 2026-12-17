@@ -24,7 +24,6 @@ import fi.refineid.android.core.CardManagementResult
 import fi.refineid.android.core.CardManagementService
 import fi.refineid.android.core.CertificateHolderName
 import fi.refineid.android.core.NativeCardAccessResult
-import fi.refineid.android.core.NativeCardExchangeLevel
 import fi.refineid.android.core.NativeCardSessionMaterial
 import fi.refineid.android.core.NativeCertificateReadFailure
 import fi.refineid.android.core.NativeContactlessCore
@@ -1000,7 +999,6 @@ internal class NfcReaderController(
         }
         val result =
             NativeContactlessCore.probeCardAccess(
-                exchangeLevel = NativeCardExchangeLevel.APDU,
                 exchange = NfcNativeBlockExchange(IsoDepCardChannel(isoDep)),
             )
         cardProblem = result.cardProblem()

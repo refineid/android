@@ -10,7 +10,7 @@ use jni::objects::{JByteArray, JObject, JValue};
 use jni::strings::JNIStr;
 use jni::{Env, jni_sig, jni_str};
 
-use crate::card_transport::{SingleBlockExchange, SingleExchangeOutcome};
+use crate::apdu_transport::{SingleBlockExchange, SingleExchangeOutcome};
 
 const REPLY_RESPONSE: u8 = 0;
 const REPLY_NO_CARD: u8 = 1;
@@ -137,7 +137,7 @@ mod tests {
         REPLY_PROTOCOL_DESYNC, REPLY_READER_REMOVED, REPLY_RESPONSE, REPLY_TIMEOUT_UNKNOWN_STATE,
         parse_reply,
     };
-    use crate::card_transport::SingleExchangeOutcome;
+    use crate::apdu_transport::SingleExchangeOutcome;
 
     const ISO_SUCCESS_FIRST: u8 = 0x90;
     const ISO_SUCCESS_SECOND: u8 = 0x00;

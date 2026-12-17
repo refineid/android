@@ -403,7 +403,7 @@ mod tests {
     use super::{
         CardCertificate, CardKeyProfile, CertificateDer, CertificateReadFailure, map_pkcs15_error,
     };
-    use crate::card_transport::AndroidTransportError;
+    use crate::apdu_transport::AndroidTransportError;
 
     const SYNTHETIC_DER_SEQUENCE_TAG: u8 = 0x30;
     const SYNTHETIC_DER_EMPTY_LENGTH: u8 = 0x00;

@@ -46,11 +46,10 @@ pub(crate) const ACTIVATION_NEEDS_PIN1_ONLY: u8 = 1;
 pub(crate) const ACTIVATION_NEEDS_PIN2_ONLY: u8 = 2;
 pub(crate) const ACTIVATION_NEEDS_BOTH: u8 = 3;
 
-pub(crate) const CHANNEL_MODE_WIRED_APDU: i32 = 0;
-pub(crate) const CHANNEL_MODE_WIRED_T0_TPDU: i32 = 1;
-pub(crate) const CHANNEL_MODE_CONTACTLESS_PACE: i32 = 2;
-pub(crate) const CHANNEL_MODE_CONTACTLESS_HELD_SESSION: i32 = 3;
-pub(crate) const CHANNEL_MODE_CONTACTLESS_USB_HELD_SESSION: i32 = 4;
+pub(crate) const CHANNEL_MODE_WIRED: i32 = 0;
+pub(crate) const CHANNEL_MODE_CONTACTLESS_PACE: i32 = 1;
+pub(crate) const CHANNEL_MODE_CONTACTLESS_HELD_SESSION: i32 = 2;
+pub(crate) const CHANNEL_MODE_CONTACTLESS_USB_HELD_SESSION: i32 = 3;
 
 pub(crate) const PIN_OP_CHANGE_PIN1: i32 = 0;
 pub(crate) const PIN_OP_CHANGE_PIN2: i32 = 1;

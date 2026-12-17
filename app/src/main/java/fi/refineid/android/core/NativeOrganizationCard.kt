@@ -62,7 +62,7 @@ internal object NativeOrganizationCard {
 
     /** PIN 2's counter, read in plain with no secret. */
     fun probePin2(exchange: NativeBlockExchange): NativePin2PreflightResult {
-        val startedAt = AppTrace.nativePin2StatusProbeStarted(NativeCardExchangeLevel.APDU)
+        val startedAt = AppTrace.nativePin2StatusProbeStarted()
         val result =
             if (!NativeCore.isLoaded) {
                 NativePin2PreflightResult.Failure(NativePin2PreflightFailure.BRIDGE_ERROR)
