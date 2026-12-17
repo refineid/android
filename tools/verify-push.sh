@@ -62,6 +62,7 @@ case "$lane" in
         # shellcheck source=Scripts/gradle-environment.sh
         source Scripts/gradle-environment.sh
         ./gradlew :app:check rustClippy rappRustClippy docSignRustClippy \
+            -PrefineidAndroidAbis=arm64-v8a \
             -x spotlessCheck -x detekt -x :app:detekt \
             -x rustFormatCheck -x rappRustFormatCheck -x docSignRustFormatCheck
         for crate in \
