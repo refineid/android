@@ -37,7 +37,16 @@ val docSignHostLibrary =
 val minimumAndroidApi = 33
 val currentAndroidApi = 37
 val currentAndroidApiMinor = 2
-val androidAbis = listOf("arm64-v8a", "x86_64")
+val defaultAndroidAbis = listOf("arm64-v8a", "x86_64")
+val androidAbis =
+    providers
+        .gradleProperty("refineidAndroidAbis")
+        .orNull
+        ?.split(",")
+        ?.map { it.trim() }
+        ?.filter { it.isNotEmpty() }
+        ?.takeIf { it.isNotEmpty() }
+        ?: defaultAndroidAbis
 val abiTargetArgs = androidAbis.flatMap { abi -> listOf("-t", abi) }
 
 // Kotlin compiles on the JDK the Gradle daemon runs on: the one version
@@ -330,6 +339,10 @@ android {
             manifestPlaceholders[featureIdenticardIdentityAsPasskeyConstant] =
                 featureIdenticardIdentityAsPasskeyInRelease.toString()
         }
+        create("diagnostics") {
+            initWith(getByName("release"))
+            matchingFallbacks += listOf("release")
+        }
     }
 
     compileOptions {
@@ -374,10 +387,15 @@ android {
     }
 
     sourceSets {
+        getByName("debug").kotlin.directories.add("src/diagnosticsShared/java")
+        getByName("diagnostics").kotlin.directories.add("src/diagnosticsShared/java")
         getByName("debug").jniLibs.directories.add(
             rustDebugJniLibs.get().asFile.absolutePath,
         )
         getByName("release").jniLibs.directories.add(
+            rustReleaseJniLibs.get().asFile.absolutePath,
+        )
+        getByName("diagnostics").jniLibs.directories.add(
             rustReleaseJniLibs.get().asFile.absolutePath,
         )
         // The RAPP shared object and its generated binding. The protocol
@@ -389,12 +407,18 @@ android {
         getByName("release").jniLibs.directories.add(
             rappReleaseJniLibs.get().asFile.absolutePath,
         )
+        getByName("diagnostics").jniLibs.directories.add(
+            rappReleaseJniLibs.get().asFile.absolutePath,
+        )
         // Document signing and verification: the core's doc-sign crate
         // behind this repository's UniFFI surface, built the same way.
         getByName("debug").jniLibs.directories.add(
             docSignDebugJniLibs.get().asFile.absolutePath,
         )
         getByName("release").jniLibs.directories.add(
+            docSignReleaseJniLibs.get().asFile.absolutePath,
+        )
+        getByName("diagnostics").jniLibs.directories.add(
             docSignReleaseJniLibs.get().asFile.absolutePath,
         )
     }
@@ -694,6 +718,7 @@ tasks.configureEach {
     when (name) {
         "mergeDebugJniLibFolders" -> dependsOn(buildRustDebug, buildRappDebug, buildDocSignDebug)
         "mergeReleaseJniLibFolders" -> dependsOn(buildRustRelease, buildRappRelease, buildDocSignRelease)
+        "mergeDiagnosticsJniLibFolders" -> dependsOn(buildRustRelease, buildRappRelease, buildDocSignRelease)
         "testDebugUnitTest" -> dependsOn(buildRappHostDebug, buildDocSignHostDebug)
     }
 }
@@ -946,7 +971,7 @@ val verifyReleaseNoLogging =
     }
 
 val debugTraceSource =
-    layout.projectDirectory.file("src/debug/java/fi/refineid/android/diagnostics/AppTrace.kt")
+    layout.projectDirectory.file("src/diagnosticsShared/java/fi/refineid/android/diagnostics/AppTrace.kt")
 val verifyDebugTraceParameters =
     tasks.register("verifyDebugTraceParameters") {
         group = "verification"
@@ -1121,8 +1146,8 @@ tasks.named("check").configure {
         verifyReleaseAbis,
         verifyReleaseFeatureGates,
     )
-    // Instrumented tests run on a device; check compiles them.
-    dependsOn("compileDebugAndroidTestKotlin")
+    // Instrumented tests run on a device; check compiles them and the diagnostics buildType.
+    dependsOn("compileDebugAndroidTestKotlin", "compileDiagnosticsKotlin")
 }
 
 play {

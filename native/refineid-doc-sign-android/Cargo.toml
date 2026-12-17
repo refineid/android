@@ -32,8 +32,17 @@ path = "src/bin/refineid-doc-sign-bindgen-kotlin.rs"
 # dependencies; optimising them even under the dev profile keeps the debug
 # APK's signing and verification fast while this crate's own glue stays
 # debuggable.
+[profile.dev]
+debug = "line-tables-only"
+
 [profile.dev.package."*"]
 opt-level = 3
+debug = 0
+
+[profile.release]
+opt-level = "z"
+lto = "thin"
+codegen-units = 1
 
 [lints.rust]
 missing_docs = "warn"
