@@ -5,9 +5,11 @@
 
 Reads git pre-push update lines on stdin (or `--staged` for pre-commit),
 and prints key=value lines describing which lanes are needed:
-  LANE=meta|rust|full
-  CRATES=<comma-separated native crate dirs, or ALL>
+  LANE=meta|rust|kotlin|full
+  CRATES=<comma-separated native crate dirs>
   DSS=0|1
+  PY_SCRIPTS=0|1
+  SHELL=0|1
 """
 
 import subprocess
@@ -79,21 +81,27 @@ def collect_push(remote: str, updates: str) -> list[str] | None:
     return sorted(files)
 
 
-def classify(paths: list[str] | None) -> tuple[str, list[str], bool]:
+def classify(paths: list[str] | None) -> tuple[str, list[str], bool, bool, bool]:
     if paths is None or not paths:
-        return ("full", list(ALL_CRATES), True)
+        return ("full", list(ALL_CRATES), True, True, True)
 
     crates: set[str] = set()
     needs_full = False
     needs_dss = False
-    only_meta = True
+    needs_py_scripts = False
+    needs_shell = False
+    has_kotlin = False
+    has_rust = False
 
     for path in paths:
+        if path.endswith(".sh") or path.startswith("git/hook/"):
+            needs_shell = True
+        if path.startswith(("Scripts/", "tools/", "git/hook/")):
+            needs_py_scripts = True
         if path == "core":
             crates.update(ALL_CRATES)
             needs_full = True
             needs_dss = True
-            only_meta = False
             continue
         matched_crate = None
         for crate in ALL_CRATES:
@@ -102,25 +110,29 @@ def classify(paths: list[str] | None) -> tuple[str, list[str], bool]:
                 break
         if matched_crate is not None:
             crates.add(matched_crate)
-            only_meta = False
+            has_rust = True
             if matched_crate == "native/refineid-doc-sign-android":
+                needs_dss = True
+            continue
+        if path.startswith("app/src/"):
+            has_kotlin = True
+            if path.startswith("app/src/main/java/fi/refineid/android/docsign/"):
                 needs_dss = True
             continue
         if path in META_FILES or path.startswith(META_PREFIXES):
             if path == "tools/dss-gate.sh":
                 needs_dss = True
             continue
-        # Anything under app/, gradle/, build.gradle.kts, settings.gradle.kts, etc.
+        # Gradle build files, version catalogs, toolchains, etc.
         needs_full = True
-        only_meta = False
-        if path.startswith("app/src/main/java/fi/refineid/android/docsign/"):
-            needs_dss = True
 
-    if needs_full:
-        return ("full", list(ALL_CRATES), needs_dss)
-    if only_meta:
-        return ("meta", [], needs_dss)
-    return ("rust", sorted(crates), needs_dss)
+    if needs_full or (has_kotlin and has_rust):
+        return ("full", list(ALL_CRATES), needs_dss, needs_py_scripts, needs_shell)
+    if has_kotlin:
+        return ("kotlin", [], needs_dss, needs_py_scripts, needs_shell)
+    if has_rust:
+        return ("rust", sorted(crates), needs_dss, needs_py_scripts, needs_shell)
+    return ("meta", [], needs_dss, needs_py_scripts, needs_shell)
 
 
 def main() -> int:
@@ -129,10 +141,12 @@ def main() -> int:
     else:
         remote = sys.argv[1] if len(sys.argv) >= 2 else "origin"
         paths = collect_push(remote, sys.stdin.read())
-    lane, crates, dss = classify(paths)
+    lane, crates, dss, py_scripts, shell = classify(paths)
     print(f"LANE={lane}")
     print(f"CRATES={','.join(crates)}")
     print(f"DSS={1 if dss else 0}")
+    print(f"PY_SCRIPTS={1 if py_scripts else 0}")
+    print(f"SHELL={1 if shell else 0}")
     return 0
 
 

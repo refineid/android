@@ -2,8 +2,9 @@
 # Copyright 2026 Petri Koistinen
 # SPDX-License-Identifier: Apache-2.0
 #
-# Fast quality gates for the pre-commit hook: scoped to staged files so
-# meta-only or single-crate Rust edits never run unrelated Gradle/Lint tasks.
+# Fast code hygiene for the pre-commit hook: scoped strictly to staged files.
+# Runs only fast formatting/static checks (never unit/emulator tests or builds);
+# deeper tests and lint run in pre-push without repeating these checks.
 
 set -euo pipefail
 cd "$(git rev-parse --show-toplevel)"
@@ -15,13 +16,10 @@ if [[ -n "$whatsup_files" ]]; then
     exit 1
 fi
 
-python3 -B -W error Scripts/TestDocumentationGate.py
-python3 -B -W error Scripts/TestAndroidTestScripts.py
-python3 -B -W error tools/test-push-scope.py
-
 scope=$(python3 -B tools/push-scope.py --staged)
 lane=$(printf '%s\n' "$scope" | sed -n 's/^LANE=//p')
 crates=$(printf '%s\n' "$scope" | sed -n 's/^CRATES=//p')
+need_shell=$(printf '%s\n' "$scope" | sed -n 's/^SHELL=//p')
 
 run_shellcheck() {
     if command -v shellcheck > /dev/null 2>&1; then
@@ -38,13 +36,15 @@ run_shellcheck() {
     fi
 }
 
+if [[ "$need_shell" == "1" ]]; then
+    run_shellcheck
+fi
+
 case "$lane" in
     meta)
-        run_shellcheck
         echo "pre-commit gates passed (meta-only)"
         ;;
     rust)
-        run_shellcheck
         IFS=',' read -r -a crate_list <<< "$crates"
         for crate in "${crate_list[@]}"; do
             [[ -n "$crate" ]] || continue
@@ -52,10 +52,16 @@ case "$lane" in
         done
         echo "pre-commit gates passed (rust-only)"
         ;;
+    kotlin)
+        # shellcheck source=Scripts/gradle-environment.sh
+        source Scripts/gradle-environment.sh
+        ./gradlew --quiet spotlessCheck :app:detekt
+        echo "pre-commit gates passed (kotlin-only)"
+        ;;
     *)
         # shellcheck source=Scripts/gradle-environment.sh
         source Scripts/gradle-environment.sh
-        ./gradlew --quiet spotlessCheck detekt :app:detekt rustFormatCheck rappRustFormatCheck docSignRustFormatCheck shellCheck lintDebug
+        ./gradlew --quiet spotlessCheck detekt :app:detekt rustFormatCheck rappRustFormatCheck docSignRustFormatCheck
         echo "pre-commit gates passed"
         ;;
 esac

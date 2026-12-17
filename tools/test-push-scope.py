@@ -18,46 +18,99 @@ SPEC.loader.exec_module(MOD)
 
 class PushScopeTest(unittest.TestCase):
     def test_meta_only_stays_in_meta_lane(self):
-        lane, crates, dss = MOD.classify(["git/hook/pre-push", "Scripts/DocumentationGate.py"])
+        lane, crates, dss, py_scripts, shell = MOD.classify(
+            ["git/hook/pre-push", "Scripts/DocumentationGate.py"]
+        )
         self.assertEqual(lane, "meta")
         self.assertEqual(crates, [])
         self.assertFalse(dss)
+        self.assertTrue(py_scripts)
+        self.assertTrue(shell)
 
     def test_dss_script_triggers_dss_gate(self):
-        lane, crates, dss = MOD.classify(["tools/dss-gate.sh"])
+        lane, crates, dss, py_scripts, shell = MOD.classify(["tools/dss-gate.sh"])
         self.assertEqual(lane, "meta")
         self.assertEqual(crates, [])
         self.assertTrue(dss)
+        self.assertTrue(py_scripts)
+        self.assertTrue(shell)
 
     def test_single_rust_crate_is_scoped(self):
-        lane, crates, dss = MOD.classify(["native/refineid-android-core/src/contactless.rs"])
+        lane, crates, dss, py_scripts, shell = MOD.classify(
+            ["native/refineid-android-core/src/contactless.rs"]
+        )
         self.assertEqual(lane, "rust")
         self.assertEqual(crates, ["native/refineid-android-core"])
         self.assertFalse(dss)
+        self.assertFalse(py_scripts)
+        self.assertFalse(shell)
 
     def test_doc_sign_rust_crate_enables_dss(self):
-        lane, crates, dss = MOD.classify(["native/refineid-doc-sign-android/src/sign.rs"])
+        lane, crates, dss, py_scripts, shell = MOD.classify(
+            ["native/refineid-doc-sign-android/src/sign.rs"]
+        )
         self.assertEqual(lane, "rust")
         self.assertEqual(crates, ["native/refineid-doc-sign-android"])
         self.assertTrue(dss)
+        self.assertFalse(py_scripts)
+        self.assertFalse(shell)
 
     def test_core_submodule_triggers_full_and_dss(self):
-        lane, crates, dss = MOD.classify(["core"])
+        lane, crates, dss, py_scripts, shell = MOD.classify(["core"])
         self.assertEqual(lane, "full")
         self.assertEqual(crates, MOD.ALL_CRATES)
         self.assertTrue(dss)
+        self.assertFalse(py_scripts)
+        self.assertFalse(shell)
 
-    def test_kotlin_source_triggers_full(self):
-        lane, crates, dss = MOD.classify(["app/src/main/java/fi/refineid/android/ui/MainScreen.kt"])
+    def test_kotlin_source_uses_kotlin_lane(self):
+        lane, crates, dss, py_scripts, shell = MOD.classify(
+            ["app/src/main/java/fi/refineid/android/ui/MainScreen.kt"]
+        )
+        self.assertEqual(lane, "kotlin")
+        self.assertEqual(crates, [])
+        self.assertFalse(dss)
+        self.assertFalse(py_scripts)
+        self.assertFalse(shell)
+
+    def test_docsign_kotlin_source_uses_kotlin_lane_with_dss(self):
+        lane, crates, dss, py_scripts, shell = MOD.classify(
+            ["app/src/main/java/fi/refineid/android/docsign/Signer.kt"]
+        )
+        self.assertEqual(lane, "kotlin")
+        self.assertEqual(crates, [])
+        self.assertTrue(dss)
+        self.assertFalse(py_scripts)
+        self.assertFalse(shell)
+
+    def test_gradle_build_file_triggers_full(self):
+        lane, crates, dss, py_scripts, shell = MOD.classify(["app/build.gradle.kts"])
         self.assertEqual(lane, "full")
         self.assertEqual(crates, MOD.ALL_CRATES)
         self.assertFalse(dss)
+        self.assertFalse(py_scripts)
+        self.assertFalse(shell)
+
+    def test_mixed_kotlin_and_rust_triggers_full(self):
+        lane, crates, dss, py_scripts, shell = MOD.classify(
+            [
+                "app/src/main/java/fi/refineid/android/ui/MainScreen.kt",
+                "native/refineid-rapp-android/src/lib.rs",
+            ]
+        )
+        self.assertEqual(lane, "full")
+        self.assertEqual(crates, MOD.ALL_CRATES)
+        self.assertFalse(dss)
+        self.assertFalse(py_scripts)
+        self.assertFalse(shell)
 
     def test_unknown_scope_falls_back_to_full_and_dss(self):
-        lane, crates, dss = MOD.classify(None)
+        lane, crates, dss, py_scripts, shell = MOD.classify(None)
         self.assertEqual(lane, "full")
         self.assertEqual(crates, MOD.ALL_CRATES)
         self.assertTrue(dss)
+        self.assertTrue(py_scripts)
+        self.assertTrue(shell)
 
 
 if __name__ == "__main__":
