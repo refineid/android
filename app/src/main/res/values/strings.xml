@@ -122,6 +122,7 @@ A code from the issuer can still be tried: the card decides and spends nothing.<
     <string name="paired_devices">Paired computers</string>
     <string name="card_remote_access">Card Remote Access</string>
     <string name="remote_requests_channel">Requests</string>
+    <string name="remote_unlock_title">Unlock to continue</string>
     <string name="remote_authentication_request">%1$s requests login with your ID card.</string>
     <string name="remote_signature_request">%1$s requests a signature.</string>
     <string name="remote_card_needed">%1$s needs your ID card.</string>

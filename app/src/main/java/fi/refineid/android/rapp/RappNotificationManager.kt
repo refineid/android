@@ -60,6 +60,7 @@ internal class RappNotificationManager(
         requestId: String,
         body: String,
         waitsOnCard: Boolean = false,
+        title: String = context.getString(R.string.app_name),
     ) {
         val intent =
             Intent(context, MainActivity::class.java).apply {
@@ -87,7 +88,6 @@ internal class RappNotificationManager(
             pendingDeadlineElapsed = SystemClock.elapsedRealtime() + NfcCardWait.LIMIT_MILLISECONDS
         }
 
-        val title = context.getString(R.string.app_name)
         val builder =
             NotificationCompat
                 .Builder(context, CHANNEL_ID)

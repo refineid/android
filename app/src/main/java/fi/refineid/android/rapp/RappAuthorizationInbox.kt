@@ -64,8 +64,9 @@ internal data class RappCardTapPrompt(
     val onCancel: () -> Unit,
 )
 
-/** A login the held PIN 1 answers once the holder unlocks this phone (ADR 0040). */
+/** A credential request waiting for the keyguard (ADR 0040). */
 internal data class RappUnlockWait(
+    val action: RappAuthAction,
     val requestId: String,
     val requester: String,
 )
@@ -91,13 +92,13 @@ internal class RappAuthorizationInbox(
     var currentNotice by mutableStateOf<Int?>(null)
         private set
 
-    /** The login waiting for the holder to unlock the phone, if one is. */
+    /** The request waiting for the holder to unlock the phone, if one is. */
     var currentUnlockWait: RappUnlockWait? = null
         private set
 
     fun updateForeground(foreground: Boolean) {
         isForeground = foreground
-        if (foreground) {
+        if (foreground && currentUnlockWait == null) {
             notificationManager.dismissNotification()
         } else {
             currentRequest?.let {
@@ -105,7 +106,7 @@ internal class RappAuthorizationInbox(
             } ?: currentTapPrompt?.let {
                 notificationManager.postAuthorizationNotification(it.requestId, tapPromptText(it), waitsOnCard = true)
             } ?: currentUnlockWait?.let {
-                notificationManager.postAuthorizationNotification(it.requestId, unlockWaitText(it))
+                postUnlockWait(it)
             }
         }
     }
@@ -201,20 +202,23 @@ internal class RappAuthorizationInbox(
         }
     }
 
-    /**
-     * Tells the holder that [requester]'s login waits for this phone to be
-     * unlocked: the request notification, with no prompt behind it, since
-     * the held PIN 1 answers the login once the holder has unlocked.
-     */
     fun showUnlockWait(
         requestId: String,
         requester: String,
+        action: RappAuthAction,
     ) {
-        val wait = RappUnlockWait(requestId = requestId, requester = RappDisplayText.inert(requester))
+        val wait = RappUnlockWait(action, requestId, RappDisplayText.inert(requester))
         currentUnlockWait = wait
-        if (!isForeground) {
-            notificationManager.postAuthorizationNotification(requestId, unlockWaitText(wait))
-        }
+        // The keyguard can appear before the activity reports that it stopped.
+        postUnlockWait(wait)
+    }
+
+    private fun postUnlockWait(wait: RappUnlockWait) {
+        notificationManager.postAuthorizationNotification(
+            wait.requestId,
+            unlockWaitText(wait),
+            title = context.getString(R.string.remote_unlock_title),
+        )
     }
 
     /** Shows [message] to the holder until dismissed. */
@@ -272,9 +276,11 @@ internal class RappAuthorizationInbox(
     private fun tapPromptText(prompt: RappCardTapPrompt): String =
         context.getString(R.string.remote_card_needed, prompt.requester)
 
-    /** The same text the consent request carries: what the holder is asked for is the login, not the unlock. */
     private fun unlockWaitText(wait: RappUnlockWait): String =
-        context.getString(R.string.remote_authentication_request, wait.requester)
+        when (wait.action) {
+            RappAuthAction.BROWSER_AUTH -> context.getString(R.string.remote_authentication_request, wait.requester)
+            RappAuthAction.DOCUMENT_SIGN -> context.getString(R.string.remote_signature_request, wait.requester)
+        }
 
     fun dismissAll() {
         currentRequest?.onDenied?.invoke()
