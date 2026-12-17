@@ -76,6 +76,7 @@ jobs:
           set -euo pipefail
           git -C core fetch --quiet origin main
           git -C core checkout --quiet "$TARGET_SHA"
+          bash Scripts/stamp-version.sh --if-date-changed
           for crate in \
             native/refineid-android-core \
             native/refineid-rapp-android \
@@ -173,9 +174,14 @@ jobs:
             "$ARTIFACT_DIR/native/refineid-rapp-android" \
             "$ARTIFACT_DIR/native/refineid-doc-sign-android"
           printf '%s\n' "$TARGET_SHA" > "$ARTIFACT_DIR/core-sha.txt"
-          cp native/refineid-android-core/Cargo.lock "$ARTIFACT_DIR/native/refineid-android-core/Cargo.lock"
-          cp native/refineid-rapp-android/Cargo.lock "$ARTIFACT_DIR/native/refineid-rapp-android/Cargo.lock"
-          cp native/refineid-doc-sign-android/Cargo.lock "$ARTIFACT_DIR/native/refineid-doc-sign-android/Cargo.lock"
+          cp version.properties "$ARTIFACT_DIR/version.properties"
+          for crate in \
+            native/refineid-android-core \
+            native/refineid-rapp-android \
+            native/refineid-doc-sign-android; do
+            cp "$crate/Cargo.toml" "$ARTIFACT_DIR/$crate/Cargo.toml"
+            cp "$crate/Cargo.lock" "$ARTIFACT_DIR/$crate/Cargo.lock"
+          done
 
       - name: Upload verified core update artifact
         if: steps.precheck.outputs.moved == 'yes'
@@ -246,14 +252,17 @@ jobs:
             exit 0
           fi
           git update-index --cacheinfo "160000,$sha,core"
-          for lock in \
-            native/refineid-android-core/Cargo.lock \
-            native/refineid-rapp-android/Cargo.lock \
-            native/refineid-doc-sign-android/Cargo.lock; do
-            cp "$ARTIFACT_DIR/$lock" "$lock"
-            git add "$lock"
+          cp "$ARTIFACT_DIR/version.properties" version.properties
+          git add version.properties
+          for crate in \
+            native/refineid-android-core \
+            native/refineid-rapp-android \
+            native/refineid-doc-sign-android; do
+            cp "$ARTIFACT_DIR/$crate/Cargo.toml" "$crate/Cargo.toml"
+            cp "$ARTIFACT_DIR/$crate/Cargo.lock" "$crate/Cargo.lock"
+            git add "$crate/Cargo.toml" "$crate/Cargo.lock"
           done
-          unexpected="$(git status --porcelain | awk '{print $2}' | grep -Ev '^(core|native/refineid-(android-core|rapp-android|doc-sign-android)/Cargo\.lock)$' || true)"
+          unexpected="$(git status --porcelain | awk '{print $2}' | grep -Ev '^(core|version\.properties|native/refineid-(android-core|rapp-android|doc-sign-android)/Cargo\.(toml|lock))$' || true)"
           if [ -n "$unexpected" ]; then
             echo "::error::Unexpected files in update-main workspace: $unexpected" >&2
             exit 1
