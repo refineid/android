@@ -450,8 +450,11 @@ internal class RappPairingModel(
             val active = ceremony ?: return
             when (val outcome = active.receive(event.data)) {
                 is RappCustodianPairingCeremony.Outcome.Send -> {
-                    outcome.frames.forEach { frame -> connection.send(frame) }
+                    // Arm the next handshake deadline before writing the reply
+                    // so a peer that receives the frame immediately cannot race
+                    // against the previous deadline being cancelled and replaced.
                     startHandshakeDeadline(connection)
+                    outcome.frames.forEach { frame -> connection.send(frame) }
                 }
 
                 is RappCustodianPairingCeremony.Outcome.Paired -> {
