@@ -9,7 +9,7 @@ Android app and RAPP reader for national electronic identity cards.
 - **No credential transport:** PIN1, PIN2, PUK, and CAN never travel over
   any network (including RAPP; hosts use protected authentication path).
   Personal card CAN lives only in the Android Keystore-backed
-  `PrimedCanStore` ([credential-custody.md](https://github.com/refineid/refineid-core/blob/main/doc/security/credential-custody.md)).
+  `PrimedCanStore` ([credential-custody.md](https://github.com/refineid/core/blob/main/Documentation/security/credential-custody.md)).
 - **Zero credential logging:** never log or format PIN1, PIN2, PUK, CAN,
   candidate lengths, non-digit bytes, or offsets anywhere. Debug error
   sink reports type/case names only (failed RAPP sessions may name the
@@ -37,7 +37,7 @@ Android app and RAPP reader for national electronic identity cards.
   types out of protocol logic; disable backup and screen capture on
   sensitive screens.
 - **Types, STPA & no backwards compat:** follow `refineid-core`
-  [refinement-types.md](https://github.com/refineid/refineid-core/blob/main/doc/architecture/refinement-types.md)
+  [refinement-types.md](https://github.com/refineid/core/blob/main/Documentation/policy/refinement-types.md)
   (no magic numbers), size STPA to the change, and delete replaced
   code/APIs in the same change.
 - **Build & toolchain:** run Gradle via `Scripts/gradle.sh` (never bare

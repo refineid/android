@@ -5,7 +5,7 @@ Status: Accepted
 Date: 2026-08-15
 
 Status note, 2026-11-07: the AOSP patch series and its build scripts moved to
-[refineid-hack's `aosp-keychain-external-key/`](https://github.com/refineid/refineid-hack/tree/main/aosp-keychain-external-key)
+[`refineid/hack`'s `aosp-keychain-external-key/`](https://github.com/refineid/hack/tree/main/aosp-keychain-external-key)
 as a parked experiment, and later the same day the app-side provider followed
 it into that directory's `app-provider/`: the package
 `fi.refineid.android.keychain`, the `com.android.keychain.external` AIDL
@@ -63,7 +63,7 @@ The platform branch consists of four boundaries:
    validates its input, and asks `KeyChainService` to sign an exact digest.
 4. A privileged RefineID service obtains PIN1 through its secure UI, or
    uses the PIN1 the app already holds in memory under the core
-   [credential custody contract](https://github.com/refineid/refineid-core/blob/main/doc/security/credential-custody.md),
+   [credential custody contract](https://github.com/refineid/core/blob/main/Documentation/security/credential-custody.md),
    signs through the retained USB session, locally verifies the result, and
    returns only the verified signature or a coarse failure.
 
@@ -275,7 +275,7 @@ different salts and therefore do not match the lease key.
   owned and is never deleted as policy-managed key material. A browser never
   self-grants an alias.
 - PIN1 custody follows the core
-  [credential custody contract](https://github.com/refineid/refineid-core/blob/main/doc/security/credential-custody.md):
+  [credential custody contract](https://github.com/refineid/core/blob/main/Documentation/security/credential-custody.md):
   the app holds PIN1 in process memory from its first card-confirmed use
   until the card leaves, the process ends, the device restarts or the
   identity is forgotten, and the KeyChain path uses that same held value,

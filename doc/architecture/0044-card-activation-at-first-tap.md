@@ -19,7 +19,7 @@ length spends a try, so the procedure has to be known before any entry is
 sent, and only the PINs the card still waits for may be asked for: under
 section 4.6.2 the activation PIN stops being a PIN's value the moment that
 PIN is changed. The rules are recorded in refineid-core's
-[card activation reference](https://github.com/refineid/refineid-core/blob/main/doc/reference/card-activation.md).
+[card activation reference](https://github.com/refineid/core/blob/main/Documentation/reference/card-activation.md).
 
 ## Decision
 

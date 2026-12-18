@@ -16,7 +16,7 @@ path-building candidates only. Missing anchors or an unsuccessful PKIX path
 use the existing untrusted-signer failure.
 
 The runtime provider uses refineid-core's
-[ETSI TS 119 612 parser](https://github.com/refineid/refineid-core/blob/main/crates/doc-sign/src/verification/trusted_list.rs).
+[ETSI TS 119 612 parser](https://github.com/refineid/core/tree/main/crates/doc-sign/src/verification/trusted_list).
 The core authenticates the European Commission List of Trusted Lists (LOTL)
 under its existing Commission list-signing bootstrap identities. Each national
 list is authenticated under the signer identities in the verified LOTL.
@@ -56,7 +56,7 @@ proxy can substitute a local destination.
 ## STPA
 
 This record applies the losses and hazards in the shared
-[STPA record](https://github.com/refineid/refineid-core/blob/main/doc/security/stpa-rapp.md)
+[STPA record](https://github.com/refineid/core/blob/main/Documentation/security/stpa-rapp.md)
 to the local timestamp and network controllers. It does not change RAPP.
 
 The timestamp client requests a response and receives nonce/digest binding,
