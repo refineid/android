@@ -184,18 +184,18 @@ mod tests {
             for &domain in domains {
                 let mut fields = BerEncoder::default();
                 fields
-                    .push_tlv(TAG_OID, ID_PACE_GM_256)
+                    .push_tlv(TAG_OID, &ID_PACE_GM_256)
                     .expect("the OID encodes");
                 fields
-                    .push_tlv(TAG_INTEGER, [PACE_VERSION])
+                    .push_tlv(TAG_INTEGER, &[PACE_VERSION])
                     .expect("the version encodes");
                 fields
-                    .push_tlv(TAG_INTEGER, [domain.parameter_id()])
+                    .push_tlv(TAG_INTEGER, &[domain.parameter_id()])
                     .expect("the parameter encodes");
-                entries.extend_from_slice(&tlv(TAG_SEQUENCE, fields.finish()).expect("PACEInfo"));
+                entries.extend_from_slice(&tlv(TAG_SEQUENCE, &fields.finish()).expect("PACEInfo"));
             }
             Self {
-                file: tlv(TAG_SET, entries).expect("the SET encodes"),
+                file: tlv(TAG_SET, &entries).expect("the SET encodes"),
                 refusals: VecDeque::new(),
                 can_status,
                 org_pin1_status,

@@ -111,9 +111,9 @@ fn mse_set_at<T: CardTransport>(
 ) -> Result<StatusWord, CardClassificationFailure> {
     let mut encoder = BerEncoder::with_capacity(ID_PACE_ECDH_GM_AES_CBC_CMAC_256.len());
     encoder
-        .push_tlv(TAG_MSE_MECHANISM, ID_PACE_ECDH_GM_AES_CBC_CMAC_256)
-        .and_then(|()| encoder.push_tlv(TAG_MSE_PASSWORD, [password_reference]))
-        .and_then(|()| encoder.push_tlv(TAG_MSE_DOMAIN, [suite.domain().parameter_id()]))
+        .push_tlv(TAG_MSE_MECHANISM, &ID_PACE_ECDH_GM_AES_CBC_CMAC_256)
+        .and_then(|()| encoder.push_tlv(TAG_MSE_PASSWORD, &[password_reference]))
+        .and_then(|()| encoder.push_tlv(TAG_MSE_DOMAIN, &[suite.domain().parameter_id()]))
         .map_err(|_encoding| CardClassificationFailure::Bridge)?;
     let command = MseSetAt {
         data: encoder.finish(),
@@ -970,18 +970,18 @@ mod tests {
 
     fn pace_info(oid: [u8; 10], domain: PaceDomain) -> Vec<u8> {
         let mut fields = BerEncoder::default();
-        fields.push_tlv(TAG_OID, oid).expect("the OID encodes");
+        fields.push_tlv(TAG_OID, &oid).expect("the OID encodes");
         fields
-            .push_tlv(TAG_INTEGER, [PACE_VERSION])
+            .push_tlv(TAG_INTEGER, &[PACE_VERSION])
             .expect("the version encodes");
         fields
-            .push_tlv(TAG_INTEGER, [domain.parameter_id()])
+            .push_tlv(TAG_INTEGER, &[domain.parameter_id()])
             .expect("the parameter encodes");
-        tlv(TAG_SEQUENCE, fields.finish()).expect("PACEInfo encodes")
+        tlv(TAG_SEQUENCE, &fields.finish()).expect("PACEInfo encodes")
     }
 
     fn card_access_file(infos: &[Vec<u8>]) -> Vec<u8> {
-        tlv(TAG_SET, infos.concat()).expect("the SET encodes")
+        tlv(TAG_SET, &infos.concat()).expect("the SET encodes")
     }
 
     /// The four entries the Idemia Cosmo X organization card lists

@@ -60,18 +60,18 @@ mod tests {
 
     fn certificate_with_not_before_tlv(not_before_tlv: &[u8]) -> Vec<u8> {
         let key = TestKey::rsa_2048();
-        let version = tlv(CONTEXT_0, tlv(INTEGER, [X509_VERSION_3]));
-        let serial = tlv(INTEGER, [SERIAL_NUMBER]);
+        let version = tlv(CONTEXT_0, &tlv(INTEGER, &[X509_VERSION_3]));
+        let serial = tlv(INTEGER, &[SERIAL_NUMBER]);
         let algorithm = key.algorithm_identifier();
         let issuer = name(DISTINGUISHED_NAME);
         let mut validity_body = not_before_tlv.to_vec();
         validity_body.extend_from_slice(&tlv(GENERALIZED_TIME, NOT_AFTER_GENERALIZED));
-        let validity = tlv(SEQUENCE, validity_body);
+        let validity = tlv(SEQUENCE, &validity_body);
         let subject = name(DISTINGUISHED_NAME);
         let spki = key.spki();
         let tbs = tlv(
             SEQUENCE,
-            [version, serial, algorithm, issuer, validity, subject, spki].concat(),
+            &[version, serial, algorithm, issuer, validity, subject, spki].concat(),
         );
         signed(&tbs, &key)
     }

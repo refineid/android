@@ -1318,17 +1318,17 @@ mod tests {
     ) -> CardAccessExchange {
         let mut fields = refineid_ber::BerEncoder::default();
         fields
-            .push_tlv(TAG_OID, ID_PACE_GM_256)
+            .push_tlv(TAG_OID, &ID_PACE_GM_256)
             .expect("the OID encodes");
         fields
-            .push_tlv(TAG_INTEGER, [PACE_VERSION])
+            .push_tlv(TAG_INTEGER, &[PACE_VERSION])
             .expect("the version encodes");
         fields
-            .push_tlv(TAG_INTEGER, [domain.parameter_id()])
+            .push_tlv(TAG_INTEGER, &[domain.parameter_id()])
             .expect("the parameter encodes");
-        let info = refineid_ber::tlv(TAG_SEQUENCE, fields.finish()).expect("PACEInfo encodes");
+        let info = refineid_ber::tlv(TAG_SEQUENCE, &fields.finish()).expect("PACEInfo encodes");
         CardAccessExchange {
-            file: refineid_ber::tlv(TAG_SET, info).expect("the SET encodes"),
+            file: refineid_ber::tlv(TAG_SET, &info).expect("the SET encodes"),
             can_status,
             org_pin1_status,
             blocks: Vec::new(),
@@ -1433,7 +1433,7 @@ mod tests {
                 .expect("the SET has a header"),
         ]
         .concat();
-        exchange.file = refineid_ber::tlv(TAG_SET, mixed).expect("the SET encodes");
+        exchange.file = refineid_ber::tlv(TAG_SET, &mixed).expect("the SET encodes");
         let (outcome, exchange) = contactless_connect(
             ContactlessSessionOwner::Nfc,
             ApduCardTransport::new(exchange),
