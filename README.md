@@ -1,9 +1,10 @@
 # RefineID for Android
 
-Native Android support for Finnish identity cards: in-app browser
-authentication on stock Android (with system-browser KeyChain integration as an
-AOSP platform goal; see [AOSP integration](#aosp-integration)), qualified PDF
-signing, and contactless NFC operation.
+Native Android support for Finnish FINEID (citizen and organizational) and
+Estonian eID (EstEID 2025) cards: in-app browser authentication on stock
+Android (with system-browser KeyChain integration as an AOSP platform goal;
+see [AOSP integration](#aosp-integration)), qualified PDF signing, and
+contactless NFC operation.
 
 ## Requirements
 
