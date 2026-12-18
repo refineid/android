@@ -46,6 +46,6 @@ and publishes with `--artifact-dir`. For a direct-distribution APK,
 `Scripts/build-release-apk.sh` builds `app-release-unsigned.apk` and signs it
 with the `website` key.
 
-See the [release engineering runbook](https://github.com/refineid/refineid-release/blob/main/releng/android-release-secrets.md)
+See the internal release engineering runbook (`releng/android-release-secrets.md`)
 for Secure Enclave setup, offline recovery backups, and voluntary annual Play
 upload-key rotation.

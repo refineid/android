@@ -81,9 +81,10 @@ ARTEMIS provides a native MCP server for AI IDEs (Antigravity, Codex, Claude Cod
 
 ## Tracking Issues
 
-Specific test suite implementations and test cases are tracked under the following GitHub issues:
+Specific test suite implementations and test cases are tracked under
+[#10](https://github.com/refineid/android/issues/10):
 
-- [#83](https://github.com/refineid/refineid-android/issues/83): In-App Browser & TLS Client Certificate Authentication Flows
-- [#84](https://github.com/refineid/refineid-android/issues/84): Qualified Document Signing (PAdES-LTA / ASiC-E) & Validation
-- [#85](https://github.com/refineid/refineid-android/issues/85): Card Management, PIN Change, and PUK Recovery
-- [#86](https://github.com/refineid/refineid-android/issues/86): RAPP Remote Authentication Pairing & Authorization
+- In-App Browser & TLS Client Certificate Authentication Flows
+- Qualified Document Signing (PAdES-LTA / ASiC-E) & Validation
+- Card Management, PIN Change, and PUK Recovery
+- RAPP Remote Authentication Pairing & Authorization
