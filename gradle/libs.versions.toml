@@ -2,7 +2,7 @@
 activity-compose = "1.13.0"
 agp = "9.5.3"
 compose-bom = "2026.12.00"
-detekt = "2.0.0-alpha.7"
+detekt = "2.0.0-alpha.8"
 jna = "5.19.1"
 json = "20260814"
 okhttp = "5.5.1"
