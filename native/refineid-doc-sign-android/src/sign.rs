@@ -381,7 +381,8 @@ impl From<SignErrorKind> for SignFailure {
             | SignErrorKind::DocumentNameLength
             | SignErrorKind::PackageInBatch
             | SignErrorKind::BelowArchivalLevel { .. }
-            | SignErrorKind::NoDocuments => Self::Document {
+            | SignErrorKind::NoDocuments
+            | SignErrorKind::InvalidSigningInput => Self::Document {
                 detail: error.to_string(),
             },
             SignErrorKind::Material {
@@ -1106,6 +1107,10 @@ pub(crate) mod tests {
         ));
         assert!(matches!(
             SignFailure::from(SignErrorKind::PackageInBatch),
+            SignFailure::Document { .. }
+        ));
+        assert!(matches!(
+            SignFailure::from(SignErrorKind::InvalidSigningInput),
             SignFailure::Document { .. }
         ));
         assert!(matches!(
