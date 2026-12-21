@@ -17,7 +17,7 @@ use std::sync::{Mutex, PoisonError};
 
 use refineid_doc_sign::verification::TrustAnchors;
 use refineid_doc_sign::verification::trusted_list::cache::{
-    AnchorSource, ListCache, Refresh, certificate_issuing_ders, prefetching_get, run_anchors,
+    AnchorSource, ListCache, Refresh, certificate_issuing_ders, run_anchors_with_prefetch,
     timestamping_ders,
 };
 use refineid_doc_sign::verification::trusted_list::{fetch_over_http, lotl_signers};
@@ -74,8 +74,15 @@ fn load_anchors(
     };
     let cache = ListCache::at(cache_directory.to_path_buf());
     let signers = lotl_signers();
-    let get = prefetching_get(&signers, fetch_over_http, &|_, _| {});
-    let run = run_anchors(Some(&cache), now, refresh, &signers, get, &mut |_| {});
+    let run = run_anchors_with_prefetch(
+        Some(&cache),
+        now,
+        refresh,
+        &signers,
+        &fetch_over_http,
+        &|_, _| {},
+        &mut |_| {},
+    );
     match run.source {
         AnchorSource::Lists { stale, .. } => {
             let expired = run

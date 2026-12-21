@@ -17,7 +17,7 @@
 
 use refineid_apdu::{CardTransport, StatusWord, TransportOutcome};
 use refineid_auth::{AuthError, Pin1, PinOps, PinSlot, UnvalidatedSecret, VerifyOutcome};
-use refineid_digest::{Sha256, Sha384, Sha512};
+use refineid_digest::{Sha256, Sha384, Sha512, UnvalidatedDigest};
 use refineid_sign::{SignError, SignOps, SignScheme};
 
 use crate::pin_status::{PinPreflightFailure, PinState, map_auth_error, probe_pin_preflight};
@@ -234,10 +234,15 @@ fn sha256_input(
 ) -> Result<Sha256, AuthenticationSignFailure> {
     match input {
         AuthenticationSigningInput::Message(message) => Ok(Sha256::of(message)),
-        AuthenticationSigningInput::Prehashed(digest) => digest
-            .try_into()
-            .map(Sha256::from_bytes)
-            .map_err(|_| AuthenticationSignFailure::Bridge),
+        AuthenticationSigningInput::Prehashed(digest) => {
+            let fixed: [u8; refineid_digest::SHA256_LEN] = digest
+                .try_into()
+                .map_err(|_| AuthenticationSignFailure::Bridge)?;
+            if UnvalidatedDigest::new(&fixed).is_degenerate() {
+                return Err(AuthenticationSignFailure::SigningRejected);
+            }
+            Ok(Sha256::from_bytes(fixed))
+        }
     }
 }
 
@@ -246,10 +251,15 @@ fn sha384_input(
 ) -> Result<Sha384, AuthenticationSignFailure> {
     match input {
         AuthenticationSigningInput::Message(message) => Ok(Sha384::of(message)),
-        AuthenticationSigningInput::Prehashed(digest) => digest
-            .try_into()
-            .map(Sha384::from_bytes)
-            .map_err(|_| AuthenticationSignFailure::Bridge),
+        AuthenticationSigningInput::Prehashed(digest) => {
+            let fixed: [u8; refineid_digest::SHA384_LEN] = digest
+                .try_into()
+                .map_err(|_| AuthenticationSignFailure::Bridge)?;
+            if UnvalidatedDigest::new(&fixed).is_degenerate() {
+                return Err(AuthenticationSignFailure::SigningRejected);
+            }
+            Ok(Sha384::from_bytes(fixed))
+        }
     }
 }
 
@@ -258,10 +268,15 @@ fn sha512_input(
 ) -> Result<Sha512, AuthenticationSignFailure> {
     match input {
         AuthenticationSigningInput::Message(message) => Ok(Sha512::of(message)),
-        AuthenticationSigningInput::Prehashed(digest) => digest
-            .try_into()
-            .map(Sha512::from_bytes)
-            .map_err(|_| AuthenticationSignFailure::Bridge),
+        AuthenticationSigningInput::Prehashed(digest) => {
+            let fixed: [u8; refineid_digest::SHA512_LEN] = digest
+                .try_into()
+                .map_err(|_| AuthenticationSignFailure::Bridge)?;
+            if UnvalidatedDigest::new(&fixed).is_degenerate() {
+                return Err(AuthenticationSignFailure::SigningRejected);
+            }
+            Ok(Sha512::from_bytes(fixed))
+        }
     }
 }
 
@@ -276,35 +291,35 @@ where
     match input {
         PreparedAuthenticationSigningInput::RsaPkcs1Sha256(digest) => transport
             .authentication_key(scheme)
-            .sign_prehashed_sha256_rsa(digest.into_bytes())
+            .sign_prehashed_sha256_rsa(digest)
             .map(|signature| signature.into_bytes()),
         PreparedAuthenticationSigningInput::RsaPssSha256(digest) => transport
             .authentication_key(scheme)
-            .sign_prehashed_sha256_rsa_pss(digest.into_bytes())
+            .sign_prehashed_sha256_rsa_pss(digest)
             .map(|signature| signature.into_bytes()),
         PreparedAuthenticationSigningInput::EcdsaP384Sha256(digest) => transport
             .authentication_key(scheme)
-            .sign_prehashed_sha256_ecdsa(digest.into_bytes())
+            .sign_prehashed_sha256_ecdsa(digest)
             .map(|signature| signature.into_bytes()),
         PreparedAuthenticationSigningInput::EcdsaP384Sha384(digest) => transport
             .authentication_key(scheme)
-            .sign_prehashed_sha384_ecdsa(digest.into_bytes())
+            .sign_prehashed_sha384_ecdsa(digest)
             .map(|signature| signature.into_bytes()),
         PreparedAuthenticationSigningInput::RsaPkcs1Sha384(digest) => transport
             .authentication_key(scheme)
-            .sign_prehashed_sha384_rsa(digest.into_bytes())
+            .sign_prehashed_sha384_rsa(digest)
             .map(|signature| signature.into_bytes()),
         PreparedAuthenticationSigningInput::RsaPssSha384(digest) => transport
             .authentication_key(scheme)
-            .sign_prehashed_sha384_rsa_pss(digest.into_bytes())
+            .sign_prehashed_sha384_rsa_pss(digest)
             .map(|signature| signature.into_bytes()),
         PreparedAuthenticationSigningInput::RsaPkcs1Sha512(digest) => transport
             .authentication_key(scheme)
-            .sign_prehashed_sha512_rsa(digest.into_bytes())
+            .sign_prehashed_sha512_rsa(digest)
             .map(|signature| signature.into_bytes()),
         PreparedAuthenticationSigningInput::RsaPssSha512(digest) => transport
             .authentication_key(scheme)
-            .sign_prehashed_sha512_rsa_pss(digest.into_bytes())
+            .sign_prehashed_sha512_rsa_pss(digest)
             .map(|signature| signature.into_bytes()),
     }
 }
@@ -349,6 +364,7 @@ fn map_sign_error<E>(error: SignError<E>) -> AuthenticationSignFailure {
         SignError::Status(_, _)
         | SignError::UnexpectedSignatureLength { .. }
         | SignError::MalformedSignature
+        | SignError::DegenerateDigest
         | SignError::UnsupportedKey { .. } => AuthenticationSignFailure::SigningRejected,
         SignError::Outcome(TransportOutcome::Response(_)) | SignError::Command(_) => {
             AuthenticationSignFailure::Bridge
@@ -820,12 +836,36 @@ mod tests {
     }
 
     #[test]
-    fn unsupported_key_maps_to_signing_rejected() {
+    fn degenerate_prehashed_input_never_touches_the_card() {
+        let mut transport = ScriptedTransport::new(Vec::new(), StatusWord::Success);
+        let degenerate = [0_u8; SHA256_LEN];
+
+        let result = authenticate_and_sign(
+            &mut transport,
+            AuthenticationSigningAlgorithm::EcdsaP384Sha256,
+            SYNTHETIC_PIN.to_vec(),
+            AuthenticationSigningInput::Prehashed(&degenerate),
+        );
+
+        assert!(matches!(
+            result,
+            Err(AuthenticationSignFailure::SigningRejected)
+        ));
+        assert_eq!(transport.public_calls, 0);
+        assert_eq!(transport.credential_calls, 0);
+    }
+
+    #[test]
+    fn unsupported_key_and_degenerate_digest_map_to_signing_rejected() {
         assert_eq!(
             super::map_sign_error::<&str>(refineid_sign::SignError::UnsupportedKey {
                 scheme: refineid_sign::SignScheme::Estonian,
                 key: refineid_sign::KeyRef::Sign,
             }),
+            AuthenticationSignFailure::SigningRejected
+        );
+        assert_eq!(
+            super::map_sign_error::<&str>(refineid_sign::SignError::DegenerateDigest),
             AuthenticationSignFailure::SigningRejected
         );
     }

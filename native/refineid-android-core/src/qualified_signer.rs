@@ -20,7 +20,7 @@ use refineid_apdu::{CardTransport, TransportOutcome};
 use refineid_auth::{
     AuthError, Pin2, PinReferenceScheme, PinSlot, UnvalidatedSecret, VerifyOutcome,
 };
-use refineid_digest::Sha384;
+use refineid_digest::{SHA384_LEN, Sha384, UnvalidatedDigest};
 use refineid_pkcs15::{Pkcs15Error, Pkcs15Ops};
 use refineid_sign::{QualifiedUnlockError, SignError, SignOps, SignScheme, SigningKey};
 
@@ -166,8 +166,8 @@ pub(crate) fn qualified_sign<T>(
 where
     T: QualifiedCertificateSource,
 {
-    let digest = prepared_qualified_digest(input)?;
     let pin_input = UnvalidatedSecret::from_owned_bytes(pin_bytes);
+    let digest = prepared_qualified_digest(input)?;
     let pin = Pin2::reconstruct(pin_input).map_err(|_| QualifiedSignFailure::InvalidPin)?;
     let preflight = probe_pin_preflight(transport, PinSlot::Pin2).map_err(map_preflight_failure)?;
     let defer_pin2_floor_to_alternate_aid = preflight.scheme == PinReferenceScheme::Estonian
@@ -241,10 +241,15 @@ pub(crate) fn prepared_qualified_digest(
             }
             Ok(Sha384::of(content))
         }
-        QualifiedSigningInput::Prehashed(digest_bytes) => digest_bytes
-            .try_into()
-            .map(Sha384::from_bytes)
-            .map_err(|_| QualifiedSignFailure::Bridge),
+        QualifiedSigningInput::Prehashed(digest_bytes) => {
+            let fixed: [u8; SHA384_LEN] = digest_bytes
+                .try_into()
+                .map_err(|_| QualifiedSignFailure::Bridge)?;
+            if UnvalidatedDigest::new(&fixed).is_degenerate() {
+                return Err(QualifiedSignFailure::SigningRejected);
+            }
+            Ok(Sha384::from_bytes(fixed))
+        }
     }
 }
 
@@ -256,10 +261,10 @@ pub(crate) fn sign_with_qualified_key<T: CardTransport>(
 ) -> Result<QualifiedSignature, QualifiedSignFailure> {
     let bytes = match algorithm {
         QualifiedSigningAlgorithm::RsaPkcs1Sha384 => key
-            .sign_prehashed_sha384_rsa(digest.into_bytes())
+            .sign_prehashed_sha384_rsa(digest)
             .map(|signature| signature.into_bytes()),
         QualifiedSigningAlgorithm::EcdsaP384Sha384 => key
-            .sign_prehashed_sha384_ecdsa(digest.into_bytes())
+            .sign_prehashed_sha384_ecdsa(digest)
             .map(|signature| signature.into_bytes()),
     }
     .map_err(map_sign_error)?;
@@ -293,7 +298,6 @@ fn map_unlock_error<E>(error: QualifiedUnlockError<E>) -> QualifiedSignFailure {
         }
         QualifiedUnlockError::Verify(error) => map_preflight_failure(map_auth_error(error)),
         QualifiedUnlockError::Directory(error) => map_directory_error(error),
-        QualifiedUnlockError::UnsupportedScheme(_) => QualifiedSignFailure::SigningRejected,
     }
 }
 
@@ -358,6 +362,7 @@ fn map_sign_error<E>(error: SignError<E>) -> QualifiedSignFailure {
         SignError::Status(_, _)
         | SignError::UnexpectedSignatureLength { .. }
         | SignError::MalformedSignature
+        | SignError::DegenerateDigest
         | SignError::UnsupportedKey { .. } => QualifiedSignFailure::SigningRejected,
         SignError::Outcome(TransportOutcome::Response(_)) | SignError::Command(_) => {
             QualifiedSignFailure::Bridge
@@ -871,18 +876,26 @@ mod tests {
         ));
         assert_eq!(bad_digest.public_calls, 0);
         assert_eq!(bad_digest.credential_calls, 0);
+
+        let mut degenerate = success_script(CardKeyProfile::EcdsaP384, ECDSA_P384_SIG_BYTES);
+        let degenerate_digest = [0_u8; refineid_digest::SHA384_LEN];
+        let degenerate_result = qualified_sign(
+            &mut degenerate,
+            QualifiedSigningAlgorithm::EcdsaP384Sha384,
+            SYNTHETIC_PIN2.to_vec(),
+            QualifiedSigningInput::Prehashed(&degenerate_digest),
+            SYNTHETIC_CERTIFICATE,
+        );
+        assert!(matches!(
+            degenerate_result,
+            Err(QualifiedSignFailure::SigningRejected)
+        ));
+        assert_eq!(degenerate.public_calls, 0);
+        assert_eq!(degenerate.credential_calls, 0);
     }
 
     #[test]
-    fn unsupported_scheme_and_key_map_to_signing_rejected() {
-        assert_eq!(
-            super::map_unlock_error::<&str>(
-                refineid_sign::QualifiedUnlockError::UnsupportedScheme(
-                    refineid_sign::SignScheme::Estonian
-                )
-            ),
-            QualifiedSignFailure::SigningRejected
-        );
+    fn unlock_and_sign_errors_map_to_expected_failures() {
         assert_eq!(
             super::map_unlock_error::<&str>(
                 refineid_sign::QualifiedUnlockError::Pin2ChangeRequired
@@ -900,6 +913,10 @@ mod tests {
                 scheme: refineid_sign::SignScheme::Estonian,
                 key: refineid_sign::KeyRef::Sign,
             }),
+            QualifiedSignFailure::SigningRejected
+        );
+        assert_eq!(
+            super::map_sign_error::<&str>(refineid_sign::SignError::DegenerateDigest),
             QualifiedSignFailure::SigningRejected
         );
     }
