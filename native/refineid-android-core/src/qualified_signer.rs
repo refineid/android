@@ -20,6 +20,7 @@ use refineid_apdu::{CardTransport, TransportOutcome};
 use refineid_auth::{
     AuthError, Pin2, PinReferenceScheme, PinSlot, UnvalidatedSecret, VerifyOutcome,
 };
+use refineid_cms::x509::OwnedCert;
 use refineid_digest::{SHA384_LEN, Sha384, UnvalidatedDigest};
 use refineid_pkcs15::{Pkcs15Error, Pkcs15Ops};
 use refineid_sign::{QualifiedUnlockError, SignError, SignOps, SignScheme, SigningKey};
@@ -159,14 +160,13 @@ impl QualifiedCertificateSource for DispatchTransport<'_, '_, '_> {
 pub(crate) fn qualified_sign<T>(
     transport: &mut T,
     algorithm: QualifiedSigningAlgorithm,
-    pin_bytes: Vec<u8>,
+    pin_input: UnvalidatedSecret,
     input: QualifiedSigningInput<'_>,
-    expected_certificate: &[u8],
+    expected_certificate: &OwnedCert,
 ) -> Result<QualifiedSignature, QualifiedSignFailure>
 where
     T: QualifiedCertificateSource,
 {
-    let pin_input = UnvalidatedSecret::from_owned_bytes(pin_bytes);
     let digest = prepared_qualified_digest(input)?;
     let pin = Pin2::reconstruct(pin_input).map_err(|_| QualifiedSignFailure::InvalidPin)?;
     let preflight = probe_pin_preflight(transport, PinSlot::Pin2).map_err(map_preflight_failure)?;
@@ -185,7 +185,7 @@ where
     if !preflight.retry_floor_permits && discovered.application_aid.is_none() {
         return Err(QualifiedSignFailure::SafetyRefused);
     }
-    if discovered.certificate.der().as_bytes() != expected_certificate {
+    if discovered.certificate.certificate() != expected_certificate {
         return Err(QualifiedSignFailure::CertificateMismatch);
     }
     if !algorithm.accepts_profile(discovered.certificate.profile()) {
@@ -389,31 +389,79 @@ mod tests {
         MAXIMUM_QUALIFIED_SIGNING_CONTENT_LENGTH, QualifiedCertificateSource, QualifiedSignFailure,
         QualifiedSigningAlgorithm, QualifiedSigningInput, qualified_sign,
     };
-    use crate::card_certificate::{
-        CardCertificate, CardKeyProfile, CertificateDer, CertificateReadFailure,
-    };
+    use crate::card_certificate::test_certs::{synthetic_card_certificate, synthetic_owned_cert};
+    use crate::card_certificate::{CardCertificate, CardKeyProfile, CertificateReadFailure};
 
     const SAFE_RETRIES: u8 = 2;
     const LOW_RETRIES: u8 = 1;
     const NO_RETRIES: u8 = 0;
     const PUBLIC_PREFLIGHT_CALLS: usize = 2;
-    /// The preflight's two probes and the probe of the VERIFY primitive's floor.
-    const PUBLIC_CALLS_BEFORE_PIN2: usize = 3;
-    /// Those three probes, MSE:SET, PSO:HASH and PSO:CDS.
-    const FULL_RSA_PUBLIC_CALLS: usize = 6;
-    const PSO_HASH_PUBLIC_COMMAND_INDEX: usize = 4;
-    /// The preflight's three probes, SELECT MF, SELECT DF.ESIGN and the floor's
-    /// PIN2 probe inside DF.ESIGN precede the PIN2.
-    const ORGANIZATION_PIN2_AFTER_PUBLIC_CALLS: usize = 6;
+    /// The preflight's two probes, the VERIFY primitive's floor probe, and two
+    /// GET DATA PIN-container reads for the core activation gate.
+    const PUBLIC_CALLS_BEFORE_PIN2: usize = 5;
+    /// Those five probes, MSE:SET, PSO:HASH and PSO:CDS.
+    const FULL_RSA_PUBLIC_CALLS: usize = 8;
+    const PSO_HASH_PUBLIC_COMMAND_INDEX: usize = 6;
+    /// The preflight's three probes, SELECT MF, SELECT DF.ESIGN, the floor's
+    /// PIN2 probe inside DF.ESIGN, and the activation gate's PIN1 probe
+    /// precede PIN2.
+    const ORGANIZATION_PIN2_AFTER_PUBLIC_CALLS: usize = 7;
     const VERIFY_INSTRUCTION: u8 = 0x20;
+    /// Odd GET DATA instruction byte (ISO 7816-4:2020 section 11.4.2;
+    /// FINEID S1 v4.2 section 3.15.2 Table 16).
+    const GET_DATA_INS: u8 = 0xCB;
     const INSTRUCTION_OFFSET: usize = 1;
     const REFERENCE_OFFSET: usize = 3;
+    /// High byte of the PIN changed tag (`DF 2F`, FINEID S1 v4.2 section 3.15.3).
+    const PIN_CHANGED_TAG_HIGH: u8 = 0xDF;
+    /// Low byte of the PIN changed tag (`DF 2F`, FINEID S1 v4.2 section 3.15.3).
+    const PIN_CHANGED_TAG_LOW: u8 = 0x2F;
+    /// Value length of the PIN changed tag (FINEID S1 v4.2 section 3.15.3).
+    const PIN_CHANGED_LEN: u8 = 0x01;
+    /// Changed-flag value of a PIN never changed since manufacture (FINEID S1
+    /// v4.2 section 3.15.3).
+    const PIN_CHANGED_FLAG_UNCHANGED: u8 = 0x00;
+    /// Changed-flag value of a PIN already changed since manufacture (FINEID S1
+    /// v4.2 section 3.15.3).
+    const PIN_CHANGED_FLAG_CHANGED: u8 = 0x01;
+    const CHANGED_PIN_CONTAINER: [u8; 4] = [
+        PIN_CHANGED_TAG_HIGH,
+        PIN_CHANGED_TAG_LOW,
+        PIN_CHANGED_LEN,
+        PIN_CHANGED_FLAG_CHANGED,
+    ];
+    const UNCHANGED_PIN_CONTAINER: [u8; 4] = [
+        PIN_CHANGED_TAG_HIGH,
+        PIN_CHANGED_TAG_LOW,
+        PIN_CHANGED_LEN,
+        PIN_CHANGED_FLAG_UNCHANGED,
+    ];
     const SYNTHETIC_PIN2: &[u8] = b"135790";
     const SYNTHETIC_CONTENT: &[u8] = b"qualified signed attributes";
-    const SYNTHETIC_CERTIFICATE: &[u8] = b"typed synthetic certificate";
-    const DIFFERENT_CERTIFICATE: &[u8] = b"different synthetic certificate";
+    const SYNTHETIC_CERT_SERIAL: u8 = 1;
+    const DIFFERENT_CERT_SERIAL: u8 = 2;
     const SIGNATURE_FILL: u8 = 0xA5;
     const SINGLE_EXCESS_BYTE_COUNT: usize = 1;
+
+    fn synthetic_pin2() -> refineid_auth::UnvalidatedSecret {
+        refineid_auth::UnvalidatedSecret::from_owned_bytes(SYNTHETIC_PIN2.to_vec())
+    }
+
+    fn expected_cert(profile: CardKeyProfile) -> refineid_cms::x509::OwnedCert {
+        synthetic_owned_cert(profile, SYNTHETIC_CERT_SERIAL)
+    }
+
+    fn different_cert(profile: CardKeyProfile) -> refineid_cms::x509::OwnedCert {
+        synthetic_owned_cert(profile, DIFFERENT_CERT_SERIAL)
+    }
+
+    fn changed_container() -> TransportOutcome {
+        response(StatusWord::Success, CHANGED_PIN_CONTAINER.to_vec())
+    }
+
+    fn unchanged_container() -> TransportOutcome {
+        response(StatusWord::Success, UNCHANGED_PIN_CONTAINER.to_vec())
+    }
 
     struct ScriptedTransport {
         public_responses: VecDeque<TransportOutcome>,
@@ -444,9 +492,9 @@ mod tests {
                 credential_calls: 0,
                 credentials: Vec::new(),
                 certificate_reads: 0,
-                certificate: Some(Ok(CardCertificate::new(
+                certificate: Some(Ok(synthetic_card_certificate(
                     profile,
-                    CertificateDer::from_validated(SYNTHETIC_CERTIFICATE.to_vec()),
+                    SYNTHETIC_CERT_SERIAL,
                 ))),
                 discovered_key_reference: None,
                 discovered_aid: None,
@@ -533,6 +581,8 @@ mod tests {
                 safe.clone(),
                 safe.clone(),
                 safe,
+                changed_container(),
+                changed_container(),
                 response(StatusWord::Success, Vec::new()),
                 response(StatusWord::Success, Vec::new()),
                 response(StatusWord::Success, vec![SIGNATURE_FILL; signature_length]),
@@ -545,13 +595,14 @@ mod tests {
     #[test]
     fn one_submission_matches_the_certificate_then_signs_once() {
         let mut transport = success_script(CardKeyProfile::Rsa3072, RSA_3072_SIG_BYTES);
+        let expected = expected_cert(CardKeyProfile::Rsa3072);
 
         let result = qualified_sign(
             &mut transport,
             QualifiedSigningAlgorithm::RsaPkcs1Sha384,
-            SYNTHETIC_PIN2.to_vec(),
+            synthetic_pin2(),
             QualifiedSigningInput::Message(SYNTHETIC_CONTENT),
-            SYNTHETIC_CERTIFICATE,
+            &expected,
         )
         .expect("scripted qualified signature succeeds");
 
@@ -568,6 +619,7 @@ mod tests {
     fn an_organization_card_enters_esign_before_pin2_and_signs_inline() {
         let safe = response(status(SAFE_RETRIES), Vec::new());
         let ok = response(StatusWord::Success, Vec::new());
+        let expected = expected_cert(CardKeyProfile::Rsa3072);
         let mut transport = ScriptedTransport::new(
             vec![
                 // The citizen PIN1 reference is absent on an organization
@@ -577,7 +629,9 @@ mod tests {
                 safe.clone(),
                 ok.clone(),
                 ok.clone(),
-                // The floor's PIN2 probe answers inside DF.ESIGN.
+                // The floor's PIN2 probe answers inside DF.ESIGN, then the
+                // core activation gate confirms PIN1 is configured.
+                safe.clone(),
                 safe,
                 ok,
                 response(
@@ -592,9 +646,9 @@ mod tests {
         let result = qualified_sign(
             &mut transport,
             QualifiedSigningAlgorithm::RsaPkcs1Sha384,
-            SYNTHETIC_PIN2.to_vec(),
+            synthetic_pin2(),
             QualifiedSigningInput::Message(SYNTHETIC_CONTENT),
-            SYNTHETIC_CERTIFICATE,
+            &expected,
         )
         .expect("scripted organization qualified signature succeeds");
 
@@ -613,12 +667,13 @@ mod tests {
                 SelectFile::INS,
                 SelectFile::INS,
                 VERIFY_INS,
+                VERIFY_INS,
                 MSE_INS,
                 PSO_INS
             ]
             .map(Some)
             .to_vec(),
-            "probes, SELECT MF, SELECT DF.ESIGN, floor probe, MSE:Set, one inline PSO:CDS"
+            "probes, SELECT MF, SELECT DF.ESIGN, floor probe, activation gate PIN1 probe, MSE:Set, one inline PSO:CDS"
         );
         // PIN2 goes out only after both SELECTs, under the organization
         // reference.
@@ -642,14 +697,15 @@ mod tests {
     #[test]
     fn prehashed_submission_signs_exact_digest() {
         let mut transport = success_script(CardKeyProfile::EcdsaP384, ECDSA_P384_SIG_BYTES);
+        let expected = expected_cert(CardKeyProfile::EcdsaP384);
         let digest = Sha384::of(SYNTHETIC_CONTENT).into_bytes();
 
         let result = qualified_sign(
             &mut transport,
             QualifiedSigningAlgorithm::EcdsaP384Sha384,
-            SYNTHETIC_PIN2.to_vec(),
+            synthetic_pin2(),
             QualifiedSigningInput::Prehashed(&digest),
-            SYNTHETIC_CERTIFICATE,
+            &expected,
         )
         .expect("scripted prehashed signature succeeds");
 
@@ -673,13 +729,14 @@ mod tests {
             ),
         ] {
             let mut transport = success_script(profile, signature_length);
+            let expected = expected_cert(profile);
 
             let result = qualified_sign(
                 &mut transport,
                 algorithm,
-                SYNTHETIC_PIN2.to_vec(),
+                synthetic_pin2(),
                 QualifiedSigningInput::Message(SYNTHETIC_CONTENT),
-                SYNTHETIC_CERTIFICATE,
+                &expected,
             )
             .expect("scripted profile succeeds");
 
@@ -692,6 +749,7 @@ mod tests {
     #[test]
     fn the_retry_floor_refuses_before_certificate_or_credential_access() {
         let low = response(status(LOW_RETRIES), Vec::new());
+        let expected = expected_cert(CardKeyProfile::Rsa3072);
         let mut transport = ScriptedTransport::new(
             vec![low.clone(), low],
             StatusWord::Success,
@@ -701,9 +759,9 @@ mod tests {
         let result = qualified_sign(
             &mut transport,
             QualifiedSigningAlgorithm::RsaPkcs1Sha384,
-            SYNTHETIC_PIN2.to_vec(),
+            synthetic_pin2(),
             QualifiedSigningInput::Message(SYNTHETIC_CONTENT),
-            SYNTHETIC_CERTIFICATE,
+            &expected,
         );
 
         assert!(matches!(result, Err(QualifiedSignFailure::SafetyRefused)));
@@ -713,11 +771,18 @@ mod tests {
 
     #[test]
     fn a_blocked_pin2_reaches_the_card_and_its_answer_reports_blocked() {
+        let expected = expected_cert(CardKeyProfile::Rsa3072);
         for blocked in [StatusWord::AuthenticationBlocked, status(NO_RETRIES)] {
             let safe = response(status(SAFE_RETRIES), Vec::new());
             let probe = response(blocked, Vec::new());
             let mut transport = ScriptedTransport::new(
-                vec![safe, probe.clone(), probe],
+                vec![
+                    safe,
+                    probe.clone(),
+                    probe,
+                    changed_container(),
+                    changed_container(),
+                ],
                 blocked,
                 CardKeyProfile::Rsa3072,
             );
@@ -725,9 +790,9 @@ mod tests {
             let result = qualified_sign(
                 &mut transport,
                 QualifiedSigningAlgorithm::RsaPkcs1Sha384,
-                SYNTHETIC_PIN2.to_vec(),
+                synthetic_pin2(),
                 QualifiedSigningInput::Message(SYNTHETIC_CONTENT),
-                SYNTHETIC_CERTIFICATE,
+                &expected,
             );
 
             assert!(matches!(result, Err(QualifiedSignFailure::PinLocked)));
@@ -738,6 +803,7 @@ mod tests {
 
     #[test]
     fn a_counter_that_falls_below_the_floor_after_the_preflight_is_refused_as_a_safety_refusal() {
+        let expected = expected_cert(CardKeyProfile::Rsa3072);
         for last_probe in [status(LOW_RETRIES), StatusWord::AuthenticationFailed] {
             let safe = response(status(SAFE_RETRIES), Vec::new());
             let mut transport = ScriptedTransport::new(
@@ -749,9 +815,9 @@ mod tests {
             let result = qualified_sign(
                 &mut transport,
                 QualifiedSigningAlgorithm::RsaPkcs1Sha384,
-                SYNTHETIC_PIN2.to_vec(),
+                synthetic_pin2(),
                 QualifiedSigningInput::Message(SYNTHETIC_CONTENT),
-                SYNTHETIC_CERTIFICATE,
+                &expected,
             );
 
             assert!(matches!(result, Err(QualifiedSignFailure::SafetyRefused)));
@@ -762,13 +828,14 @@ mod tests {
     #[test]
     fn a_certificate_mismatch_refuses_before_pin2_is_sent() {
         let mut transport = success_script(CardKeyProfile::Rsa3072, RSA_3072_SIG_BYTES);
+        let different = different_cert(CardKeyProfile::Rsa3072);
 
         let result = qualified_sign(
             &mut transport,
             QualifiedSigningAlgorithm::RsaPkcs1Sha384,
-            SYNTHETIC_PIN2.to_vec(),
+            synthetic_pin2(),
             QualifiedSigningInput::Message(SYNTHETIC_CONTENT),
-            DIFFERENT_CERTIFICATE,
+            &different,
         );
 
         assert!(matches!(
@@ -783,13 +850,14 @@ mod tests {
     #[test]
     fn a_profile_mismatch_refuses_before_pin2_is_sent() {
         let mut transport = success_script(CardKeyProfile::EcdsaP384, ECDSA_P384_SIG_BYTES);
+        let expected = expected_cert(CardKeyProfile::EcdsaP384);
 
         let result = qualified_sign(
             &mut transport,
             QualifiedSigningAlgorithm::RsaPkcs1Sha384,
-            SYNTHETIC_PIN2.to_vec(),
+            synthetic_pin2(),
             QualifiedSigningInput::Message(SYNTHETIC_CONTENT),
-            SYNTHETIC_CERTIFICATE,
+            &expected,
         );
 
         assert!(matches!(
@@ -802,8 +870,15 @@ mod tests {
     #[test]
     fn a_wrong_pin2_stops_before_mse_and_is_never_replayed() {
         let safe = response(status(SAFE_RETRIES), Vec::new());
+        let expected = expected_cert(CardKeyProfile::Rsa3072);
         let mut transport = ScriptedTransport::new(
-            vec![safe.clone(), safe.clone(), safe],
+            vec![
+                safe.clone(),
+                safe.clone(),
+                safe,
+                changed_container(),
+                changed_container(),
+            ],
             status(LOW_RETRIES),
             CardKeyProfile::Rsa3072,
         );
@@ -811,9 +886,9 @@ mod tests {
         let result = qualified_sign(
             &mut transport,
             QualifiedSigningAlgorithm::RsaPkcs1Sha384,
-            SYNTHETIC_PIN2.to_vec(),
+            synthetic_pin2(),
             QualifiedSigningInput::Message(SYNTHETIC_CONTENT),
-            SYNTHETIC_CERTIFICATE,
+            &expected,
         );
 
         assert!(matches!(
@@ -828,13 +903,16 @@ mod tests {
 
     #[test]
     fn invalid_pin_or_overlong_content_never_touches_the_card() {
+        let rsa_expected = expected_cert(CardKeyProfile::Rsa3072);
+        let ec_expected = expected_cert(CardKeyProfile::EcdsaP384);
+
         let mut invalid_pin = success_script(CardKeyProfile::Rsa3072, RSA_3072_SIG_BYTES);
         let invalid_pin_result = qualified_sign(
             &mut invalid_pin,
             QualifiedSigningAlgorithm::RsaPkcs1Sha384,
-            Vec::new(),
+            refineid_auth::UnvalidatedSecret::from_owned_bytes(Vec::new()),
             QualifiedSigningInput::Message(SYNTHETIC_CONTENT),
-            SYNTHETIC_CERTIFICATE,
+            &rsa_expected,
         );
         assert!(matches!(
             invalid_pin_result,
@@ -851,9 +929,9 @@ mod tests {
         let oversized_result = qualified_sign(
             &mut oversized,
             QualifiedSigningAlgorithm::RsaPkcs1Sha384,
-            SYNTHETIC_PIN2.to_vec(),
+            synthetic_pin2(),
             QualifiedSigningInput::Message(&content),
-            SYNTHETIC_CERTIFICATE,
+            &rsa_expected,
         );
         assert!(matches!(
             oversized_result,
@@ -866,9 +944,9 @@ mod tests {
         let bad_digest_result = qualified_sign(
             &mut bad_digest,
             QualifiedSigningAlgorithm::RsaPkcs1Sha384,
-            SYNTHETIC_PIN2.to_vec(),
+            synthetic_pin2(),
             QualifiedSigningInput::Prehashed(b"short"),
-            SYNTHETIC_CERTIFICATE,
+            &rsa_expected,
         );
         assert!(matches!(
             bad_digest_result,
@@ -882,9 +960,9 @@ mod tests {
         let degenerate_result = qualified_sign(
             &mut degenerate,
             QualifiedSigningAlgorithm::EcdsaP384Sha384,
-            SYNTHETIC_PIN2.to_vec(),
+            synthetic_pin2(),
             QualifiedSigningInput::Prehashed(&degenerate_digest),
-            SYNTHETIC_CERTIFICATE,
+            &ec_expected,
         );
         assert!(matches!(
             degenerate_result,
@@ -909,6 +987,24 @@ mod tests {
             QualifiedSignFailure::Pin2ChangeRequired
         );
         assert_eq!(
+            super::map_unlock_error::<&str>(refineid_sign::QualifiedUnlockError::Verify(
+                refineid_auth::AuthError::ActivationChannelRefused
+            )),
+            QualifiedSignFailure::Transport
+        );
+        assert_eq!(
+            super::map_unlock_error::<&str>(refineid_sign::QualifiedUnlockError::Verify(
+                refineid_auth::AuthError::ActivationRequired(PinSlot::Pin1)
+            )),
+            QualifiedSignFailure::Bridge
+        );
+        assert_eq!(
+            super::map_unlock_error::<&str>(refineid_sign::QualifiedUnlockError::Verify(
+                refineid_auth::AuthError::ActivationUnconfirmed
+            )),
+            QualifiedSignFailure::Bridge
+        );
+        assert_eq!(
             super::map_sign_error::<&str>(refineid_sign::SignError::UnsupportedKey {
                 scheme: refineid_sign::SignScheme::Estonian,
                 key: refineid_sign::KeyRef::Sign,
@@ -922,17 +1018,67 @@ mod tests {
     }
 
     #[test]
+    fn activation_gate_refusals_stop_before_sending_pin2() {
+        let safe = response(status(SAFE_RETRIES), Vec::new());
+        let expected = expected_cert(CardKeyProfile::Rsa3072);
+
+        let mut unactivated = ScriptedTransport::new(
+            vec![
+                safe.clone(),
+                safe.clone(),
+                safe.clone(),
+                unchanged_container(),
+            ],
+            StatusWord::Success,
+            CardKeyProfile::Rsa3072,
+        );
+        assert!(matches!(
+            qualified_sign(
+                &mut unactivated,
+                QualifiedSigningAlgorithm::RsaPkcs1Sha384,
+                synthetic_pin2(),
+                QualifiedSigningInput::Message(SYNTHETIC_CONTENT),
+                &expected,
+            ),
+            Err(QualifiedSignFailure::Bridge)
+        ));
+        assert_eq!(unactivated.credential_calls, 0);
+        assert_eq!(
+            unactivated
+                .public_commands
+                .last()
+                .and_then(|cmd| cmd.get(INSTRUCTION_OFFSET))
+                .copied(),
+            Some(GET_DATA_INS)
+        );
+
+        let mut refused_channel = ScriptedTransport::new(
+            vec![
+                safe.clone(),
+                safe.clone(),
+                safe,
+                response(StatusWord::SecurityNotSatisfied, Vec::new()),
+            ],
+            StatusWord::Success,
+            CardKeyProfile::Rsa3072,
+        );
+        assert!(matches!(
+            qualified_sign(
+                &mut refused_channel,
+                QualifiedSigningAlgorithm::RsaPkcs1Sha384,
+                synthetic_pin2(),
+                QualifiedSigningInput::Message(SYNTHETIC_CONTENT),
+                &expected,
+            ),
+            Err(QualifiedSignFailure::Transport)
+        ));
+        assert_eq!(refused_channel.credential_calls, 0);
+    }
+
+    #[test]
     fn estonian_unchanged_pin2_refuses_before_sending_pin2() {
-        const TAG_PIN_CHANGED_HI: u8 = 0xDF;
-        const TAG_PIN_CHANGED_LO: u8 = 0x2F;
-        const PIN_CHANGED_LEN: u8 = 0x01;
-        const PIN_UNCHANGED: u8 = 0x00;
-        let unchanged_tlv = vec![
-            TAG_PIN_CHANGED_HI,
-            TAG_PIN_CHANGED_LO,
-            PIN_CHANGED_LEN,
-            PIN_UNCHANGED,
-        ];
+        let expected = expected_cert(CardKeyProfile::EcdsaP384);
+        let unchanged_tlv = UNCHANGED_PIN_CONTAINER.to_vec();
         let mut transport = ScriptedTransport::new(
             vec![
                 // Scheme resolution: Citizen 6A88, Organizational 6A88, Estonian 63C2
@@ -952,9 +1098,9 @@ mod tests {
         let result = qualified_sign(
             &mut transport,
             QualifiedSigningAlgorithm::EcdsaP384Sha384,
-            SYNTHETIC_PIN2.to_vec(),
+            synthetic_pin2(),
             QualifiedSigningInput::Message(SYNTHETIC_CONTENT),
-            SYNTHETIC_CERTIFICATE,
+            &expected,
         );
 
         assert!(matches!(
@@ -1012,12 +1158,8 @@ mod tests {
             0x01, 0x00,
         ];
         const QSCD_SELECT_INDEX: usize = 4;
-        const TAG_PIN_CHANGED_HI: u8 = 0xDF;
-        const TAG_PIN_CHANGED_LO: u8 = 0x2F;
-        const PIN_CHANGED_LEN: u8 = 0x01;
-        const PIN_UNCHANGED: u8 = 0x00;
-        const PIN_CHANGED: u8 = 0x01;
         assert_ne!(QSCD_AID, refineid_pkcs15::PKCS15_AID);
+        let expected = expected_cert(CardKeyProfile::EcdsaP384);
 
         // 1. Unchanged PIN 2 in alternate QSCD AID refuses before VERIFY and restores PKCS15_AID.
         let mut unchanged_transport = ScriptedTransport::new(
@@ -1032,15 +1174,7 @@ mod tests {
                 response(StatusWord::Success, Vec::new()),
                 // Inside QSCD_AID: PIN 2 retry floor probe (63C2) + GET DATA DF 2F (unchanged)
                 response(status(SAFE_RETRIES), Vec::new()),
-                response(
-                    StatusWord::Success,
-                    vec![
-                        TAG_PIN_CHANGED_HI,
-                        TAG_PIN_CHANGED_LO,
-                        PIN_CHANGED_LEN,
-                        PIN_UNCHANGED,
-                    ],
-                ),
+                unchanged_container(),
                 // Restore PKCS15_AID -> 9000
                 response(StatusWord::Success, Vec::new()),
             ],
@@ -1053,9 +1187,9 @@ mod tests {
         let unchanged_result = qualified_sign(
             &mut unchanged_transport,
             QualifiedSigningAlgorithm::EcdsaP384Sha384,
-            SYNTHETIC_PIN2.to_vec(),
+            synthetic_pin2(),
             QualifiedSigningInput::Message(SYNTHETIC_CONTENT),
-            SYNTHETIC_CERTIFICATE,
+            &expected,
         );
         assert!(matches!(
             unchanged_result,
@@ -1083,15 +1217,7 @@ mod tests {
                 response(StatusWord::Success, Vec::new()),
                 // PIN 2 floor probe + GET DATA DF 2F (changed = 01)
                 response(status(SAFE_RETRIES), Vec::new()),
-                response(
-                    StatusWord::Success,
-                    vec![
-                        TAG_PIN_CHANGED_HI,
-                        TAG_PIN_CHANGED_LO,
-                        PIN_CHANGED_LEN,
-                        PIN_CHANGED,
-                    ],
-                ),
+                changed_container(),
                 // MSE:Set + PSO:HASH + PSO:CDS
                 response(StatusWord::Success, Vec::new()),
                 response(StatusWord::Success, Vec::new()),
@@ -1111,9 +1237,9 @@ mod tests {
         let signature = qualified_sign(
             &mut changed_transport,
             QualifiedSigningAlgorithm::EcdsaP384Sha384,
-            SYNTHETIC_PIN2.to_vec(),
+            synthetic_pin2(),
             QualifiedSigningInput::Message(SYNTHETIC_CONTENT),
-            SYNTHETIC_CERTIFICATE,
+            &expected,
         )
         .expect("changed Estonian PIN 2 signs in QSCD AID");
         assert_eq!(signature.bytes.len(), ECDSA_P384_SIG_BYTES);
@@ -1143,9 +1269,9 @@ mod tests {
         let initial_low = qualified_sign(
             &mut initial_low_transport,
             QualifiedSigningAlgorithm::EcdsaP384Sha384,
-            SYNTHETIC_PIN2.to_vec(),
+            synthetic_pin2(),
             QualifiedSigningInput::Message(SYNTHETIC_CONTENT),
-            SYNTHETIC_CERTIFICATE,
+            &expected,
         );
         assert!(matches!(
             initial_low,
@@ -1183,9 +1309,9 @@ mod tests {
         let qscd_low = qualified_sign(
             &mut qscd_low_transport,
             QualifiedSigningAlgorithm::EcdsaP384Sha384,
-            SYNTHETIC_PIN2.to_vec(),
+            synthetic_pin2(),
             QualifiedSigningInput::Message(SYNTHETIC_CONTENT),
-            SYNTHETIC_CERTIFICATE,
+            &expected,
         );
         assert!(matches!(qscd_low, Err(QualifiedSignFailure::SafetyRefused)));
         assert_eq!(qscd_low_transport.credential_calls, 0);

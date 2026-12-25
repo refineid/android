@@ -23,6 +23,7 @@ use refineid_auth::{
     UnvalidatedSecret,
 };
 use refineid_ber::BerEncoder;
+use refineid_cms::x509::OwnedCert;
 use refineid_pace::commands::MseSetAt;
 use refineid_pace::{
     CardAccess, PASSWORD_REF_CAN, PaceDomain, PaceError, PaceInfo, PacePassword, PaceSession,
@@ -419,6 +420,20 @@ fn handshake_refusal<T: CardTransport>(
                 }
             }
         }
+        PaceError::Status(
+            "other PIN activation" | "MSE:Set AT",
+            StatusWord::SecurityNotSatisfied | StatusWord::SmDataObjectsIncorrect,
+        ) => ChannelRefusal::Transport,
+        PaceError::Status("other PIN activation", _) => ChannelRefusal::Bridge,
+        PaceError::Status(
+            "MSE:Set AT",
+            StatusWord::AuthenticationBlocked | StatusWord::ReferenceDataInvalidated,
+        ) => ChannelRefusal::Blocked,
+        PaceError::Status("MSE:Set AT", StatusWord::PinIncorrect { retries })
+            if retries.is_exhausted() =>
+        {
+            ChannelRefusal::Blocked
+        }
         PaceError::Status(_, StatusWord::AuthenticationBlocked) => ChannelRefusal::Blocked,
         PaceError::Status(_, _) | PaceError::AuthMismatch => {
             // `MSE:Set AT` starts the card's PACE afresh; the handshake that
@@ -632,12 +647,11 @@ pub(crate) fn organization_authenticate_and_sign<T: CardTransport>(
 pub(crate) fn organization_qualified_sign<T: CardTransport>(
     transport: T,
     algorithm: QualifiedSigningAlgorithm,
-    pin_bytes: Vec<u8>,
+    pin_input: UnvalidatedSecret,
     input: QualifiedSigningInput<'_>,
-    expected_certificate: &[u8],
+    expected_certificate: &OwnedCert,
     read_ca_certificates: bool,
 ) -> (Result<QualifiedSignature, QualifiedSignFailure>, T) {
-    let pin_input = UnvalidatedSecret::from_owned_bytes(pin_bytes);
     let digest = match prepared_qualified_digest(input) {
         Ok(digest) => digest,
         Err(failure) => return (Err(failure), transport),
@@ -666,11 +680,11 @@ fn sign_on_pin2_channel<S: Pin2ChannelSignOps>(
     secure: &mut S,
     algorithm: QualifiedSigningAlgorithm,
     digest: refineid_digest::Sha384,
-    expected_certificate: &[u8],
+    expected_certificate: &OwnedCert,
 ) -> Result<QualifiedSignature, QualifiedSignFailure> {
     let certificate =
         read_organization_qualified_certificate(secure).map_err(map_certificate_failure)?;
-    if certificate.der().as_bytes() != expected_certificate {
+    if certificate.certificate() != expected_certificate {
         return Err(QualifiedSignFailure::CertificateMismatch);
     }
     if !algorithm.accepts_profile(certificate.profile()) {
@@ -882,7 +896,9 @@ mod tests {
         ApduClass, CardTransport, CommandApdu, CredentialCommand, PinRetries, ResponseApdu,
         StatusWord, TransportOutcome,
     };
-    use refineid_auth::{ManageOutcome, Pin1, PinReferenceScheme, PinSlot, PinStatus};
+    use refineid_auth::{
+        ManageOutcome, Pin1, PinReferenceScheme, PinSlot, PinStatus, UnvalidatedSecret,
+    };
     use refineid_ber::{BerEncoder, tlv};
     use refineid_digest::Sha384;
     use refineid_pace::testkit::OrganizationalCard;
@@ -915,7 +931,7 @@ mod tests {
     const SYNTHETIC_NEW_PIN2: &[u8] = b"246801";
     const SYNTHETIC_PUK: &[u8] = b"97531864";
     const SYNTHETIC_MESSAGE: &[u8] = b"synthetic message";
-    const SYNTHETIC_CERTIFICATE: &[u8] = b"synthetic certificate";
+    const SYNTHETIC_CERT_SERIAL: u8 = 1;
 
     /// `id-PACE-ECDH-IM-AES-CBC-CMAC-256`, which the organization card also
     /// lists (BSI TR-03110-3 section A.1.1.1).
@@ -1462,12 +1478,16 @@ mod tests {
         );
         assert_eq!(card.sent(INS_MSE), 0);
 
+        let expected_certificate = crate::card_certificate::test_certs::synthetic_owned_cert(
+            crate::card_certificate::CardKeyProfile::Rsa3072,
+            SYNTHETIC_CERT_SERIAL,
+        );
         let (outcome, card) = organization_qualified_sign(
             PlainFront::new(citizen_file(), Script::default()),
             QualifiedSigningAlgorithm::RsaPkcs1Sha384,
-            SYNTHETIC_PIN2.to_vec(),
+            UnvalidatedSecret::from_owned_bytes(SYNTHETIC_PIN2.to_vec()),
             QualifiedSigningInput::Message(SYNTHETIC_MESSAGE),
-            SYNTHETIC_CERTIFICATE,
+            &expected_certificate,
             false,
         );
         assert!(matches!(outcome, Err(QualifiedSignFailure::Transport)));
@@ -1577,14 +1597,14 @@ mod tests {
 
     #[test]
     fn the_floor_refuses_at_one_try_left_with_nothing_after_mse() {
-        let (outcome, card) = verify_with(Script::mse(&[retries(1)]));
+        let (outcome, card) = verify_with(Script::mse(&[StatusWord::Success, retries(1)]));
         assert_eq!(outcome, Err(AuthenticationSignFailure::SafetyRefused));
         assert_eq!(card.sent(INS_GENERAL_AUTHENTICATE), 0);
     }
 
     #[test]
     fn the_floor_refuses_a_deactivated_password_with_nothing_after_mse() {
-        let (outcome, card) = verify_with(Script::mse(&[SW_DEACTIVATED]));
+        let (outcome, card) = verify_with(Script::mse(&[StatusWord::Success, SW_DEACTIVATED]));
         assert_eq!(outcome, Err(AuthenticationSignFailure::SafetyRefused));
         assert_eq!(card.sent(INS_GENERAL_AUTHENTICATE), 0);
     }
@@ -1592,6 +1612,7 @@ mod tests {
     #[test]
     fn an_unreadable_counter_sends_nothing_after_mse() {
         let (outcome, card) = verify_with(Script::mse(&[
+            StatusWord::Success,
             SW_REFERENCE_NOT_FOUND,
             SW_REFERENCE_NOT_FOUND,
         ]));
@@ -1603,10 +1624,34 @@ mod tests {
     }
 
     #[test]
+    fn an_unactivated_partner_pin_stops_before_general_authenticate() {
+        for partner_status in [StatusWord::AuthenticationBlocked, retries(0)] {
+            let (outcome, card) = verify_with(Script::mse(&[partner_status]));
+            assert_eq!(outcome, Err(AuthenticationSignFailure::Bridge));
+            assert_eq!(card.sent(INS_GENERAL_AUTHENTICATE), 0);
+            assert_eq!(card.sent(INS_MSE), 1);
+        }
+        for channel_refusal in [
+            StatusWord::SecurityNotSatisfied,
+            StatusWord::SmDataObjectsIncorrect,
+        ] {
+            let (partner_refusal, card) = verify_with(Script::mse(&[channel_refusal]));
+            assert_eq!(partner_refusal, Err(AuthenticationSignFailure::Transport));
+            assert_eq!(card.sent(INS_GENERAL_AUTHENTICATE), 0);
+
+            let (selected_refusal, card) =
+                verify_with(Script::mse(&[StatusWord::Success, channel_refusal]));
+            assert_eq!(selected_refusal, Err(AuthenticationSignFailure::Transport));
+            assert_eq!(card.sent(INS_GENERAL_AUTHENTICATE), 0);
+        }
+    }
+
+    #[test]
     fn the_handshake_goes_out_at_five_four_and_three_tries_left() {
         for word in [StatusWord::Success, retries(4), retries(3)] {
-            let (outcome, card) =
-                verify_with(Script::mse(&[word]).then_general_authenticate(&[retries(2)]));
+            let (outcome, card) = verify_with(
+                Script::mse(&[StatusWord::Success, word]).then_general_authenticate(&[retries(2)]),
+            );
             assert_eq!(
                 outcome,
                 Err(AuthenticationSignFailure::WrongPin { retries_left: 2 })
@@ -1616,26 +1661,23 @@ mod tests {
     }
 
     #[test]
-    fn at_no_tries_left_the_card_answers_for_itself() {
-        let (outcome, card) = verify_with(
-            Script::mse(&[retries(0)])
-                .then_general_authenticate(&[StatusWord::AuthenticationBlocked]),
-        );
+    fn at_no_tries_left_the_card_stops_at_mse_without_general_authenticate() {
+        let (outcome, card) = verify_with(Script::mse(&[StatusWord::Success, retries(0)]));
         assert_eq!(outcome, Err(AuthenticationSignFailure::PinLocked));
-        assert_eq!(card.sent(INS_GENERAL_AUTHENTICATE), 1);
+        assert_eq!(card.sent(INS_GENERAL_AUTHENTICATE), 0);
     }
 
     #[test]
     fn a_refusal_without_a_count_reads_the_count_back() {
         let (outcome, card) = verify_with(
-            Script::mse(&[StatusWord::Success, retries(4)])
+            Script::mse(&[StatusWord::Success, StatusWord::Success, retries(4)])
                 .then_general_authenticate(&[SW_NOT_SATISFIED_NO_COUNT]),
         );
         assert_eq!(
             outcome,
             Err(AuthenticationSignFailure::WrongPin { retries_left: 4 })
         );
-        assert_eq!(card.sent(INS_MSE), 2);
+        assert_eq!(card.sent(INS_MSE), 3);
         assert_eq!(card.sent(INS_GENERAL_AUTHENTICATE), 1);
     }
 
@@ -1768,12 +1810,16 @@ mod tests {
 
     #[test]
     fn an_unreadable_qualified_certificate_signs_nothing_and_reads_no_ca() {
+        let expected_certificate = crate::card_certificate::test_certs::synthetic_owned_cert(
+            crate::card_certificate::CardKeyProfile::Rsa3072,
+            SYNTHETIC_CERT_SERIAL,
+        );
         let (outcome, card) = organization_qualified_sign(
             pin2_card(successes()),
             QualifiedSigningAlgorithm::RsaPkcs1Sha384,
-            SYNTHETIC_PIN2.to_vec(),
+            UnvalidatedSecret::from_owned_bytes(SYNTHETIC_PIN2.to_vec()),
             QualifiedSigningInput::Message(SYNTHETIC_MESSAGE),
-            SYNTHETIC_CERTIFICATE,
+            &expected_certificate,
             true,
         );
         assert!(outcome.is_err());
@@ -1862,7 +1908,7 @@ mod tests {
     #[test]
     fn a_change_below_the_floor_never_opens_the_channel() {
         let (outcome, card) = organization_change_pin1(
-            scripted(Script::mse(&[retries(1)])),
+            scripted(Script::mse(&[StatusWord::Success, retries(1)])),
             SYNTHETIC_PIN1.to_vec(),
             SYNTHETIC_NEW_PIN1.to_vec(),
         );
@@ -1952,7 +1998,10 @@ mod tests {
     #[test]
     fn a_wrong_current_pin2_at_the_handshake_reports_the_count() {
         let (outcome, card) = organization_change_pin2(
-            scripted(Script::mse(&[StatusWord::Success]).then_general_authenticate(&[retries(4)])),
+            scripted(
+                Script::mse(&[StatusWord::Success, StatusWord::Success])
+                    .then_general_authenticate(&[retries(4)]),
+            ),
             SYNTHETIC_PIN2.to_vec(),
             SYNTHETIC_NEW_PIN2.to_vec(),
         );
@@ -1967,21 +2016,19 @@ mod tests {
 
     #[test]
     fn a_blocked_pin2_at_the_handshake_is_the_card_s_word() {
-        let (outcome, _) = organization_change_pin2(
-            scripted(
-                Script::mse(&[retries(0)])
-                    .then_general_authenticate(&[StatusWord::AuthenticationBlocked]),
-            ),
+        let (outcome, card) = organization_change_pin2(
+            scripted(Script::mse(&[StatusWord::Success, retries(0)])),
             SYNTHETIC_PIN2.to_vec(),
             SYNTHETIC_NEW_PIN2.to_vec(),
         );
         assert_eq!(outcome, Ok(ManageOutcome::Locked));
+        assert_eq!(card.sent(INS_GENERAL_AUTHENTICATE), 0);
     }
 
     #[test]
     fn a_pin2_change_below_the_floor_never_opens_the_channel() {
         let (outcome, card) = organization_change_pin2(
-            scripted(Script::mse(&[retries(1)])),
+            scripted(Script::mse(&[StatusWord::Success, retries(1)])),
             SYNTHETIC_PIN2.to_vec(),
             SYNTHETIC_NEW_PIN2.to_vec(),
         );

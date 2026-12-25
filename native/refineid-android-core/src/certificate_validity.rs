@@ -11,16 +11,24 @@
 
 use refineid_cms::x509::Certificate;
 
+/// The `notBefore` of an already-parsed [`Certificate`] in UTC epoch seconds,
+/// or nothing if it cannot be represented as `i64`.
+#[must_use]
+pub(crate) fn validity_start_of_certificate(certificate: Certificate<'_>) -> Option<i64> {
+    i64::try_from(certificate.not_before.unix_duration().as_secs()).ok()
+}
+
 /// The notBefore of `certificate_der` in UTC epoch seconds, or nothing
 /// when the certificate or its validity cannot be read.
 ///
 /// [`Certificate::from_der`] decodes `Validity` into `der::DateTime`, which is
 /// anchored at the Unix epoch (`1970-01-01T00:00:00Z`); pre-epoch dates are
 /// rejected at decode time as `None` (X.509 postdates 1970).
+#[cfg(test)]
 #[must_use]
-pub(crate) fn validity_start_epoch_seconds(certificate_der: &[u8]) -> Option<i64> {
+fn validity_start_epoch_seconds(certificate_der: &[u8]) -> Option<i64> {
     let certificate = Certificate::from_der(certificate_der).ok()?;
-    i64::try_from(certificate.not_before.unix_duration().as_secs()).ok()
+    validity_start_of_certificate(certificate)
 }
 
 #[cfg(test)]

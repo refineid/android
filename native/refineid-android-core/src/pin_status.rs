@@ -110,14 +110,17 @@ pub(crate) fn map_auth_error<E>(error: AuthError<E>) -> PinPreflightFailure {
             TransportOutcome::TimeoutUnknownState
             | TransportOutcome::CardReset
             | TransportOutcome::ProtocolDesync,
-        ) => PinPreflightFailure::Transport,
+        )
+        | AuthError::ActivationChannelRefused => PinPreflightFailure::Transport,
         AuthError::Outcome(TransportOutcome::Response(_))
         | AuthError::Command(_)
         | AuthError::RetryFloor(_)
         | AuthError::PinLength(_)
         | AuthError::Pin2ChangeRequired
         | AuthError::UnsupportedSlot { .. }
-        | AuthError::PinNotAwaitingActivation(_) => PinPreflightFailure::Bridge,
+        | AuthError::PinNotAwaitingActivation(_)
+        | AuthError::ActivationRequired(_)
+        | AuthError::ActivationUnconfirmed => PinPreflightFailure::Bridge,
     }
 }
 
@@ -505,6 +508,22 @@ mod tests {
                 scheme: PinReferenceScheme::Estonian,
                 slot: PinSlot::Pin2,
             }),
+            PinPreflightFailure::Bridge
+        );
+        assert_eq!(
+            map_auth_error::<&str>(refineid_auth::AuthError::ActivationChannelRefused),
+            PinPreflightFailure::Transport
+        );
+        assert_eq!(
+            map_auth_error::<&str>(refineid_auth::AuthError::ActivationRequired(PinSlot::Pin1)),
+            PinPreflightFailure::Bridge
+        );
+        assert_eq!(
+            map_auth_error::<&str>(refineid_auth::AuthError::ActivationRequired(PinSlot::Pin2)),
+            PinPreflightFailure::Bridge
+        );
+        assert_eq!(
+            map_auth_error::<&str>(refineid_auth::AuthError::ActivationUnconfirmed),
             PinPreflightFailure::Bridge
         );
     }

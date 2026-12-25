@@ -53,7 +53,8 @@ use qualified_signer::{
     QualifiedSigningAlgorithm, QualifiedSigningInput, qualified_sign,
 };
 use refineid_apdu::TransportOutcome;
-use refineid_auth::{PinReferenceScheme, PinSlot};
+use refineid_auth::{PinReferenceScheme, PinSlot, UnvalidatedSecret};
+use refineid_cms::x509::OwnedCert;
 use refineid_pkcs15::{Pkcs15Error, Pkcs15Ops};
 
 const CARD_OPERATION_BRIDGE_ERROR: jint = 0;
@@ -601,7 +602,7 @@ fn read_card_root_ca_certificate_native<'local>(
 ) -> Result<JByteArray<'local>, jni::errors::Error> {
     let cert = contactless::get_last_read_root_ca();
     match cert {
-        Some(cert) => env.byte_array_from_slice(cert.der().as_bytes()),
+        Some(cert) => env.byte_array_from_slice(&cert.to_der()),
         None => env.new_byte_array(0),
     }
 }
@@ -612,7 +613,7 @@ fn read_card_intermediate_ca_certificate_native<'local>(
 ) -> Result<JByteArray<'local>, jni::errors::Error> {
     let cert = contactless::get_last_read_intermediate_ca();
     match cert {
-        Some(cert) => env.byte_array_from_slice(cert.der().as_bytes()),
+        Some(cert) => env.byte_array_from_slice(&cert.to_der()),
         None => env.new_byte_array(0),
     }
 }
@@ -1413,13 +1414,13 @@ pub(crate) fn jni_qualified_sign_reply<'local>(
     sign: impl for<'a, 'env, 'input> FnOnce(
         DispatchTransport<'a, 'env, 'local>,
         QualifiedSigningAlgorithm,
-        Vec<u8>,
+        UnvalidatedSecret,
         QualifiedSigningInput<'input>,
-        &'input [u8],
+        &'input OwnedCert,
     )
         -> (Result<QualifiedSignature, QualifiedSignFailure>, bool),
 ) -> Result<JByteArray<'local>, jni::errors::Error> {
-    let pin = OwnedSecret(take_secret_bytes(env, request.pin)?);
+    let pin = UnvalidatedSecret::from_owned_bytes(take_secret_bytes(env, request.pin)?);
     if request.content.is_null() || request.expected_certificate.is_null() {
         return one_byte_reply(env, QUALIFIED_SIGNATURE_BRIDGE_ERROR);
     }
@@ -1443,6 +1444,10 @@ pub(crate) fn jni_qualified_sign_reply<'local>(
 
     let content_bytes = OwnedSecret(env.convert_byte_array(request.content)?);
     let certificate_bytes = OwnedSecret(env.convert_byte_array(request.expected_certificate)?);
+    let Ok(expected_certificate) = OwnedCert::from_der(&certificate_bytes.0) else {
+        return one_byte_reply(env, QUALIFIED_SIGNATURE_BRIDGE_ERROR);
+    };
+    drop(certificate_bytes);
 
     let Some((result, bridge_failed)) = with_dispatch_transport(env, callback, |transport| {
         let input = match input_mode {
@@ -1451,18 +1456,11 @@ pub(crate) fn jni_qualified_sign_reply<'local>(
                 QualifiedSigningInput::Prehashed(&content_bytes.0)
             }
         };
-        sign(
-            transport,
-            algorithm,
-            pin.into_vec(),
-            input,
-            &certificate_bytes.0,
-        )
+        sign(transport, algorithm, pin, input, &expected_certificate)
     }) else {
         return one_byte_reply(env, QUALIFIED_SIGNATURE_BRIDGE_ERROR);
     };
     drop(content_bytes);
-    drop(certificate_bytes);
 
     let mut reply = if bridge_failed {
         vec![QUALIFIED_SIGNATURE_BRIDGE_ERROR]
@@ -1659,8 +1657,7 @@ fn encode_certificate_reply(result: Result<CardCertificate, CertificateReadFailu
     match result {
         Ok(certificate) => {
             let profile = certificate.profile();
-            let der = certificate.into_der();
-            let der_bytes = der.as_bytes();
+            let der = certificate.to_der();
             let mut reply = Vec::with_capacity(CERTIFICATE_REPLY_HEADER_LENGTH + der.len());
             reply.push(CERTIFICATE_SUCCEEDED);
             reply.push(match profile {
@@ -1669,7 +1666,7 @@ fn encode_certificate_reply(result: Result<CardCertificate, CertificateReadFailu
                 CardKeyProfile::EcdsaP256 => KEY_PROFILE_ECDSA_P256,
                 CardKeyProfile::EcdsaP384 => KEY_PROFILE_ECDSA_P384,
             });
-            reply.extend_from_slice(der_bytes);
+            reply.extend_from_slice(&der);
             reply
         }
         Err(failure) => vec![match failure {
@@ -1949,9 +1946,8 @@ mod tests {
         AuthenticationSignFailure, AuthenticationSignature, AuthenticationSigningAlgorithm,
     };
     use crate::card_access::{CardAccessProbeFailure, CardAccessSummary};
-    use crate::card_certificate::{
-        CardCertificate, CardKeyProfile, CertificateDer, CertificateReadFailure,
-    };
+    use crate::card_certificate::test_certs::synthetic_card_certificate;
+    use crate::card_certificate::{CardKeyProfile, CertificateReadFailure};
     use crate::pin_status::{PinPreflight, PinPreflightFailure, PinState};
     use crate::qualified_signer::{
         QualifiedSignFailure, QualifiedSignature, QualifiedSigningAlgorithm,
@@ -1971,8 +1967,7 @@ mod tests {
     const QUALIFIED_ALGORITHM_ABOVE_RANGE: i32 = 2;
     const QUALIFIED_REQUEST_ABOVE_RANGE: i32 = QUALIFIED_PREHASHED_ECDSA_P384_SHA384 as i32 + 1;
     const SYNTHETIC_REJECTED_STATUS_WORD: u16 = 0x6a82;
-    const SYNTHETIC_DER_SEQUENCE_TAG: u8 = 0x30;
-    const SYNTHETIC_DER_EMPTY_LENGTH: u8 = 0x00;
+    const SYNTHETIC_CERT_SERIAL: u8 = 1;
     const SYNTHETIC_PIN_RETRY_COUNT: u8 = 3;
     const PIN_PREFLIGHT_RETRY_COUNT_OFFSET: usize = 3;
 
@@ -2207,22 +2202,20 @@ mod tests {
 
     #[test]
     fn encodes_certificate_success_and_typed_failures() {
-        const SYNTHETIC_DER: &[u8] = &[SYNTHETIC_DER_SEQUENCE_TAG, SYNTHETIC_DER_EMPTY_LENGTH];
-        let success = encode_certificate_reply(Ok(CardCertificate::new(
-            CardKeyProfile::Rsa2048,
-            CertificateDer::from_validated(SYNTHETIC_DER.to_vec()),
-        )));
+        let cert = synthetic_card_certificate(CardKeyProfile::Rsa2048, SYNTHETIC_CERT_SERIAL);
+        let expected_der = cert.to_der();
+        let success = encode_certificate_reply(Ok(cert));
         assert_eq!(
             success,
             [
                 &[CERTIFICATE_SUCCEEDED, KEY_PROFILE_RSA_2048],
-                SYNTHETIC_DER,
+                expected_der.as_slice(),
             ]
             .concat()
         );
         assert_eq!(
             success.len(),
-            CERTIFICATE_REPLY_HEADER_LENGTH + SYNTHETIC_DER.len()
+            CERTIFICATE_REPLY_HEADER_LENGTH + expected_der.len()
         );
         assert_eq!(
             encode_certificate_reply(Err(CertificateReadFailure::CardUnavailable)),
@@ -2281,12 +2274,10 @@ mod tests {
 
     #[test]
     fn encodes_contactless_open_as_nested_established_replies() {
-        const SYNTHETIC_DER: &[u8] = &[SYNTHETIC_DER_SEQUENCE_TAG, SYNTHETIC_DER_EMPTY_LENGTH];
+        let cert = synthetic_card_certificate(CardKeyProfile::Rsa2048, SYNTHETIC_CERT_SERIAL);
+        let expected_der = cert.to_der();
         let success = encode_contactless_open_reply(ContactlessOpenOutcome::Ready(
-            CardCertificate::new(
-                CardKeyProfile::Rsa2048,
-                CertificateDer::from_validated(SYNTHETIC_DER.to_vec()),
-            ),
+            cert,
             PinPreflight {
                 scheme: PinReferenceScheme::Citizen,
                 state: PinState::Remaining(SYNTHETIC_PIN_RETRY_COUNT),
@@ -2307,7 +2298,7 @@ mod tests {
                     CERTIFICATE_SUCCEEDED,
                     KEY_PROFILE_RSA_2048,
                 ],
-                SYNTHETIC_DER,
+                expected_der.as_slice(),
             ]
             .concat()
         );

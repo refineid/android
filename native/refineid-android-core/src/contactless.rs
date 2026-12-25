@@ -14,6 +14,7 @@
 use std::sync::Mutex;
 
 use refineid_apdu::{CardTransport, TransportOutcome};
+use refineid_cms::x509::OwnedCert;
 use refineid_pace::{
     Can, OpenedByCan, PaceError, PaceSession, SmTransport, UnvalidatedCan, read_card_access,
     run_pace,
@@ -34,7 +35,6 @@ use crate::card_management::{
     CardManagementFailure, CredentialHealthAnswer, PinLengthsRead, PinManageOp, activate_card,
     decided_activation_scheme, manage_pin, probe_credential_health,
 };
-use crate::certificate_validity::validity_start_epoch_seconds;
 use crate::organization_card::{
     CardClassificationFailure, ContactlessCardKind, classify_contactless_card,
 };
@@ -45,6 +45,7 @@ use crate::qualified_signer::{
 };
 use refineid_auth::{
     ActivationReport, ActivationScheme, CardActivationNeeds, ManageOutcome, PinManageOps, PinSlot,
+    UnvalidatedSecret,
 };
 
 /// Coarse failures of the secure-channel front door, before any
@@ -375,7 +376,7 @@ fn activation_needs<T: CardTransport>(
     transport: &mut T,
     certificate: &CardCertificate,
 ) -> Option<(ActivationScheme, CardActivationNeeds)> {
-    let validity_start = validity_start_epoch_seconds(certificate.der().as_bytes());
+    let validity_start = certificate.validity_start_epoch_seconds();
     let scheme = decided_activation_scheme(transport, validity_start)?;
     let needs = transport.activation_needs(scheme).ok()?;
     needs.any().then_some((scheme, needs))
@@ -573,23 +574,23 @@ pub(crate) fn contactless_qualified_sign<T: CardTransport>(
     transport: T,
     channel: ContactlessChannel,
     algorithm: QualifiedSigningAlgorithm,
-    mut pin_bytes: Vec<u8>,
+    pin_input: UnvalidatedSecret,
     input: QualifiedSigningInput<'_>,
-    expected_certificate: &[u8],
+    expected_certificate: &OwnedCert,
 ) -> (Result<QualifiedSignature, QualifiedSignFailure>, T) {
     match open_contactless_channel(transport, channel) {
         Ok(mut open) => {
             let result = qualified_sign(
                 &mut open.secure,
                 algorithm,
-                pin_bytes,
+                pin_input,
                 input,
                 expected_certificate,
             );
             (result, close_contactless_channel(open))
         }
         Err((failure, transport)) => {
-            pin_bytes.fill(0);
+            drop(pin_input);
             let failure = match failure {
                 ChannelOpenFailure::Handshake(failure) => qualified_channel_failure(failure),
                 ChannelOpenFailure::NoHeldSession => QualifiedSignFailure::CardUnavailable,
@@ -1601,7 +1602,7 @@ mod tests {
     /// Synthetic ASCII stand-ins for the qualified-signature inputs.
     const SYNTHETIC_PIN2: &[u8] = b"135790";
     const SYNTHETIC_MESSAGE: &[u8] = b"synthetic message";
-    const SYNTHETIC_CERTIFICATE: &[u8] = b"synthetic certificate";
+    const SYNTHETIC_CERT_SERIAL: u8 = 1;
 
     #[test]
     fn authentication_sign_through_contactless_channel_preserves_failure_mappings() {
@@ -1702,13 +1703,17 @@ mod tests {
         assert!(matches!(pin2, Err(PinPreflightFailure::CardUnavailable)));
         assert_eq!(exchange.into_exchange().blocks, 0);
 
+        let expected_certificate = crate::card_certificate::test_certs::synthetic_owned_cert(
+            crate::card_certificate::CardKeyProfile::EcdsaP384,
+            SYNTHETIC_CERT_SERIAL,
+        );
         let (signature, exchange) = contactless_qualified_sign(
             transport(),
             ContactlessChannel::HeldSession(ContactlessSessionOwner::UsbCcid),
             QualifiedSigningAlgorithm::EcdsaP384Sha384,
-            SYNTHETIC_PIN2.to_vec(),
+            refineid_auth::UnvalidatedSecret::from_owned_bytes(SYNTHETIC_PIN2.to_vec()),
             QualifiedSigningInput::Message(SYNTHETIC_MESSAGE),
-            SYNTHETIC_CERTIFICATE,
+            &expected_certificate,
         );
         assert!(matches!(
             signature,

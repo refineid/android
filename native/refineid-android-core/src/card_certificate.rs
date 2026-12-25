@@ -3,9 +3,11 @@
 //! Typed public-certificate reads and public-key classification.
 
 use refineid_apdu::{Aid, CardTransport, StatusWord, TransportOutcome};
-use refineid_ber::{BerTlv, Sequence};
+use refineid_cms::x509::OwnedCert;
 use refineid_pkcs15::{CertSlot, PKCS15_AID, Pkcs15Error, Pkcs15Ops, QualifiedKeyReference};
 use refineid_x509::{EcCurve, PublicKey, UnvalidatedCertificate};
+
+use crate::certificate_validity::validity_start_of_certificate;
 
 const RSA_2048_BITS: usize = 2_048;
 const RSA_3072_BITS: usize = 3_072;
@@ -19,61 +21,31 @@ pub(crate) enum CardKeyProfile {
     EcdsaP384,
 }
 
-/// Canonical DER encoding of an X.509 certificate.
-///
-/// Refinement invariant: The inner bytes form a non-empty, structurally sound
-/// DER-encoded ASN.1 SEQUENCE whose length exactly matches the buffer length.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct CertificateDer(Vec<u8>);
-
-impl CertificateDer {
-    /// Construct and validate `CertificateDer` from raw bytes.
-    pub(crate) fn try_from_bytes(bytes: Vec<u8>) -> Result<Self, CertificateReadFailure> {
-        let tlv = BerTlv::<Sequence>::parse(&bytes)
-            .map_err(|_| CertificateReadFailure::InvalidCertificate)?;
-        if tlv.size() != bytes.len() {
-            return Err(CertificateReadFailure::InvalidCertificate);
-        }
-        Ok(Self(bytes))
-    }
-
-    /// Construct `CertificateDer` from bytes that have already been validated.
-    #[must_use]
-    pub(crate) const fn from_validated(bytes: Vec<u8>) -> Self {
-        Self(bytes)
-    }
-
-    /// Borrow the DER-encoded byte slice.
-    #[must_use]
-    pub(crate) fn as_bytes(&self) -> &[u8] {
-        &self.0
-    }
-
-    /// Byte length of the DER encoding.
-    #[must_use]
-    pub(crate) fn len(&self) -> usize {
-        self.0.len()
-    }
-}
-
-impl AsRef<[u8]> for CertificateDer {
-    fn as_ref(&self) -> &[u8] {
-        &self.0
-    }
-}
-
 /// Validated public certificate and its reconstructed key profile.
+///
+/// Holds the losslessly decoded [`OwnedCert`] and its classified key profile;
+/// no raw input buffer survives admission. DER bytes are reconstructed only at
+/// the JNI output boundary via [`CardCertificate::to_der`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct CardCertificate {
     profile: CardKeyProfile,
-    der: CertificateDer,
+    certificate: OwnedCert,
 }
 
 impl CardCertificate {
-    /// Construct a `CardCertificate` from a key profile and validated DER.
-    #[must_use]
-    pub(crate) const fn new(profile: CardKeyProfile, der: CertificateDer) -> Self {
-        Self { profile, der }
+    /// Decode and validate a card certificate from unvalidated boundary bytes.
+    pub(crate) fn from_unvalidated(
+        certificate: UnvalidatedCertificate,
+    ) -> Result<Self, CertificateReadFailure> {
+        let owned = OwnedCert::from_der(certificate.as_bytes())
+            .map_err(|_| CertificateReadFailure::InvalidCertificate)?;
+        let public_key = PublicKey::from_certificate(certificate)
+            .map_err(|_| CertificateReadFailure::InvalidCertificate)?;
+        let profile = classify_public_key(&public_key)?;
+        Ok(Self {
+            profile,
+            certificate: owned,
+        })
     }
 
     /// The key profile of the certificate.
@@ -82,45 +54,55 @@ impl CardCertificate {
         self.profile
     }
 
-    /// Reference to the canonical certificate DER.
+    /// The decoded, validated certificate.
     #[must_use]
-    pub(crate) fn der(&self) -> &CertificateDer {
-        &self.der
+    pub(crate) const fn certificate(&self) -> &OwnedCert {
+        &self.certificate
     }
 
-    /// Consume the certificate into its canonical DER representation.
+    /// The certificate's `notBefore` in UTC epoch seconds, read directly from
+    /// the decoded certificate without re-parsing DER.
     #[must_use]
-    pub(crate) fn into_der(self) -> CertificateDer {
-        self.der
+    pub(crate) fn validity_start_epoch_seconds(&self) -> Option<i64> {
+        validity_start_of_certificate(self.certificate.view())
+    }
+
+    /// Reconstruct canonical DER at the JNI output boundary.
+    #[must_use]
+    pub(crate) fn to_der(&self) -> Vec<u8> {
+        self.certificate.to_der()
     }
 }
 
-/// An X.509 CA certificate whose DER structure and public key have been validated.
+/// An X.509 CA certificate whose schema, CA constraints, and public key have
+/// been validated.
 ///
-/// Refinement invariant: The inner bytes form a structurally valid X.509 certificate
-/// carrying a valid RSA or ECDSA public key. Construction rejects malformed DER,
-/// invalid TLV encodings, and unsupported key algorithms.
+/// Holds only the decoded [`OwnedCert`]; no raw input bytes are retained past
+/// admission. Construction rejects malformed or lossy DER, non-CA
+/// certificates (missing `BasicConstraints.cA` or `keyCertSign`), and
+/// unsupported key algorithms.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct ValidatedCaCertificate {
-    public_key: PublicKey,
-    der: CertificateDer,
-}
+pub(crate) struct ValidatedCaCertificate(OwnedCert);
 
 impl ValidatedCaCertificate {
     /// Construct and validate a CA certificate from an unvalidated certificate.
     pub(crate) fn from_unvalidated(
         certificate: UnvalidatedCertificate,
     ) -> Result<Self, CertificateReadFailure> {
-        let der = CertificateDer::try_from_bytes(certificate.as_bytes().to_vec())?;
-        let public_key = PublicKey::from_certificate(certificate)
+        let owned = OwnedCert::from_der(certificate.as_bytes())
             .map_err(|_| CertificateReadFailure::InvalidCertificate)?;
-        Ok(Self { public_key, der })
+        if owned.issuer_constraints().is_none() {
+            return Err(CertificateReadFailure::InvalidCertificate);
+        }
+        let _public_key = PublicKey::from_certificate(certificate)
+            .map_err(|_| CertificateReadFailure::InvalidCertificate)?;
+        Ok(Self(owned))
     }
 
-    /// Borrow the validated DER encoding.
+    /// Reconstruct canonical DER at the JNI output boundary.
     #[must_use]
-    pub(crate) fn der(&self) -> &CertificateDer {
-        &self.der
+    pub(crate) fn to_der(&self) -> Vec<u8> {
+        self.0.to_der()
     }
 }
 
@@ -136,10 +118,10 @@ impl RootCaCertificate {
         ValidatedCaCertificate::from_unvalidated(certificate).map(Self)
     }
 
-    /// Borrow the validated DER encoding.
+    /// Reconstruct canonical DER at the JNI output boundary.
     #[must_use]
-    pub(crate) fn der(&self) -> &CertificateDer {
-        self.0.der()
+    pub(crate) fn to_der(&self) -> Vec<u8> {
+        self.0.to_der()
     }
 }
 
@@ -155,10 +137,10 @@ impl IntermediateCaCertificate {
         ValidatedCaCertificate::from_unvalidated(certificate).map(Self)
     }
 
-    /// Borrow the validated DER encoding.
+    /// Reconstruct canonical DER at the JNI output boundary.
     #[must_use]
-    pub(crate) fn der(&self) -> &CertificateDer {
-        self.0.der()
+    pub(crate) fn to_der(&self) -> Vec<u8> {
+        self.0.to_der()
     }
 }
 
@@ -198,25 +180,7 @@ const fn is_slot_absent<E>(error: &Pkcs15Error<E>) -> bool {
 fn validate_certificate(
     certificate: UnvalidatedCertificate,
 ) -> Result<CardCertificate, CertificateReadFailure> {
-    let mut der_bytes = certificate.as_bytes().to_vec();
-    let public_key = match PublicKey::from_certificate(certificate) {
-        Ok(key) => key,
-        Err(_) => {
-            der_bytes.fill(0);
-            core::hint::black_box(&der_bytes);
-            return Err(CertificateReadFailure::InvalidCertificate);
-        }
-    };
-    let profile = match classify_public_key(&public_key) {
-        Ok(profile) => profile,
-        Err(error) => {
-            der_bytes.fill(0);
-            core::hint::black_box(&der_bytes);
-            return Err(error);
-        }
-    };
-    let der = CertificateDer::from_validated(der_bytes);
-    Ok(CardCertificate::new(profile, der))
+    CardCertificate::from_unvalidated(certificate)
 }
 
 /// Read the authentication certificate (`EF.4331` on FINEID, falling back to
@@ -396,69 +360,259 @@ pub(crate) fn map_pkcs15_error<E>(error: Pkcs15Error<E>) -> CertificateReadFailu
 }
 
 #[cfg(test)]
+pub(crate) mod test_certs {
+    use std::time::Duration;
+
+    use refineid_cms::oid::known;
+    use refineid_cms::testkit::{
+        CONTEXT_0, CertificateSpec, INTEGER, NULL, OBJECT_IDENTIFIER, SEQUENCE, TestCurve, TestKey,
+        UTC_TIME, X509_VERSION_3, bit_string, ca_extensions, certificate, name, positive_integer,
+        signed, tlv,
+    };
+    use refineid_cms::x509::{DateTime, OwnedCert};
+    use refineid_x509::UnvalidatedCertificate;
+
+    use super::{CardCertificate, CardKeyProfile, RSA_3072_BITS};
+
+    const BITS_PER_OCTET: usize = 8;
+    const RSA_3072_MODULUS_BYTES: usize = RSA_3072_BITS / BITS_PER_OCTET;
+    /// Highest bit set so the big-endian modulus has exact bit length 3072.
+    const RSA_MODULUS_TOP_BIT: u8 = 0x80;
+    /// Odd least-significant octet required by RFC 8017 section 3.1.
+    const RSA_MODULUS_ODD_TAIL: u8 = 0x01;
+    /// Synthetic non-zero interior octet for the test modulus.
+    const RSA_MODULUS_BODY_FILL: u8 = 0x55;
+    /// Standard Fermat prime public exponent F4 = 65537 (RFC 8017).
+    const RSA_PUBLIC_EXPONENT_F4: [u8; 3] = [0x01, 0x00, 0x01];
+    /// 1 January 2026 00:00:00 UTC.
+    const SYNTHETIC_NOT_BEFORE_SECS: u64 = 1_767_225_600;
+    /// 1 January 2027 00:00:00 UTC.
+    const SYNTHETIC_NOT_AFTER_SECS: u64 = 1_798_761_600;
+    /// RFC 5280 section 4.1.2.5.1 requires UTCTime for dates through 2049.
+    const SYNTHETIC_NOT_BEFORE_UTC: &[u8] = b"260101000000Z";
+    const SYNTHETIC_NOT_AFTER_UTC: &[u8] = b"270101000000Z";
+    const SYNTHETIC_SUBJECT: &str = "Synthetic RefineID Test Certificate";
+    const SYNTHETIC_P256_SEED: &[u8] = b"refineid-android-test-p256";
+    const SYNTHETIC_P384_SEED: &[u8] = b"refineid-android-test-p384";
+
+    fn synthetic_rsa_3072_certificate_der(serial: u8) -> Vec<u8> {
+        assert_ne!(serial, 0, "X.509 certificate serial must be positive");
+        let issuer_key = TestKey::rsa_2048();
+        let mut modulus = vec![RSA_MODULUS_BODY_FILL; RSA_3072_MODULUS_BYTES];
+        modulus[0] = RSA_MODULUS_TOP_BIT;
+        modulus[RSA_3072_MODULUS_BYTES - 1] = RSA_MODULUS_ODD_TAIL;
+        let rsa_public_key = tlv(
+            SEQUENCE,
+            &[
+                positive_integer(&modulus),
+                positive_integer(&RSA_PUBLIC_EXPONENT_F4),
+            ]
+            .concat(),
+        );
+        let spki_algorithm = tlv(
+            SEQUENCE,
+            &[
+                tlv(OBJECT_IDENTIFIER, known::RSA_ENCRYPTION.as_bytes()),
+                tlv(NULL, &[]),
+            ]
+            .concat(),
+        );
+        let spki = tlv(
+            SEQUENCE,
+            &[spki_algorithm, bit_string(&rsa_public_key)].concat(),
+        );
+        let version = tlv(CONTEXT_0, &tlv(INTEGER, &[X509_VERSION_3]));
+        let serial_tlv = positive_integer(&[serial]);
+        let algorithm = issuer_key.algorithm_identifier();
+        let issuer = name(SYNTHETIC_SUBJECT);
+        let validity = tlv(
+            SEQUENCE,
+            &[
+                tlv(UTC_TIME, SYNTHETIC_NOT_BEFORE_UTC),
+                tlv(UTC_TIME, SYNTHETIC_NOT_AFTER_UTC),
+            ]
+            .concat(),
+        );
+        let subject = name(SYNTHETIC_SUBJECT);
+        let tbs = tlv(
+            SEQUENCE,
+            &[
+                version, serial_tlv, algorithm, issuer, validity, subject, spki,
+            ]
+            .concat(),
+        );
+        signed(&tbs, &issuer_key)
+    }
+
+    /// Build raw canonical DER for a synthetic certificate matching `profile`
+    /// and `serial` (without bypassing production admission).
+    pub(crate) fn synthetic_certificate_der(profile: CardKeyProfile, serial: u8) -> Vec<u8> {
+        match profile {
+            CardKeyProfile::Rsa3072 => synthetic_rsa_3072_certificate_der(serial),
+            CardKeyProfile::Rsa2048 | CardKeyProfile::EcdsaP256 | CardKeyProfile::EcdsaP384 => {
+                let key = match profile {
+                    CardKeyProfile::Rsa2048 => TestKey::rsa_2048(),
+                    CardKeyProfile::EcdsaP256 => {
+                        TestKey::derive(TestCurve::P256, SYNTHETIC_P256_SEED)
+                    }
+                    CardKeyProfile::EcdsaP384 => {
+                        TestKey::derive(TestCurve::P384, SYNTHETIC_P384_SEED)
+                    }
+                    CardKeyProfile::Rsa3072 => unreachable!(),
+                };
+                let spec = CertificateSpec {
+                    serial,
+                    subject: SYNTHETIC_SUBJECT,
+                    issuer: SYNTHETIC_SUBJECT,
+                    not_before: DateTime::from_unix_duration(Duration::from_secs(
+                        SYNTHETIC_NOT_BEFORE_SECS,
+                    ))
+                    .expect("synthetic notBefore fits DateTime"),
+                    not_after: DateTime::from_unix_duration(Duration::from_secs(
+                        SYNTHETIC_NOT_AFTER_SECS,
+                    ))
+                    .expect("synthetic notAfter fits DateTime"),
+                    extensions: Vec::new(),
+                };
+                certificate(&spec, &key, &key)
+            }
+        }
+    }
+
+    /// Build raw canonical DER for a synthetic CA certificate with
+    /// `BasicConstraints.cA = true` and `keyCertSign`.
+    pub(crate) fn synthetic_ca_certificate_der(serial: u8) -> Vec<u8> {
+        let key = TestKey::rsa_2048();
+        let spec = CertificateSpec {
+            serial,
+            subject: SYNTHETIC_SUBJECT,
+            issuer: SYNTHETIC_SUBJECT,
+            not_before: DateTime::from_unix_duration(Duration::from_secs(
+                SYNTHETIC_NOT_BEFORE_SECS,
+            ))
+            .expect("synthetic notBefore fits DateTime"),
+            not_after: DateTime::from_unix_duration(Duration::from_secs(SYNTHETIC_NOT_AFTER_SECS))
+                .expect("synthetic notAfter fits DateTime"),
+            extensions: ca_extensions(),
+        };
+        certificate(&spec, &key, &key)
+    }
+
+    /// Build a real DER-encoded X.509 certificate matching `profile` and
+    /// `serial` and admit it through [`CardCertificate::from_unvalidated`].
+    pub(crate) fn synthetic_card_certificate(
+        profile: CardKeyProfile,
+        serial: u8,
+    ) -> CardCertificate {
+        let der = synthetic_certificate_der(profile, serial);
+        let admitted = CardCertificate::from_unvalidated(UnvalidatedCertificate::new(der))
+            .expect("synthetic certificate satisfies production validation");
+        assert_eq!(admitted.profile(), profile);
+        admitted
+    }
+
+    /// Build a real validated [`OwnedCert`] for test inputs.
+    pub(crate) fn synthetic_owned_cert(profile: CardKeyProfile, serial: u8) -> OwnedCert {
+        synthetic_card_certificate(profile, serial)
+            .certificate()
+            .clone()
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use refineid_apdu::{ResponseApdu, StatusWord, TransportOutcome};
     use refineid_pkcs15::Pkcs15Error;
+    use refineid_x509::UnvalidatedCertificate;
 
+    use super::test_certs::{
+        synthetic_ca_certificate_der, synthetic_card_certificate, synthetic_certificate_der,
+    };
     use super::{
-        CardCertificate, CardKeyProfile, CertificateDer, CertificateReadFailure, map_pkcs15_error,
+        CardCertificate, CardKeyProfile, CertificateReadFailure, IntermediateCaCertificate,
+        RootCaCertificate, map_pkcs15_error,
     };
     use crate::apdu_transport::AndroidTransportError;
 
+    const SYNTHETIC_SERIAL: u8 = 1;
+    /// High-bit serial (128) verifying positive DER INTEGER sign padding.
+    const HIGH_BIT_SYNTHETIC_SERIAL: u8 = 0x80;
     const SYNTHETIC_DER_SEQUENCE_TAG: u8 = 0x30;
     const SYNTHETIC_DER_EMPTY_LENGTH: u8 = 0x00;
     const SYNTHETIC_DER_OCTET_STRING_TAG: u8 = 0x04;
     const SYNTHETIC_DER_TRAILING_GARBAGE: u8 = 0xFF;
 
     #[test]
-    fn validates_certificate_der_framing() {
-        let valid_der = vec![SYNTHETIC_DER_SEQUENCE_TAG, SYNTHETIC_DER_EMPTY_LENGTH];
-        let der = CertificateDer::try_from_bytes(valid_der.clone())
-            .expect("empty sequence is valid DER TLV");
-        assert_eq!(der.as_bytes(), &valid_der);
-        assert_eq!(der.len(), 2);
-        assert_eq!(der.as_bytes(), valid_der.as_slice());
+    fn admission_rejects_malformed_truncated_and_trailing_garbage_der() {
+        let valid_der =
+            synthetic_card_certificate(CardKeyProfile::Rsa2048, SYNTHETIC_SERIAL).to_der();
+        let mut with_trailing_garbage = valid_der.clone();
+        with_trailing_garbage.push(SYNTHETIC_DER_TRAILING_GARBAGE);
 
-        assert_eq!(
-            CertificateDer::try_from_bytes(Vec::new()),
-            Err(CertificateReadFailure::InvalidCertificate)
-        );
-
-        assert_eq!(
-            CertificateDer::try_from_bytes(vec![
-                SYNTHETIC_DER_OCTET_STRING_TAG,
-                SYNTHETIC_DER_EMPTY_LENGTH
-            ]),
-            Err(CertificateReadFailure::InvalidCertificate)
-        );
-
-        assert_eq!(
-            CertificateDer::try_from_bytes(vec![SYNTHETIC_DER_SEQUENCE_TAG, 0x05, 0x01]),
-            Err(CertificateReadFailure::InvalidCertificate)
-        );
-
-        assert_eq!(
-            CertificateDer::try_from_bytes(vec![
-                SYNTHETIC_DER_SEQUENCE_TAG,
-                0x01,
-                0x00,
-                SYNTHETIC_DER_TRAILING_GARBAGE
-            ]),
-            Err(CertificateReadFailure::InvalidCertificate)
-        );
+        for invalid in [
+            Vec::new(),
+            vec![SYNTHETIC_DER_SEQUENCE_TAG, SYNTHETIC_DER_EMPTY_LENGTH],
+            vec![SYNTHETIC_DER_OCTET_STRING_TAG, SYNTHETIC_DER_EMPTY_LENGTH],
+            valid_der[..valid_der.len() / 2].to_vec(),
+            with_trailing_garbage,
+        ] {
+            assert_eq!(
+                CardCertificate::from_unvalidated(UnvalidatedCertificate::new(invalid.clone())),
+                Err(CertificateReadFailure::InvalidCertificate)
+            );
+            assert_eq!(
+                RootCaCertificate::from_unvalidated(UnvalidatedCertificate::new(invalid)),
+                Err(CertificateReadFailure::InvalidCertificate)
+            );
+        }
     }
 
     #[test]
-    fn card_certificate_into_der_preserves_der_type() {
-        let der = CertificateDer::from_validated(vec![
-            SYNTHETIC_DER_SEQUENCE_TAG,
-            SYNTHETIC_DER_EMPTY_LENGTH,
-        ]);
-        let cert = CardCertificate::new(CardKeyProfile::Rsa2048, der.clone());
-        assert_eq!(cert.profile(), CardKeyProfile::Rsa2048);
-        assert_eq!(cert.der(), &der);
-        let extracted_der: CertificateDer = cert.into_der();
-        assert_eq!(extracted_der, der);
+    fn card_certificate_round_trips_canonical_der_for_every_supported_profile() {
+        for profile in [
+            CardKeyProfile::Rsa2048,
+            CardKeyProfile::Rsa3072,
+            CardKeyProfile::EcdsaP256,
+            CardKeyProfile::EcdsaP384,
+        ] {
+            let original_der = synthetic_certificate_der(profile, SYNTHETIC_SERIAL);
+            let cert = CardCertificate::from_unvalidated(UnvalidatedCertificate::new(
+                original_der.clone(),
+            ))
+            .expect("synthetic certificate admits");
+            assert_eq!(cert.profile(), profile);
+            assert!(cert.validity_start_epoch_seconds().is_some());
+            assert_eq!(cert.to_der(), original_der);
+        }
+        let high_serial_der =
+            synthetic_certificate_der(CardKeyProfile::Rsa3072, HIGH_BIT_SYNTHETIC_SERIAL);
+        let high_serial_cert =
+            CardCertificate::from_unvalidated(UnvalidatedCertificate::new(high_serial_der.clone()))
+                .expect("high-bit serial RSA-3072 certificate admits");
+        assert_eq!(high_serial_cert.to_der(), high_serial_der);
+    }
+
+    #[test]
+    fn ca_certificate_admission_requires_ca_constraints_and_round_trips_der() {
+        let leaf_der = synthetic_certificate_der(CardKeyProfile::Rsa2048, SYNTHETIC_SERIAL);
+        assert_eq!(
+            RootCaCertificate::from_unvalidated(UnvalidatedCertificate::new(leaf_der.clone())),
+            Err(CertificateReadFailure::InvalidCertificate)
+        );
+        assert_eq!(
+            IntermediateCaCertificate::from_unvalidated(UnvalidatedCertificate::new(leaf_der)),
+            Err(CertificateReadFailure::InvalidCertificate)
+        );
+
+        let ca_der = synthetic_ca_certificate_der(SYNTHETIC_SERIAL);
+        let root = RootCaCertificate::from_unvalidated(UnvalidatedCertificate::new(ca_der.clone()))
+            .expect("CA certificate admits as root");
+        assert_eq!(root.to_der(), ca_der);
+        let intermediate = IntermediateCaCertificate::from_unvalidated(
+            UnvalidatedCertificate::new(ca_der.clone()),
+        )
+        .expect("CA certificate admits as intermediate");
+        assert_eq!(intermediate.to_der(), ca_der);
     }
 
     #[test]
