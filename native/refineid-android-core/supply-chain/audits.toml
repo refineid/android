@@ -1,6 +1,12 @@
 
 # cargo-vet audits file
 
+[[audits.android_system_properties]]
+who = "Petri Koistinen"
+criteria = "safe-to-deploy"
+delta = "0.1.5 -> 0.1.7"
+notes = "Fixes soundness bugs in C callback FFI: marks property_callback extern C, fixes __system_property_read_callback return type, returns None on NULL/empty/non-UTF-8 values instead of panicking across FFI, scopes libc dependency to target_os = android, and adds unit tests."
+
 [[audits.jni]]
 who = "Petri Koistinen"
 criteria = "safe-to-deploy"
