@@ -95,11 +95,16 @@ transport.
 - Reads ask the holder nothing. Authentication and document signing ask for
   their PIN on the phone, and entering it is the holder's consent; every PIN
   prompt on screen reports `consent_shown`. There is no other consent view
-  (section 8.2 item 3). The prompt names the paired computer and, for an
-  authentication, the program the operation context names, each under its
-  own label. It never names a site: the phone cannot know one (core STPA
-  CC-55).
-- PIN 1 is asked once and held only in memory, never in storage, bound to
+  (section 8.2 item 3). The prompt names the paired computer.
+- For Web eID (RAPP v26.12.25 section 9.2) the unlocked phone also shows
+  the complete HTTPS origin reported by the computer. The Core engine
+  checks the digest against the origin and nonce hash. The phone matches
+  the selected certificate again on the live card before sending PIN 1.
+  Each attempt requires fresh input. A wrong PIN can prompt again locally
+  with at least two tries left. Cancellation, a card switch or a lost
+  response never causes an automatic retry. The phone neither takes a
+  PIN from the TLS cache nor puts the Web eID entry there.
+- For TLS, PIN 1 is asked once and held only in memory, never in storage, bound to
   the card that accepted it, named by its authentication certificate. It is
   held only when that card's PIN 1 counter read pristine before the VERIFY;
   otherwise it serves its one operation. A PIN 1 held for one card is never
@@ -124,9 +129,9 @@ transport.
   card answers for itself, spending nothing: the operation ends as
   `retry_floor` on the wire and the holder is told that PIN is blocked and
   the PUK resets it. A wrong PIN
-  with at least three attempts left re-prompts on the phone with the count;
+  with at least two attempts left re-prompts on the phone with the count;
   the requester learns nothing of it (section 10.2).
-- A PIN command the card did not answer is sent again, once the card is
+- Outside Web eID, a PIN command the card did not answer is sent again, once the card is
   back, only when the PIN's attempts read before and after, from the same
   card, show the card did not count it. Attempts that fell mean the card counted the PIN wrong: it is
   forgotten and the holder asked again, subject to the floor. Without both
@@ -207,15 +212,10 @@ through JNA, so `jna` with the `aar` artifact type is a dependency.
 
 ## Core revision
 
-Both native crates depend on refineid-core `main` as a git dependency and
-build against its latest commit. Before any cargo build, test or Clippy run,
-`refreshAndroidCoreRevision` and `refreshRappCoreRevision` run
-`cargo update --package` on one core package, which moves the whole core git
-source in that crate's `Cargo.lock` to the current `main` commit. Third-party
-crates stay at their locked versions and every cargo build runs with
-`--locked`. A build that picked up a newer core leaves the updated
-`Cargo.lock` in the working tree; it is committed with the next change. A
-local core checkout is never required.
+The Android native crates use the pinned Core submodule. Run
+`git submodule update --init core` in a new checkout. Regenerate the
+RAPP bindings after changing the pin. The phone and requester must
+both speak RAPP v26.12.25 for this Web eID flow.
 
 ## Measured so far
 

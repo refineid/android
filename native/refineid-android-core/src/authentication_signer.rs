@@ -1009,6 +1009,18 @@ mod tests {
     }
 
     #[test]
+    fn web_eid_permits_two_but_refuses_the_last_try_even_on_the_final_probe() {
+        const TWO_ATTEMPTS: u8 = 2;
+        for attempts in [TWO_ATTEMPTS, LOW_RETRIES] {
+            let (mut transport, bound, before_verify) = web_script(status(TWO_ATTEMPTS));
+            transport.public_responses[before_verify - 1] = response(status(attempts), Vec::new());
+            let allowed = attempts == TWO_ATTEMPTS;
+            assert_eq!(web_request(&mut transport, &bound, &|| true), allowed);
+            assert_eq!(transport.credential_calls, usize::from(allowed));
+        }
+    }
+
+    #[test]
     fn web_eid_stops_before_verify_or_sign_when_cancelled() {
         use std::cell::Cell;
         for allowed in [0, 1] {
