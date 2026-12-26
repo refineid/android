@@ -394,15 +394,43 @@ mod tests {
     /// The preflight's header-only VERIFY, or the one that resolves the
     /// numbering of a standalone verification.
     const SINGLE_PROBE_CALLS: usize = 1;
-    /// The preflight's probe and the probe of the VERIFY primitive's floor.
-    const PROBES_BEFORE_PIN: usize = 2;
-    /// Those two probes, MSE:SET, PSO:HASH and PSO:CDS.
-    const FULL_RSA_PUBLIC_CALLS: usize = 5;
+    /// Standalone verification probes: the numbering/floor VERIFY plus two
+    /// GET DATA PIN-container reads for the core activation gate.
+    const STANDALONE_PROBES_BEFORE_PIN: usize = 3;
+    /// The preflight's probe, the VERIFY primitive's floor probe, and two
+    /// GET DATA PIN-container reads for the core activation gate.
+    const PROBES_BEFORE_PIN: usize = 4;
+    /// Those four probes, MSE:SET, PSO:HASH and PSO:CDS.
+    const FULL_RSA_PUBLIC_CALLS: usize = 7;
     /// The preflight's probe, MSE:SET, PSO:HASH and PSO:CDS.
     const VERIFIED_RSA_PUBLIC_CALLS: usize = 4;
-    const PSO_HASH_PUBLIC_COMMAND_INDEX: usize = 3;
+    const PSO_HASH_PUBLIC_COMMAND_INDEX: usize = 5;
     const VERIFY_INSTRUCTION: u8 = 0x20;
     const INSTRUCTION_OFFSET: usize = 1;
+    /// High byte of the PIN changed tag (`DF 2F`, FINEID S1 v4.2 section 3.15.3).
+    const PIN_CHANGED_TAG_HIGH: u8 = 0xDF;
+    /// Low byte of the PIN changed tag (`DF 2F`, FINEID S1 v4.2 section 3.15.3).
+    const PIN_CHANGED_TAG_LOW: u8 = 0x2F;
+    /// Value length of the PIN changed tag (FINEID S1 v4.2 section 3.15.3).
+    const PIN_CHANGED_LEN: u8 = 0x01;
+    /// Changed-flag value of a PIN never changed since manufacture (FINEID S1
+    /// v4.2 section 3.15.3).
+    const PIN_CHANGED_FLAG_UNCHANGED: u8 = 0x00;
+    /// Changed-flag value of a PIN already changed since manufacture (FINEID S1
+    /// v4.2 section 3.15.3).
+    const PIN_CHANGED_FLAG_CHANGED: u8 = 0x01;
+    const CHANGED_PIN_CONTAINER: [u8; 4] = [
+        PIN_CHANGED_TAG_HIGH,
+        PIN_CHANGED_TAG_LOW,
+        PIN_CHANGED_LEN,
+        PIN_CHANGED_FLAG_CHANGED,
+    ];
+    const UNCHANGED_PIN_CONTAINER: [u8; 4] = [
+        PIN_CHANGED_TAG_HIGH,
+        PIN_CHANGED_TAG_LOW,
+        PIN_CHANGED_LEN,
+        PIN_CHANGED_FLAG_UNCHANGED,
+    ];
     const SYNTHETIC_PIN: &[u8] = b"1357";
     const SYNTHETIC_MESSAGE: &[u8] = b"authentication request";
     const SYNTHETIC_DIGEST_FILL: u8 = 0x3C;
@@ -477,12 +505,22 @@ mod tests {
         TransportOutcome::Response(ResponseApdu { body, sw1, sw2 })
     }
 
+    fn changed_container() -> TransportOutcome {
+        response(StatusWord::Success, CHANGED_PIN_CONTAINER.to_vec())
+    }
+
+    fn unchanged_container() -> TransportOutcome {
+        response(StatusWord::Success, UNCHANGED_PIN_CONTAINER.to_vec())
+    }
+
     fn rsa_success_script() -> ScriptedTransport {
         let safe = response(status(SAFE_RETRIES), Vec::new());
         ScriptedTransport::new(
             vec![
                 safe.clone(),
                 safe,
+                changed_container(),
+                changed_container(),
                 response(StatusWord::Success, Vec::new()),
                 response(StatusWord::Success, Vec::new()),
                 response(
@@ -503,19 +541,25 @@ mod tests {
     #[test]
     fn standalone_verification_issues_no_signing_commands() {
         let safe = response(status(SAFE_RETRIES), Vec::new());
-        let mut transport = ScriptedTransport::new(vec![safe], StatusWord::Success);
+        let mut transport = ScriptedTransport::new(
+            vec![safe, changed_container(), changed_container()],
+            StatusWord::Success,
+        );
         assert_eq!(
             verify_authentication_pin(&mut transport, SYNTHETIC_PIN.to_vec()),
             Ok(())
         );
         assert_eq!(transport.credential_calls, 1);
-        assert_eq!(transport.public_calls, SINGLE_PROBE_CALLS);
+        assert_eq!(transport.public_calls, STANDALONE_PROBES_BEFORE_PIN);
     }
 
     #[test]
     fn standalone_verification_proves_a_candidate_even_on_a_verified_session() {
         let verified = response(StatusWord::Success, Vec::new());
-        let mut transport = ScriptedTransport::new(vec![verified], status(LOW_RETRIES));
+        let mut transport = ScriptedTransport::new(
+            vec![verified, changed_container(), changed_container()],
+            status(LOW_RETRIES),
+        );
         assert_eq!(
             verify_authentication_pin(&mut transport, SYNTHETIC_PIN.to_vec()),
             Err(AuthenticationSignFailure::WrongPin {
@@ -551,7 +595,10 @@ mod tests {
     fn standalone_verification_of_a_blocked_pin_reaches_the_card_and_reports_blocked() {
         for blocked in blocked_answers() {
             let probe = response(blocked, Vec::new());
-            let mut transport = ScriptedTransport::new(vec![probe], blocked);
+            let mut transport = ScriptedTransport::new(
+                vec![probe, changed_container(), changed_container()],
+                blocked,
+            );
             assert_eq!(
                 verify_authentication_pin(&mut transport, SYNTHETIC_PIN.to_vec()),
                 Err(AuthenticationSignFailure::PinLocked),
@@ -564,7 +611,15 @@ mod tests {
     fn a_blocked_pin_reaches_the_card_and_its_answer_reports_blocked() {
         for blocked in blocked_answers() {
             let probe = response(blocked, Vec::new());
-            let mut transport = ScriptedTransport::new(vec![probe.clone(), probe], blocked);
+            let mut transport = ScriptedTransport::new(
+                vec![
+                    probe.clone(),
+                    probe,
+                    changed_container(),
+                    changed_container(),
+                ],
+                blocked,
+            );
 
             let result = authenticate_and_sign(
                 &mut transport,
@@ -660,7 +715,10 @@ mod tests {
     #[test]
     fn a_wrong_pin_stops_before_mse_and_is_never_replayed() {
         let safe = response(status(SAFE_RETRIES), Vec::new());
-        let mut transport = ScriptedTransport::new(vec![safe.clone(), safe], status(LOW_RETRIES));
+        let mut transport = ScriptedTransport::new(
+            vec![safe.clone(), safe, changed_container(), changed_container()],
+            status(LOW_RETRIES),
+        );
 
         let result = authenticate_and_sign(
             &mut transport,
@@ -755,6 +813,8 @@ mod tests {
                 vec![
                     safe.clone(),
                     safe,
+                    changed_container(),
+                    changed_container(),
                     response(StatusWord::Success, Vec::new()),
                     response(StatusWord::Success, Vec::new()),
                     response(StatusWord::Success, vec![SIGNATURE_FILL; signature_length]),
@@ -811,6 +871,8 @@ mod tests {
                 response(StatusWord::Success, Vec::new()),
                 response(StatusWord::SecurityNotSatisfied, Vec::new()),
                 response(StatusWord::Success, Vec::new()),
+                changed_container(),
+                changed_container(),
                 response(StatusWord::Success, Vec::new()),
                 response(StatusWord::Success, Vec::new()),
                 response(
@@ -867,6 +929,60 @@ mod tests {
         assert_eq!(
             super::map_sign_error::<&str>(refineid_sign::SignError::DegenerateDigest),
             AuthenticationSignFailure::SigningRejected
+        );
+    }
+
+    #[test]
+    fn activation_gate_refusals_stop_before_sending_pin1() {
+        let safe = response(status(SAFE_RETRIES), Vec::new());
+
+        let mut unactivated = ScriptedTransport::new(
+            vec![safe.clone(), safe.clone(), unchanged_container()],
+            StatusWord::Success,
+        );
+        assert!(matches!(
+            authenticate_and_sign(
+                &mut unactivated,
+                AuthenticationSigningAlgorithm::RsaPkcs1Sha256,
+                SYNTHETIC_PIN.to_vec(),
+                AuthenticationSigningInput::Message(SYNTHETIC_MESSAGE),
+            ),
+            Err(AuthenticationSignFailure::Bridge)
+        ));
+        assert_eq!(unactivated.credential_calls, 0);
+
+        let mut refused_channel = ScriptedTransport::new(
+            vec![
+                safe.clone(),
+                safe,
+                response(StatusWord::SecurityNotSatisfied, Vec::new()),
+            ],
+            StatusWord::Success,
+        );
+        assert!(matches!(
+            authenticate_and_sign(
+                &mut refused_channel,
+                AuthenticationSigningAlgorithm::RsaPkcs1Sha256,
+                SYNTHETIC_PIN.to_vec(),
+                AuthenticationSigningInput::Message(SYNTHETIC_MESSAGE),
+            ),
+            Err(AuthenticationSignFailure::Transport)
+        ));
+        assert_eq!(refused_channel.credential_calls, 0);
+
+        assert_eq!(
+            super::map_verify_error::<&str>(refineid_auth::AuthError::ActivationChannelRefused),
+            AuthenticationSignFailure::Transport
+        );
+        assert_eq!(
+            super::map_verify_error::<&str>(refineid_auth::AuthError::ActivationRequired(
+                refineid_auth::PinSlot::Pin1
+            )),
+            AuthenticationSignFailure::Bridge
+        );
+        assert_eq!(
+            super::map_verify_error::<&str>(refineid_auth::AuthError::ActivationUnconfirmed),
+            AuthenticationSignFailure::Bridge
         );
     }
 }

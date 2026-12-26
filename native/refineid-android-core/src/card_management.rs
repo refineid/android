@@ -11,7 +11,6 @@ use refineid_auth::{
 };
 
 use crate::card_certificate::read_authentication_certificate;
-use crate::certificate_validity::validity_start_epoch_seconds;
 
 pub(crate) const MANAGEMENT_TAG_BRIDGE_ERROR: u8 = 0;
 pub(crate) const MANAGEMENT_TAG_SUCCEEDED: u8 = 1;
@@ -83,14 +82,17 @@ pub(crate) fn map_auth_error<E>(error: AuthError<E>) -> CardManagementFailure {
             TransportOutcome::TimeoutUnknownState
             | TransportOutcome::CardReset
             | TransportOutcome::ProtocolDesync,
-        ) => CardManagementFailure::TransportError,
+        )
+        | AuthError::ActivationChannelRefused => CardManagementFailure::TransportError,
         AuthError::RetryFloor(_) => CardManagementFailure::SafetyRefused,
         AuthError::PinLength(_) => CardManagementFailure::InvalidCredential,
         AuthError::Outcome(TransportOutcome::Response(_))
         | AuthError::Command(_)
         | AuthError::Pin2ChangeRequired
         | AuthError::UnsupportedSlot { .. }
-        | AuthError::PinNotAwaitingActivation(_) => CardManagementFailure::BridgeError,
+        | AuthError::PinNotAwaitingActivation(_)
+        | AuthError::ActivationRequired(_)
+        | AuthError::ActivationUnconfirmed => CardManagementFailure::BridgeError,
     }
 }
 
@@ -109,7 +111,7 @@ fn encode_pin_status(status: PinStatus) -> (u8, u8) {
 fn authentication_certificate_validity_start<T: CardTransport>(transport: &mut T) -> Option<i64> {
     read_authentication_certificate(transport)
         .ok()
-        .and_then(|certificate| validity_start_epoch_seconds(certificate.der().as_bytes()))
+        .and_then(|certificate| certificate.validity_start_epoch_seconds())
 }
 
 /// The activation scheme the core decides for the card on `transport`
@@ -507,8 +509,12 @@ mod tests {
     const PIN_CHANGED_TAG_LOW: u8 = 0x2F;
     /// Value length of the PIN changed tag.
     const PIN_CHANGED_LEN: u8 = 1;
-    /// Changed-flag value of a PIN never changed since manufacture.
+    /// Changed-flag value of a PIN never changed since manufacture (FINEID S1
+    /// v4.2 section 3.15.3).
     const PIN_CHANGED_FLAG_UNCHANGED: u8 = 0x00;
+    /// Changed-flag value of a PIN already changed since manufacture (FINEID S1
+    /// v4.2 section 3.15.3).
+    const PIN_CHANGED_FLAG_CHANGED: u8 = 0x01;
 
     /// The body of a PIN container read for a PIN never changed since
     /// manufacture: the changed flag carrying the unchanged value.
@@ -518,6 +524,16 @@ mod tests {
         PIN_CHANGED_LEN,
         PIN_CHANGED_FLAG_UNCHANGED,
     ];
+    /// The body of a PIN container read for a PIN already changed since
+    /// manufacture: the changed flag carrying the changed value.
+    const CHANGED_PIN_CONTAINER: [u8; 4] = [
+        PIN_CHANGED_TAG_HIGH,
+        PIN_CHANGED_TAG_LOW,
+        PIN_CHANGED_LEN,
+        PIN_CHANGED_FLAG_CHANGED,
+    ];
+    /// Two PIN container queries for the core activation gate (PIN 1 and PIN 2).
+    const CITIZEN_ACTIVATION_GATE_OK: [StatusWord; 2] = [StatusWord::Success, StatusWord::Success];
 
     /// Whether `wire` is a PIN container query: GET DATA with the
     /// container query parameters.
@@ -668,8 +684,10 @@ mod tests {
 
     #[test]
     fn change_pin1_at_the_floor_reaches_the_card() {
-        let mut transport =
-            ScriptedTransport::new(&after_citizen_lengths_read(&[remaining(SERVED_RETRIES)]));
+        let mut transcript = after_citizen_lengths_read(&[remaining(SERVED_RETRIES)]);
+        transcript.extend(CITIZEN_ACTIVATION_GATE_OK);
+        let mut transport = ScriptedTransport::new(&transcript);
+        transport.container_body = CHANGED_PIN_CONTAINER.to_vec();
 
         let result = manage_pin(
             &mut transport,
@@ -685,8 +703,10 @@ mod tests {
 
     #[test]
     fn change_pin2_at_the_floor_reaches_the_card() {
-        let mut transport =
-            ScriptedTransport::new(&after_citizen_lengths_read(&[remaining(SERVED_RETRIES)]));
+        let mut transcript = after_citizen_lengths_read(&[remaining(SERVED_RETRIES)]);
+        transcript.extend(CITIZEN_ACTIVATION_GATE_OK);
+        let mut transport = ScriptedTransport::new(&transcript);
+        transport.container_body = CHANGED_PIN_CONTAINER.to_vec();
 
         let result = manage_pin(
             &mut transport,
@@ -703,7 +723,10 @@ mod tests {
     #[test]
     fn a_change_of_a_blocked_pin_reaches_the_card_and_reports_its_answer() {
         for status in blocked_statuses() {
-            let mut transport = ScriptedTransport::new(&after_citizen_lengths_read(&[status]));
+            let mut transcript = after_citizen_lengths_read(&[status]);
+            transcript.extend(CITIZEN_ACTIVATION_GATE_OK);
+            let mut transport = ScriptedTransport::new(&transcript);
+            transport.container_body = CHANGED_PIN_CONTAINER.to_vec();
             transport.credential_answer = Some(StatusWord::AuthenticationBlocked);
             let result = manage_pin(
                 &mut transport,
@@ -714,7 +737,10 @@ mod tests {
             assert_eq!(result, Ok(ManageOutcome::Locked));
             assert_eq!(transport.credential_calls, 1);
 
-            let mut transport = ScriptedTransport::new(&after_citizen_lengths_read(&[status]));
+            let mut transcript = after_citizen_lengths_read(&[status]);
+            transcript.extend(CITIZEN_ACTIVATION_GATE_OK);
+            let mut transport = ScriptedTransport::new(&transcript);
+            transport.container_body = CHANGED_PIN_CONTAINER.to_vec();
             transport.credential_answer = Some(StatusWord::AuthenticationBlocked);
             let result = manage_pin(
                 &mut transport,
@@ -795,18 +821,24 @@ mod tests {
 
     /// Transcripts the floor serves: the PUK at the floor, exhausted or
     /// blocked under each numbering, with the target PIN served or
-    /// blocked.
+    /// blocked, followed by the core recovery gate's activation proof
+    /// (two changed PIN containers on citizen cards, or the blocked
+    /// target PIN probe on organizational cards).
     fn served_puk_transcripts() -> Vec<Vec<StatusWord>> {
         let mut transcripts = Vec::new();
-        let resolutions = citizen_resolutions()
-            .into_iter()
-            .chain([organizational_resolution()]);
-        for resolution in resolutions {
+        for resolution in citizen_resolutions() {
             for counter in served_puk_counters() {
                 let mut transcript = lengths_read(&resolution);
                 transcript.push(counter);
+                transcript.extend(CITIZEN_ACTIVATION_GATE_OK);
                 transcripts.push(transcript);
             }
+        }
+        for counter in served_puk_counters() {
+            let mut transcript = lengths_read(&organizational_resolution());
+            transcript.push(counter);
+            transcript.push(StatusWord::AuthenticationBlocked);
+            transcripts.push(transcript);
         }
         transcripts
     }
@@ -844,6 +876,7 @@ mod tests {
         for (op, new_pin) in unblocks() {
             for transcript in served_puk_transcripts() {
                 let mut transport = ScriptedTransport::new(&transcript);
+                transport.container_body = CHANGED_PIN_CONTAINER.to_vec();
 
                 let result =
                     manage_pin(&mut transport, op, SYNTHETIC_PUK.to_vec(), new_pin.to_vec());
@@ -853,6 +886,41 @@ mod tests {
                 assert!(transport.responses.is_empty());
             }
         }
+    }
+
+    #[test]
+    fn unactivated_citizen_card_refuses_ordinary_change_and_unblock_without_sending_credentials() {
+        for (op, first, second) in [
+            (PinManageOp::ChangePin1, SYNTHETIC_PIN1, SYNTHETIC_NEW_PIN1),
+            (PinManageOp::ChangePin2, SYNTHETIC_PIN2, SYNTHETIC_NEW_PIN2),
+            (PinManageOp::UnblockPin1, SYNTHETIC_PUK, SYNTHETIC_NEW_PIN1),
+            (PinManageOp::UnblockPin2, SYNTHETIC_PUK, SYNTHETIC_NEW_PIN2),
+        ] {
+            let mut transport = ScriptedTransport::new(&after_citizen_lengths_read(&[
+                remaining(SERVED_RETRIES),
+                StatusWord::Success,
+            ]));
+            transport.container_body = UNCHANGED_PIN_CONTAINER.to_vec();
+
+            let result = manage_pin(&mut transport, op, first.to_vec(), second.to_vec());
+
+            assert_eq!(result, Err(CardManagementFailure::BridgeError));
+            assert_eq!(transport.credential_calls, 0);
+        }
+    }
+
+    #[test]
+    fn activation_refused_channel_stops_with_transport_error_without_sending_credentials() {
+        let mut transcript = lengths_read(&[remaining(SERVED_RETRIES)]);
+        transcript.extend([StatusWord::Success, StatusWord::SecurityNotSatisfied]);
+        let mut transport = ScriptedTransport::new(&transcript);
+        transport.container_body = UNCHANGED_PIN_CONTAINER.to_vec();
+
+        let result = activate_by_preset(&mut transport);
+
+        assert_eq!(result, Err(CardManagementFailure::TransportError));
+        assert_eq!(transport.credential_calls, 0);
+        assert!(transport.responses.is_empty());
     }
 
     /// Answers a citizen card awaiting activation by PUK gives after the
@@ -1163,6 +1231,22 @@ mod tests {
         );
         assert_eq!(
             map_auth_error::<&str>(AuthError::Pin2ChangeRequired),
+            CardManagementFailure::BridgeError
+        );
+        assert_eq!(
+            map_auth_error::<&str>(AuthError::ActivationChannelRefused),
+            CardManagementFailure::TransportError
+        );
+        assert_eq!(
+            map_auth_error::<&str>(AuthError::ActivationRequired(refineid_auth::PinSlot::Pin1)),
+            CardManagementFailure::BridgeError
+        );
+        assert_eq!(
+            map_auth_error::<&str>(AuthError::ActivationRequired(refineid_auth::PinSlot::Pin2)),
+            CardManagementFailure::BridgeError
+        );
+        assert_eq!(
+            map_auth_error::<&str>(AuthError::ActivationUnconfirmed),
             CardManagementFailure::BridgeError
         );
     }

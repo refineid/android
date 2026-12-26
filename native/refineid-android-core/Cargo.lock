@@ -551,7 +551,7 @@ checksum = "63b8176103e19a2643978565ca18b50549f6101881c443590420e4dc998a3c69"
 
 [[package]]
 name = "refineid-android-core"
-version = "26.12.25"
+version = "26.12.26"
 dependencies = [
  "jni",
  "refineid-apdu",
@@ -587,6 +587,7 @@ dependencies = [
  "hmac",
  "refineid-apdu",
  "refineid-ber",
+ "refineid-cms",
  "refineid-pkcs15",
  "sha2",
  "subtle",

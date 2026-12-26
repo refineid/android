@@ -9,7 +9,7 @@
 use jni::objects::{JByteArray, JClass, JObject, JValue};
 use jni::sys::{jint, jlong};
 use jni::{Env, NativeMethod, jni_sig, jni_str};
-use refineid_cms::x509::DateTime;
+use refineid_cms::x509::{DateTime, OwnedCert};
 use refineid_doc_sign::verification::trust::{AnchorRole, TrustAnchor, TrustAnchors};
 use refineid_doc_sign::verification::trusted_list::{
     LOTL_LOCATION, MAX_LIST_BYTES, ServiceType, TrustedLists, lotl_signers,
@@ -159,43 +159,48 @@ fn epoch_time(seconds: u64) -> Option<DateTime> {
     DateTime::from_unix_duration(Duration::from_secs(seconds)).ok()
 }
 
-fn encode_anchors(anchors: &TrustAnchors, at: Duration) -> Option<Vec<u8>> {
+fn active_timestamp_certificates(anchors: &TrustAnchors, at: Duration) -> Option<Vec<&OwnedCert>> {
     let mut certificates = Vec::new();
     for anchor in anchors.anchors() {
-        let cert = anchor.certificate();
         if anchor.role() == AnchorRole::TimeStamping
             && anchor.granted().iter().any(|period| {
                 period.from().unix_duration() <= at
                     && period.to().is_none_or(|until| at <= until.unix_duration())
             })
         {
-            let encoded = cert.as_der();
-            if encoded.is_empty() || encoded.len() > MAXIMUM_CERTIFICATE_BYTES {
-                return None;
-            }
-            if !certificates.contains(&encoded) {
-                certificates.push(encoded);
-                if certificates.len() > MAXIMUM_ANCHORS {
+            let cert = anchor.certificate();
+            if !certificates.contains(&cert) {
+                if certificates.len() >= MAXIMUM_ANCHORS {
                     return None;
                 }
+                certificates.push(cert);
             }
         }
     }
+    Some(certificates)
+}
+
+fn encode_anchors(anchors: &TrustAnchors, at: Duration) -> Option<Vec<u8>> {
+    let certificates = active_timestamp_certificates(anchors, at)?;
     let mut reply = u32::try_from(certificates.len())
         .ok()?
         .to_be_bytes()
         .to_vec();
-    for certificate in certificates {
+    for cert in certificates {
+        let encoded = cert.to_der();
+        if encoded.is_empty() || encoded.len() > MAXIMUM_CERTIFICATE_BYTES {
+            return None;
+        }
         if reply
             .len()
             .checked_add(WORD_BYTES)?
-            .checked_add(certificate.len())?
+            .checked_add(encoded.len())?
             > MAXIMUM_ANCHOR_REPLY_BYTES
         {
             return None;
         }
-        reply.extend_from_slice(&u32::try_from(certificate.len()).ok()?.to_be_bytes());
-        reply.extend_from_slice(certificate);
+        reply.extend_from_slice(&u32::try_from(encoded.len()).ok()?.to_be_bytes());
+        reply.extend_from_slice(&encoded);
     }
     Some(reply)
 }
@@ -331,7 +336,10 @@ mod tests {
             encoded_count(&anchors, GRANTED_AT),
             EXPECTED_CERTIFICATE_COUNT
         );
-        assert_eq!(&encoded[WORD_BYTES + WORD_BYTES..], certificate.as_der());
+        assert_eq!(
+            &encoded[WORD_BYTES + WORD_BYTES..],
+            certificate.to_der().as_slice()
+        );
     }
 
     #[test]
