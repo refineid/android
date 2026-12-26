@@ -34,6 +34,13 @@ audit_crate() {
     if command -v cargo-audit > /dev/null 2>&1 || cargo audit --version > /dev/null 2>&1; then
         (cd "$crate" && cargo audit -D warnings)
     fi
+    if [[ -d "$crate/supply-chain" ]]; then
+        if command -v cargo-vet > /dev/null 2>&1 || cargo vet --version > /dev/null 2>&1; then
+            (cd "$crate" && cargo vet --locked)
+        else
+            echo "note: cargo-vet not installed; skipping local supply-chain audit for $crate" >&2
+        fi
+    fi
 }
 
 if [[ "$need_py_scripts" == "1" ]]; then

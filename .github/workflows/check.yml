@@ -61,7 +61,7 @@ jobs:
           java-version: '27'
 
       - name: Set up Gradle
-        uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+        uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
         with:
           cache-read-only: ${{ github.event_name == 'pull_request' }}
 
@@ -119,7 +119,7 @@ jobs:
         run: rustup target add aarch64-linux-android x86_64-linux-android
 
       - name: Install cargo-ndk
-        uses: taiki-e/install-action@9f78f439ff4ba5688fff80825994fe9316579347 # v2.90.17
+        uses: taiki-e/install-action@17db32337b3715288dea8304bf85edea507ed2df # v2.91.4
         with:
           tool: cargo-ndk@4.1.2
 
@@ -141,3 +141,239 @@ jobs:
       - name: Run independent EU DSS 6.5.1 validation gate
         working-directory: refineid-android
         run: sh tools/dss-gate.sh
+
+  verify-vet:
+    if: >-
+      github.event_name != 'pull_request' ||
+      (github.event.pull_request.user.login == 'dependabot[bot]' &&
+       github.event.pull_request.head.repo.full_name == github.repository &&
+       startsWith(github.head_ref, 'dependabot/cargo/') &&
+       !github.event.pull_request.draft)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - name: Check out refineid-android
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: refineid-android
+          submodules: recursive
+          persist-credentials: false
+
+      - name: Confirm checked-out revision matches event SHA
+        working-directory: refineid-android
+        shell: bash
+        env:
+          EXPECTED_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          actual=$(git rev-parse HEAD)
+          if [ "$actual" != "$EXPECTED_SHA" ]; then
+            echo "::error::Checked out $actual, expected $EXPECTED_SHA" >&2
+            exit 1
+          fi
+
+      - name: Install cargo-vet
+        uses: taiki-e/install-action@17db32337b3715288dea8304bf85edea507ed2df # v2.91.4
+        with:
+          tool: cargo-vet@0.10.3
+
+      - name: Run cargo-vet
+        id: vet
+        working-directory: refineid-android
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          EXPECTED_SHA: ${{ github.sha }}
+          ARTIFACT_DIR: ${{ runner.temp }}/vet-imports-artifact
+        run: |
+          set -euo pipefail
+          PYTHONDONTWRITEBYTECODE=1 python3 - <<'PY'
+          import hashlib
+          import json
+          import os
+          import pathlib
+          import shutil
+          import subprocess
+          import sys
+          import time
+
+          event_name = os.environ["EVENT_NAME"]
+          expected_sha = os.environ["EXPECTED_SHA"]
+          artifact_dir = pathlib.Path(os.environ["ARTIFACT_DIR"])
+          crates = [
+              "native/refineid-android-core",
+              "native/refineid-rapp-android",
+              "native/refineid-doc-sign-android",
+          ]
+          allowed_imports = {f"{c}/supply-chain/imports.lock" for c in crates}
+
+          def inspect_workspace(allow_imports_mod: bool) -> list[str]:
+              st = subprocess.run(["git", "status", "--porcelain", "-z"], capture_output=True, check=True)
+              entries = [e for e in st.stdout.split(b"\x00") if e]
+              changed_imports: list[str] = []
+              for raw in entries:
+                  text = raw.decode("utf-8", errors="strict")
+                  if len(text) < 4 or text[:2] != " M":
+                      print(f"::error::Unexpected git status entry after cargo vet: {text!r}", file=sys.stderr)
+                      sys.exit(1)
+                  rel = text[3:]
+                  if not allow_imports_mod or rel not in allowed_imports:
+                      print(f"::error::Unexpected file modified by cargo vet: {rel}", file=sys.stderr)
+                      sys.exit(1)
+                  changed_imports.append(rel)
+              return sorted(set(changed_imports))
+
+          def validate_failures(raw_failures: object) -> list[dict] | None:
+              if not isinstance(raw_failures, list) or not raw_failures:
+                  return None
+              validated: list[dict] = []
+              for item in raw_failures:
+                  if (
+                      not isinstance(item, dict)
+                      or not isinstance(item.get("name"), str)
+                      or not item["name"]
+                      or not isinstance(item.get("version"), str)
+                      or not item["version"]
+                  ):
+                      return None
+                  validated.append(item)
+              return validated
+
+          def run_vet(crate: str, locked: bool) -> tuple[str, list[dict]]:
+              cmd = [
+                  "cargo", "vet", "check",
+                  "--no-registry-suggestions",
+                  "--no-minimize-exemptions",
+                  "--output-format=json",
+              ]
+              if locked:
+                  cmd.insert(3, "--locked")
+              attempts = 1 if locked else 2
+              last_err = ""
+              for attempt in range(attempts):
+                  res = subprocess.run(cmd, cwd=crate, capture_output=True, text=True, check=False)
+                  try:
+                      payload = json.loads(res.stdout)
+                  except json.JSONDecodeError:
+                      last_err = f"non-JSON output (rc={res.returncode}): {(res.stderr or res.stdout).strip()[:400]}"
+                  else:
+                      if not isinstance(payload, dict):
+                          last_err = f"unexpected JSON payload type: {type(payload).__name__}"
+                      elif payload.get("error") is not None:
+                          last_err = f"cargo vet error (rc={res.returncode}): {payload['error']}"
+                      else:
+                          conclusion = payload.get("conclusion")
+                          if conclusion == "success":
+                              if res.returncode != 0:
+                                  last_err = f"success JSON with rc={res.returncode}"
+                              else:
+                                  return "success", []
+                          elif conclusion == "fail (vetting)":
+                              failures = validate_failures(payload.get("failures"))
+                              if res.returncode in (1, 255) and failures is not None:
+                                  return "unvetted", failures
+                              last_err = f"malformed fail (vetting) payload (rc={res.returncode})"
+                          else:
+                              last_err = f"unexpected conclusion {conclusion!r} (rc={res.returncode})"
+                  if attempt + 1 < attempts:
+                      print(f"::warning::{crate}: transient cargo-vet failure ({last_err}); restoring and retrying in 5s", flush=True)
+                      subprocess.run(["git", "checkout", "--", f"{crate}/supply-chain/imports.lock"], check=True)
+                      time.sleep(5)
+              print(f"::error::{crate}: cargo-vet failed closed: {last_err}", file=sys.stderr)
+              sys.exit(1)
+
+          locked_mode = event_name != "pull_request"
+          any_unvetted = False
+          for crate in crates:
+              print(f"::group::{crate}", flush=True)
+              status, failures = run_vet(crate, locked=locked_mode)
+              if status == "success":
+                  print(f"{crate}: cargo vet check succeeded (locked={locked_mode})", flush=True)
+              else:
+                  any_unvetted = True
+                  names = ", ".join(f"{f['name']}@{f['version']}" for f in failures[:20])
+                  print(f"{crate}: unvetted dependencies: {names}", flush=True)
+              print("::endgroup::", flush=True)
+
+          # Always validate workspace state before accepting EITHER waiting or success.
+          changed_imports = inspect_workspace(allow_imports_mod=not locked_mode)
+
+          gh_out = pathlib.Path(os.environ["GITHUB_OUTPUT"])
+          if any_unvetted:
+              if locked_mode:
+                  sys.exit(1)
+              with gh_out.open("a", encoding="utf-8") as fh:
+                  fh.write("passed=false\nmanifest_sha=\nmanifest_suffix=\n")
+              print("Unvetted dependencies found; waiting for upstream cargo-vet audits.")
+              sys.exit(0)
+
+          manifest_sha = ""
+          manifest_suffix = ""
+          if not locked_mode:
+              # Snapshot exact file bytes/digests before --locked, verify they stay identical after --locked,
+              # and build the artifact directly from those verified bytes.
+              pre_locked_files: dict[str, tuple[bytes, str]] = {}
+              for rel in changed_imports:
+                  src = pathlib.Path(rel)
+                  if src.is_symlink() or not src.is_file():
+                      print(f"::error::Invalid imports.lock file: {rel}", file=sys.stderr)
+                      sys.exit(1)
+                  data = src.read_bytes()
+                  pre_locked_files[rel] = (data, hashlib.sha256(data).hexdigest())
+
+              for crate in crates:
+                  status, _ = run_vet(crate, locked=True)
+                  if status != "success":
+                      print(f"::error::{crate}: post-refresh cargo vet --locked failed", file=sys.stderr)
+                      sys.exit(1)
+              changed_after_locked = inspect_workspace(allow_imports_mod=True)
+              if changed_after_locked != changed_imports:
+                  print("::error::Workspace file set changed during post-refresh locked verification", file=sys.stderr)
+                  sys.exit(1)
+              for rel, (_, pre_digest) in pre_locked_files.items():
+                  post_data = pathlib.Path(rel).read_bytes()
+                  if hashlib.sha256(post_data).hexdigest() != pre_digest:
+                      print(f"::error::File content changed during post-refresh locked verification: {rel}", file=sys.stderr)
+                      sys.exit(1)
+
+              if artifact_dir.exists():
+                  shutil.rmtree(artifact_dir)
+              artifact_dir.mkdir(parents=True)
+              manifest_files: dict[str, str] = {}
+              for rel in changed_imports:
+                  data, digest = pre_locked_files[rel]
+                  manifest_files[rel] = digest
+                  dest = artifact_dir / rel
+                  dest.parent.mkdir(parents=True, exist_ok=True)
+                  dest.write_bytes(data)
+              manifest = {
+                  "schema_version": 1,
+                  "checked_merge_sha": expected_sha,
+                  "files": manifest_files,
+              }
+              manifest_bytes = (json.dumps(manifest, indent=2, sort_keys=True) + "\n").encode("utf-8")
+              (artifact_dir / "manifest.json").write_bytes(manifest_bytes)
+              manifest_sha = hashlib.sha256(manifest_bytes).hexdigest()
+              manifest_suffix = f" manifest {manifest_sha}"
+
+          with gh_out.open("a", encoding="utf-8") as fh:
+              fh.write(f"passed=true\nmanifest_sha={manifest_sha}\nmanifest_suffix={manifest_suffix}\n")
+          PY
+
+      - name: Upload refreshed imports.lock artifact
+        if: steps.vet.outputs.passed == 'true' && github.event_name == 'pull_request'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: vet-imports-${{ github.sha }}-a${{ github.run_attempt }}-${{ steps.vet.outputs.manifest_sha }}
+          path: ${{ runner.temp }}/vet-imports-artifact
+          retention-days: 30
+          if-no-files-found: error
+
+      - name: Verify Dependabot pull request on ${{ github.sha }}${{ steps.vet.outputs.manifest_suffix }}
+        if: steps.vet.outputs.passed == 'true'
+        shell: bash
+        env:
+          VERIFIED_SHA: ${{ github.sha }}
+        run: echo "cargo vet passed on ${VERIFIED_SHA}"

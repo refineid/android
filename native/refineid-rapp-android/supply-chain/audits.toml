@@ -1,0 +1,14 @@
+
+# cargo-vet audits file
+
+[[audits.zeroize]]
+who = "Petri Koistinen"
+criteria = "safe-to-deploy"
+delta = "1.9.0 -> 1.9.1"
+notes = "Zeroizing no longer derives Debug (the wrapped secret is not printed); Vec zeroing wipes the spare capacity before clear so elements are wiped once; the internal optimization_barrier calls after volatile writes are removed; the fallback barrier reads the byte as MaybeUninit. The project's fixed arrays and byte vectors still end in the same volatile writes."
+
+[[audits.zeroize]]
+who = "Petri Koistinen"
+criteria = "safe-to-deploy"
+delta = "1.9.1 -> 1.9.2"
+notes = "Adds src/bulk.rs and zeroize_bytes: on targets with stable asm! (x86/x86_64/aarch64/arm/arm64ec/riscv/loongarch64/s390x) zeroes slices via slice::fill or ptr::write_bytes followed by optimization_barrier (readonly/nostack asm!), and on other targets uses 16-byte chunked ptr::write_volatile (MaybeUninit<u8> for padding/uninit). Fallback optimization_barrier uses core::hint::black_box. Safety invariants verified; no new runtime dependencies."
