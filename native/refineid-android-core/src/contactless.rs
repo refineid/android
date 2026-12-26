@@ -14,6 +14,7 @@
 use std::sync::Mutex;
 
 use refineid_apdu::{CardTransport, TransportOutcome};
+use refineid_card_ops::document::{IssuerPath, LeafSlot};
 use refineid_cms::x509::OwnedCert;
 use refineid_pace::{
     Can, OpenedByCan, PaceError, PaceSession, SmTransport, UnvalidatedCan, read_card_access,
@@ -196,49 +197,47 @@ pub(crate) fn set_last_read_intermediate_ca(cert: Option<IntermediateCaCertifica
     }
 }
 
-/// Read one optional on-card CA certificate under MF. Absent/refused or
-/// unparseable files are ignored (`Ok(None)`); transport, card-unavailable,
-/// and secure-messaging errors propagate immediately so the session ends
-/// cleanly rather than issuing further protected commands.
-fn read_optional_ca_slot<T: CardTransport + Pkcs15Ops>(
-    secure: &mut T,
-    slot: CertSlot,
-) -> Result<Option<UnvalidatedCertificate>, CertificateReadFailure> {
-    match secure.read_certificate(slot) {
-        Ok(cert) => Ok(Some(cert)),
-        Err(
-            Pkcs15Error::Status(_)
-            | Pkcs15Error::Empty
-            | Pkcs15Error::TooLarge
-            | Pkcs15Error::InvalidData(_),
-        ) => Ok(None),
-        Err(error) => Err(map_pkcs15_error(error)),
-    }
+pub(crate) fn clear_last_read_ca_certificates() {
+    set_last_read_root_ca(None);
+    set_last_read_intermediate_ca(None);
 }
 
+/// Discover on-card CA certificates chaining `leaf` via core's shared
+/// `EF.ODF`/`EF.CDF` + fixed-slot fallback (`IssuerPath::discover`), restore
+/// the PKCS#15 application, and publish the direct issuing intermediate CA
+/// (the first element of `IssuerPath::intermediates`, matching FINEID's
+/// 3-tier hierarchy) and terminating root CA for this card presence.
+///
+/// Clears the in-memory CA cache up front and publishes discovered entries
+/// only after PKCS#15 re-selection succeeds, so neither a prior card's CAs nor
+/// a failed open can leak into the process-wide getters. Absent or malformed
+/// optional CA files are skipped by `IssuerPath::discover`; fatal transport or
+/// outcome errors propagate immediately so no further protected commands go
+/// out.
 pub(crate) fn read_on_card_ca_certificates<T: CardTransport + Pkcs15Ops>(
     secure: &mut T,
+    leaf: &OwnedCert,
 ) -> Result<(), CertificateReadFailure> {
-    if get_last_read_root_ca().is_some() && get_last_read_intermediate_ca().is_some() {
-        return Ok(());
-    }
-    if get_last_read_root_ca().is_none()
-        && let Some(cert) = read_optional_ca_slot(secure, CertSlot::RootCa)?
-        && let Ok(root_ca) = RootCaCertificate::from_unvalidated(cert)
-    {
-        set_last_read_root_ca(Some(root_ca));
-    }
-    if get_last_read_intermediate_ca().is_none()
-        && let Some(cert) = read_optional_ca_slot(secure, CertSlot::IssuingCaEcc)?
-        && let Ok(inter_ca) = IntermediateCaCertificate::from_unvalidated(cert)
-    {
-        set_last_read_intermediate_ca(Some(inter_ca));
-    }
-    // `read_certificate` for RootCa / IssuingCaEcc selects the MF before
-    // trying the EF, so restore the PKCS#15 application even when neither
-    // FINEID CA file is present (e.g., on EstEID 2025). Propagate any
-    // restore failure so no subsequent PIN probe runs in the MF.
-    secure.select_pkcs15_application().map_err(map_pkcs15_error)
+    clear_last_read_ca_certificates();
+    let path = IssuerPath::discover(secure, leaf, LeafSlot::Authentication, &[])
+        .map_err(map_pkcs15_error)?;
+    let root_ca = path
+        .complete()
+        .and_then(|(root, _)| RootCaCertificate::from_owned(root.clone()).ok());
+    let intermediate_ca = path
+        .intermediates()
+        .first()
+        .and_then(|ca| IntermediateCaCertificate::from_owned(ca.clone()).ok());
+    // `IssuerPath::discover` may select the MF for fallback CA files or follow
+    // an ODF/CDF path outside the PKCS#15 DF, so restore the PKCS#15
+    // application even when no CA files are present (e.g., on EstEID 2025).
+    // Publish the discovered CAs only after PKCS#15 restoration succeeds.
+    secure
+        .select_pkcs15_application()
+        .map_err(map_pkcs15_error)?;
+    set_last_read_root_ca(root_ca);
+    set_last_read_intermediate_ca(intermediate_ca);
+    Ok(())
 }
 
 /// The command of a CA certificate read that the card answered last.
@@ -391,6 +390,7 @@ fn open_selected<T>(secure: &mut T) -> ContactlessOpenOutcome
 where
     T: CardTransport + Pkcs15Ops,
 {
+    clear_last_read_ca_certificates();
     let certificate = match read_authentication_certificate(secure) {
         Ok(certificate) => certificate,
         Err(failure) => return ContactlessOpenOutcome::Failure(failure),
@@ -398,7 +398,7 @@ where
     if let Some((scheme, needs)) = activation_needs(secure, &certificate) {
         return ContactlessOpenOutcome::ActivationRequired(scheme, needs);
     }
-    if let Err(failure) = read_on_card_ca_certificates(secure) {
+    if let Err(failure) = read_on_card_ca_certificates(secure, certificate.certificate()) {
         return ContactlessOpenOutcome::Failure(failure);
     }
     match probe_pin_preflight(secure, PinSlot::Pin1) {
@@ -1354,23 +1354,26 @@ mod tests {
 
     #[test]
     fn a_can_handshake_never_starts_against_an_organization_card() {
-        for domain in [
-            refineid_pace::PaceDomain::NistP384,
-            refineid_pace::PaceDomain::NistP256,
-        ] {
-            let (outcome, exchange) = contactless_connect(
-                ContactlessSessionOwner::Nfc,
-                ApduCardTransport::new(card_access_exchange(domain)),
-                SYNTHETIC_CAN_DIGITS.to_vec(),
-            );
-            assert!(matches!(
-                outcome,
-                ContactlessOpenOutcome::Failure(CertificateReadFailure::OrganizationCard)
-            ));
-            assert!(
-                sent_general_authenticate(&exchange.into_exchange()).is_empty(),
-                "no PACE GENERAL AUTHENTICATE starts against an organization card"
-            );
+        for can_status in [SW_REFERENCE_NOT_FOUND, SW_SUCCESS] {
+            for domain in [
+                refineid_pace::PaceDomain::NistP384,
+                refineid_pace::PaceDomain::NistP256,
+            ] {
+                let exchange = card_access_exchange_with_statuses(domain, can_status, SW_SUCCESS);
+                let (outcome, exchange) = contactless_connect(
+                    ContactlessSessionOwner::Nfc,
+                    ApduCardTransport::new(exchange),
+                    SYNTHETIC_CAN_DIGITS.to_vec(),
+                );
+                assert!(matches!(
+                    outcome,
+                    ContactlessOpenOutcome::Failure(CertificateReadFailure::OrganizationCard)
+                ));
+                assert!(
+                    sent_general_authenticate(&exchange.into_exchange()).is_empty(),
+                    "no PACE GENERAL AUTHENTICATE starts against an organization card"
+                );
+            }
         }
     }
 
@@ -1424,7 +1427,11 @@ mod tests {
 
     #[test]
     fn a_card_naming_no_kind_starts_no_pace_handshake() {
-        let mut exchange = card_access_exchange(refineid_pace::PaceDomain::NistP384);
+        let mut exchange = card_access_exchange_with_statuses(
+            refineid_pace::PaceDomain::NistP384,
+            SW_REFERENCE_NOT_FOUND,
+            SW_REFERENCE_NOT_FOUND,
+        );
         let info = exchange.file.clone();
         let mixed: Vec<u8> = [
             info.get(2..).expect("the SET has a header"),
@@ -1486,11 +1493,15 @@ mod tests {
 
         set_last_read_root_ca(None);
         set_last_read_intermediate_ca(None);
+        let leaf = crate::card_certificate::test_certs::synthetic_owned_cert(
+            crate::card_certificate::CardKeyProfile::EcdsaP384,
+            SYNTHETIC_CERT_SERIAL,
+        );
         let mut transport = ApduCardTransport::new(AbsentCaExchange {
             commands: Vec::new(),
             not_found_count: 0,
         });
-        read_on_card_ca_certificates(&mut transport)
+        read_on_card_ca_certificates(&mut transport, &leaf)
             .expect("PKCS#15 re-select succeeds when CA files are absent");
         let exchange = transport.into_exchange();
         assert!(
@@ -1533,17 +1544,19 @@ mod tests {
 
         set_last_read_root_ca(None);
         set_last_read_intermediate_ca(None);
+        let leaf = crate::card_certificate::test_certs::synthetic_owned_cert(
+            crate::card_certificate::CardKeyProfile::EcdsaP384,
+            SYNTHETIC_CERT_SERIAL,
+        );
         let mut transport = ApduCardTransport::new(FailingRestoreExchange);
         assert_eq!(
-            read_on_card_ca_certificates(&mut transport),
+            read_on_card_ca_certificates(&mut transport, &leaf),
             Err(CertificateReadFailure::Rejected)
         );
     }
 
     #[test]
     fn read_on_card_ca_certificates_stops_immediately_on_transport_timeout() {
-        use refineid_pkcs15::PKCS15_AID;
-
         use super::{
             read_on_card_ca_certificates, set_last_read_intermediate_ca, set_last_read_root_ca,
         };
@@ -1582,21 +1595,306 @@ mod tests {
 
         set_last_read_root_ca(None);
         set_last_read_intermediate_ca(None);
+        let leaf = crate::card_certificate::test_certs::synthetic_owned_cert(
+            crate::card_certificate::CardKeyProfile::EcdsaP384,
+            SYNTHETIC_CERT_SERIAL,
+        );
         let mut transport = ApduCardTransport::new(TimeoutOnIssuingCaExchange {
             commands: Vec::new(),
         });
         assert_eq!(
-            read_on_card_ca_certificates(&mut transport),
+            read_on_card_ca_certificates(&mut transport, &leaf),
             Err(CertificateReadFailure::Transport)
         );
         let exchange = transport.into_exchange();
-        assert!(
-            exchange
-                .commands
-                .iter()
-                .all(|cmd| !cmd.windows(PKCS15_AID.len()).any(|w| w == PKCS15_AID)),
-            "no PKCS#15 SELECT should follow an uncertain timeout"
+        let timeout_idx = exchange
+            .commands
+            .iter()
+            .position(|cmd| {
+                cmd.get(INS_INDEX) == Some(&INS_SELECT)
+                    && cmd
+                        .windows(EF_ISSUING_CA_FID.len())
+                        .any(|w| w == EF_ISSUING_CA_FID)
+            })
+            .expect("issuing CA select was attempted");
+        assert_eq!(
+            exchange.commands.len(),
+            timeout_idx + 1,
+            "no further APDU should follow an uncertain timeout"
         );
+    }
+
+    #[test]
+    fn read_on_card_ca_certificates_discovers_rsa_issuer_via_odf_cdf_and_replaces_stale_cache() {
+        use std::collections::BTreeMap;
+
+        use refineid_apdu::FileId;
+        use refineid_ber::{BerEncoder, tlv};
+        use refineid_cms::testkit::{
+            CertificateSpec, TestCurve, TestKey, ca_extensions, certificate,
+        };
+        use refineid_cms::x509::{DateTime, OwnedCert};
+        use refineid_pkcs15::{CertSlot, EF_ODF_FID, PKCS15_AID};
+
+        use super::{
+            get_last_read_intermediate_ca, get_last_read_root_ca, read_on_card_ca_certificates,
+            set_last_read_intermediate_ca, set_last_read_root_ca,
+        };
+        use crate::card_certificate::{IntermediateCaCertificate, RootCaCertificate};
+
+        const TAG_SEQUENCE: u8 = 0x30;
+        const TAG_OCTET_STRING: u8 = 0x04;
+        const TAG_UTF8_STRING: u8 = 0x0C;
+        const TAG_TYPE_ATTRIBUTES: u8 = 0xA1;
+        const TAG_ODF_TRUSTED_CERTS: u8 = 0xA5;
+        const CDF_TRUSTED_FID: FileId = FileId::new([0x44, 0x05]);
+        const RSA_ISSUING_CA_FID: FileId = FileId::new([0x43, 0x39]);
+        const ISSUE_YEAR: u16 = 2020;
+        const EXPIRY_YEAR: u16 = 2040;
+        const JAN: u8 = 1;
+        const FIRST_DAY: u8 = 1;
+        const SERIAL_ONE: u8 = 1;
+        const P1_SELECT_BY_AID: u8 = 0x04;
+        const P1_SELECT_BY_FID: u8 = 0x00;
+        const P1_SELECT_CHILD_EF: u8 = 0x02;
+        const P1_SELECT_PATH_FROM_MF: u8 = 0x08;
+        const P1_SELECT_PATH_FROM_DF: u8 = 0x09;
+        const INS_READ_BINARY: u8 = 0xB0;
+        const P1_INDEX: usize = 2;
+        const P2_INDEX: usize = 3;
+        const LC_OR_LE_INDEX: usize = 4;
+        const DATA_START: usize = 5;
+        const SHORT_READ_MAX: usize = 256;
+
+        let make_cert = |subject: &str,
+                         issuer: &str,
+                         subj_key: &TestKey,
+                         iss_key: &TestKey,
+                         exts: Vec<Vec<u8>>|
+         -> OwnedCert {
+            let der = certificate(
+                &CertificateSpec {
+                    serial: SERIAL_ONE,
+                    subject,
+                    issuer,
+                    not_before: DateTime::new(ISSUE_YEAR, JAN, FIRST_DAY, 0, 0, 0).expect("start"),
+                    not_after: DateTime::new(EXPIRY_YEAR, JAN, FIRST_DAY, 0, 0, 0).expect("end"),
+                    extensions: exts,
+                },
+                subj_key,
+                iss_key,
+            );
+            OwnedCert::from_der(&der).expect("synthetic cert")
+        };
+
+        let encode_path = |fid: FileId| -> Vec<u8> {
+            let mut inner = BerEncoder::default();
+            inner
+                .push_tlv(TAG_OCTET_STRING, fid.as_bytes())
+                .expect("path");
+            tlv(TAG_SEQUENCE, &inner.finish()).expect("seq")
+        };
+        let encode_cdf_entry = |label: &str, fid: FileId| -> Vec<u8> {
+            let common = tlv(
+                TAG_SEQUENCE,
+                &tlv(TAG_UTF8_STRING, label.as_bytes()).expect("label"),
+            )
+            .expect("common");
+            let class = tlv(
+                TAG_SEQUENCE,
+                &tlv(TAG_OCTET_STRING, &[SERIAL_ONE]).expect("id"),
+            )
+            .expect("class");
+            let attrs = tlv(TAG_SEQUENCE, &encode_path(fid)).expect("attrs");
+            let type_attrs = tlv(TAG_TYPE_ATTRIBUTES, &attrs).expect("type attrs");
+            let mut body = common;
+            body.extend_from_slice(&class);
+            body.extend_from_slice(&type_attrs);
+            tlv(TAG_SEQUENCE, &body).expect("entry")
+        };
+
+        let stale_key = TestKey::derive(TestCurve::P384, b"stale-citizen-ca");
+        let stale_ca = make_cert(
+            "Stale Citizen CA",
+            "Stale Citizen CA",
+            &stale_key,
+            &stale_key,
+            ca_extensions(),
+        );
+        set_last_read_root_ca(Some(
+            RootCaCertificate::from_owned(stale_ca.clone()).expect("stale root"),
+        ));
+        set_last_read_intermediate_ca(Some(
+            IntermediateCaCertificate::from_owned(stale_ca).expect("stale inter"),
+        ));
+
+        let org_root_key = TestKey::derive(TestCurve::P384, b"cosmo-root");
+        let org_issuer_key = TestKey::derive(TestCurve::P384, b"cosmo-issuer");
+        let org_leaf_key = TestKey::rsa_2048();
+        let org_root = make_cert(
+            "DVV Org Root",
+            "DVV Org Root",
+            &org_root_key,
+            &org_root_key,
+            ca_extensions(),
+        );
+        let org_issuer = make_cert(
+            "DVV Org RSA CA",
+            "DVV Org Root",
+            &org_issuer_key,
+            &org_root_key,
+            ca_extensions(),
+        );
+        let org_leaf = make_cert(
+            "Org Holder",
+            "DVV Org RSA CA",
+            &org_leaf_key,
+            &org_issuer_key,
+            Vec::new(),
+        );
+
+        struct OdfCosmoExchange {
+            mf_files: BTreeMap<[u8; 2], Vec<u8>>,
+            pkcs15_files: BTreeMap<[u8; 2], Vec<u8>>,
+            in_pkcs15: bool,
+            selected: Option<(bool, [u8; 2])>,
+            commands: Vec<Vec<u8>>,
+        }
+
+        impl SingleBlockExchange for OdfCosmoExchange {
+            fn exchange_public(&mut self, block: &[u8]) -> SingleExchangeOutcome {
+                self.commands.push(block.to_vec());
+                let ins = block[INS_INDEX];
+                let p1 = block[P1_INDEX];
+                let p2 = block[P2_INDEX];
+                match ins {
+                    INS_SELECT => {
+                        let lc = usize::from(*block.get(LC_OR_LE_INDEX).unwrap_or(&0));
+                        let data = block
+                            .get(DATA_START..DATA_START.saturating_add(lc))
+                            .unwrap_or(&[]);
+                        if p1 == P1_SELECT_BY_AID {
+                            if data == PKCS15_AID {
+                                self.in_pkcs15 = true;
+                                self.selected = None;
+                                return SingleExchangeOutcome::Response(SW_SUCCESS.to_vec());
+                            }
+                            return SingleExchangeOutcome::Response(SW_FILE_NOT_FOUND.to_vec());
+                        }
+                        if p1 == P1_SELECT_BY_FID && data == FileId::MF.as_bytes() {
+                            self.in_pkcs15 = false;
+                            self.selected = None;
+                            return SingleExchangeOutcome::Response(SW_SUCCESS.to_vec());
+                        }
+                        let target_pkcs15 = if p1 == P1_SELECT_PATH_FROM_MF {
+                            false
+                        } else if p1 == P1_SELECT_BY_FID
+                            || p1 == P1_SELECT_CHILD_EF
+                            || p1 == P1_SELECT_PATH_FROM_DF
+                        {
+                            self.in_pkcs15
+                        } else {
+                            return SingleExchangeOutcome::Response(SW_FILE_NOT_FOUND.to_vec());
+                        };
+                        if let [hi, lo] = data {
+                            let fid = [*hi, *lo];
+                            let map = if target_pkcs15 {
+                                &self.pkcs15_files
+                            } else {
+                                &self.mf_files
+                            };
+                            if map.contains_key(&fid) {
+                                self.in_pkcs15 = target_pkcs15;
+                                self.selected = Some((target_pkcs15, fid));
+                                return SingleExchangeOutcome::Response(SW_SUCCESS.to_vec());
+                            }
+                        }
+                        SingleExchangeOutcome::Response(SW_FILE_NOT_FOUND.to_vec())
+                    }
+                    INS_READ_BINARY => {
+                        let Some((is_pkcs15, fid)) = self.selected else {
+                            return SingleExchangeOutcome::Response(SW_FILE_NOT_FOUND.to_vec());
+                        };
+                        let file = if is_pkcs15 {
+                            self.pkcs15_files.get(&fid)
+                        } else {
+                            self.mf_files.get(&fid)
+                        };
+                        let Some(file) = file else {
+                            return SingleExchangeOutcome::Response(SW_FILE_NOT_FOUND.to_vec());
+                        };
+                        let offset = usize::from(u16::from_be_bytes([p1, p2]));
+                        if offset >= file.len() {
+                            return SingleExchangeOutcome::Response(vec![0x6B, 0x00]);
+                        }
+                        let le = usize::from(*block.get(LC_OR_LE_INDEX).unwrap_or(&0));
+                        let max_len = if le == 0 { SHORT_READ_MAX } else { le };
+                        let end = offset.saturating_add(max_len).min(file.len());
+                        let mut reply = file[offset..end].to_vec();
+                        reply.extend_from_slice(&SW_SUCCESS);
+                        SingleExchangeOutcome::Response(reply)
+                    }
+                    _ => SingleExchangeOutcome::Response(SW_FILE_NOT_FOUND.to_vec()),
+                }
+            }
+
+            fn exchange_credential(&mut self, _block: &[u8]) -> SingleExchangeOutcome {
+                SingleExchangeOutcome::NoCard
+            }
+        }
+
+        let mut mf_files = BTreeMap::new();
+        // Root CA in EF.4334; EF.4336 (IssuingCaEcc) intentionally absent as on Cosmo X RSA.
+        mf_files.insert(*CertSlot::RootCa.fid().as_bytes(), org_root.to_der());
+        let mut pkcs15_files = BTreeMap::new();
+        pkcs15_files.insert(
+            *EF_ODF_FID.as_bytes(),
+            tlv(TAG_ODF_TRUSTED_CERTS, &encode_path(CDF_TRUSTED_FID)).expect("odf"),
+        );
+        pkcs15_files.insert(
+            *CDF_TRUSTED_FID.as_bytes(),
+            encode_cdf_entry("DVV Org RSA CA", RSA_ISSUING_CA_FID),
+        );
+        pkcs15_files.insert(*RSA_ISSUING_CA_FID.as_bytes(), org_issuer.to_der());
+
+        let mut transport = ApduCardTransport::new(OdfCosmoExchange {
+            mf_files,
+            pkcs15_files,
+            in_pkcs15: true,
+            selected: None,
+            commands: Vec::new(),
+        });
+        read_on_card_ca_certificates(&mut transport, &org_leaf)
+            .expect("ODF/CDF issuer discovery succeeds");
+        assert_eq!(
+            get_last_read_intermediate_ca().map(|ca| ca.to_der()),
+            Some(org_issuer.to_der()),
+            "discovered RSA issuing CA must replace stale citizen cache"
+        );
+        assert_eq!(
+            get_last_read_root_ca().map(|ca| ca.to_der()),
+            Some(org_root.to_der()),
+            "discovered root CA must replace stale citizen cache"
+        );
+        let exchange = transport.into_exchange();
+        let last = exchange.commands.last().expect("at least one command");
+        assert!(
+            last.windows(PKCS15_AID.len()).any(|w| w == PKCS15_AID),
+            "PKCS#15 application must be re-selected after discovery"
+        );
+
+        // Subsequent tap of a card with no discoverable CAs clears both slots.
+        let mut empty_card = ApduCardTransport::new(OdfCosmoExchange {
+            mf_files: BTreeMap::new(),
+            pkcs15_files: BTreeMap::new(),
+            in_pkcs15: true,
+            selected: None,
+            commands: Vec::new(),
+        });
+        read_on_card_ca_certificates(&mut empty_card, &org_leaf)
+            .expect("empty CA discovery succeeds");
+        assert!(get_last_read_intermediate_ca().is_none());
+        assert!(get_last_read_root_ca().is_none());
     }
 
     /// Synthetic ASCII stand-ins for the qualified-signature inputs.

@@ -2,8 +2,8 @@
 
 ## Status
 
-Accepted. Unit-tested against core's synthetic organizational card; hardware
-validation on the phone is pending.
+Accepted. Unit-tested against core's synthetic organizational card and
+validated on Idemia Cosmo X FINEID organization card hardware over Android NFC.
 
 ## Context
 
@@ -17,22 +17,33 @@ on that probe can run on its channels.
 
 ## Decision
 
-- **The kind comes from EF.CardAccess and a counter-safe `MSE:Set AT` probe,
-  before any password.** FINEID citizen cards list brainpoolP384r1 alone and
-  classify as personal with no extra command. Cards listing NIST P-256 or
-  P-384 (alone or alongside Brainpool, covering both FINEID organization cards
-  and EstEID 2025 personal cards) are probed with one secret-free `MSE:Set AT`
-  naming the CAN password reference (`0x02`, BSI TR-03110-3 section B.14.1):
-  `9000` identifies a personal card; an exact `6A88` (`ReferenceDataNotFound`)
-  refusal on a NIST-only card is followed by counter-safe `MSE:Set AT` probes
-  naming organizational PIN 1 (`0x03`) and the FINEID S4-2 organizational PUK
-  (`0x12`, FINEID S4-2 v4.0 sections 4.2, 4.3 and 6), where recognized PIN/PUK
-  states (`9000`, `63Cx`, `6283`, `6983`, `6984`) on both identify a FINEID
-  organization card and exclude generic TR-03110-3 PIN-based eIDs. Any other
-  answer or a file listing no generic-mapping suite names no kind, and no PACE
-  handshake starts. The native boundary decides on every fresh channel open
-  (held personal CAN sessions reuse the already-established personal channel):
-  the UI's kind is a hint for what to ask, never the guard.
+- **The kind comes from `refineid-pace::classify_contactless_card`, before any
+  password.** FINEID citizen cards and EstEID 2025 list `brainpoolP384r1` alone
+  and classify as personal with no extra command. Any card listing NIST P-256
+  or P-384 (including mixed Brainpool + NIST cards, and Idemia Cosmo X FINEID
+  organization cards which on real hardware also answer `9000` to `MSE:Set AT`
+  naming `0x02`) is probed first with counter-safe, secret-free `MSE:Set AT`
+  commands naming organizational PIN 1 (`0x03`) and the FINEID S4-2
+  organizational PUK (`0x12`, FINEID S4-2 v4.3.1 §2.2 / Table 4): recognized
+  PIN 1 states paired with recognized PUK states (with retry counts bounded to
+  the protocol maximum) identify a FINEID organization card and exclude generic
+  TR-03110-3 PIN-based eIDs whose PUK reference is `0x04`. An exact `6A88`
+  (`ReferenceDataNotFound`) refusal on `0x03`, or on `0x12` after `0x03`, falls
+  through to one secret-free `MSE:Set AT` naming the CAN password reference
+  (`0x02`, BSI TR-03110-3 section B.14.1), where `9000` identifies a personal
+  card. Any other answer or a file listing no generic-mapping suite names no
+  kind, and no PACE handshake starts. The native boundary decides on every
+  fresh channel open (held personal CAN sessions reuse the already-established
+  personal channel): the UI's kind is a hint for what to ask, never the guard.
+- **On-card CA discovery uses `refineid-card-ops::document::IssuerPath::discover`**
+  (linked with `default-features = false`, without PC/SC). RSA organization
+  cards such as Idemia Cosmo X lack `EF.4336` (`IssuingCaEcc`) and store their
+  issuing CA via PKCS#15 `EF.ODF`/`EF.CDF`; sharing core's `IssuerPath::discover`
+  resolves the cryptographically verified direct issuing intermediate CA (first
+  element of `IssuerPath::intermediates`, matching FINEID's 3-tier hierarchy)
+  and terminating root CA for both citizen and organization cards so TLS
+  client-certificate chain matching succeeds without duplicating PKCS#15
+  traversal in Android.
 - **Each organization-card operation runs its own PACE with the credential it
   spends, and drops the field afterwards.** No organization PIN channel is
   held, so no PIN authorization state outlives the operation and every
@@ -71,11 +82,10 @@ on that probe can run on its channels.
 
 ## What core does not offer yet
 
-- **A counter read without a handshake.** `set_authentication_template` is private,
-  so this repository assembles the same `MSE:Set AT` from core's `MseSetAt`.
 - **A held-PIN admission in `run_pace`.** Only the floor runs between `MSE:Set AT`
   and the first `GENERAL AUTHENTICATE`. A held PIN 1's stricter rule, a count of
-  five, is read by a separate `MSE:Set AT` just before the handshake.
+  five, is read via `refineid-pace::probe_organizational_password_status` just
+  before the handshake.
 - **Identifying the card before PACE.** Nothing tells one organization card from
   another before a password is named, so a held PIN 1 offered to a substituted
   organization card is refused there and costs that card a try; the holder sees
@@ -89,10 +99,12 @@ what the card's counter reads.
 
 - UCA-1: a PIN is named to a personal card's PACE, or a CAN handshake starts
   against an organization card. CC-1: the native boundary reads EF.CardAccess
-  and, when NIST curves are listed, probes CAN (`0x02`) and, only on an exact
-  `6A88` refusal on a NIST-only card, organizational PIN 1 (`0x03`) and FINEID
-  S4-2 PUK (`0x12`) with counter-safe, secret-free `MSE:Set AT` on every fresh
-  channel open, starting a PACE handshake only for the kind the card identifies.
+  and delegates to `refineid-pace::classify_contactless_card`, which on any
+  card listing NIST P-256 or P-384 (including mixed Brainpool + NIST cards)
+  probes organizational PIN 1 (`0x03`) and FINEID S4-2 PUK (`0x12`) with
+  counter-safe, secret-free `MSE:Set AT` first (falling through to CAN `0x02`
+  only on an exact `6A88` refusal) on every fresh channel open, starting a PACE
+  handshake only for the kind the card identifies.
 - UCA-2: a try is spent at the last two, or silently. CC-2: core's floor reads
   `MSE:Set AT` before the first `GENERAL AUTHENTICATE`; a refusal carrying no count
   has the counter read back; the holder sees the card's count.
