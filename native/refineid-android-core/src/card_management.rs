@@ -405,6 +405,53 @@ fn activation_serial<T: CardTransport>(
         .ok_or(CardManagementFailure::SafetyRefused)
 }
 
+/// Recheck the insertion after Core's public probes, at the actual write boundary.
+struct BoundActivation<'a, T> {
+    channel: &'a mut T,
+    serial: ChipSerial,
+    progress: ActivationProgress,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ActivationProgress {
+    BeforeFirst,
+    FirstWritten,
+    SecondSent,
+}
+
+impl<T: CardTransport> BoundActivation<'_, T> {
+    fn confirm(&mut self) -> Result<(), CardManagementFailure> {
+        if activation_serial(self.channel)? != self.serial {
+            return Err(CardManagementFailure::SafetyRefused);
+        }
+        Ok(())
+    }
+}
+
+impl<T: CardTransport> CardTransport for BoundActivation<'_, T> {
+    type Error = T::Error;
+
+    fn transmit(
+        &mut self,
+        command: &refineid_apdu::CommandApdu,
+    ) -> Result<TransportOutcome, Self::Error> {
+        self.channel.transmit(command)
+    }
+
+    fn transmit_credential(
+        &mut self,
+        command: refineid_apdu::CredentialCommand,
+    ) -> Result<TransportOutcome, Self::Error> {
+        if self.confirm().is_err() {
+            return Ok(TransportOutcome::NoCard);
+        }
+        if self.progress == ActivationProgress::FirstWritten {
+            self.progress = ActivationProgress::SecondSent;
+        }
+        self.channel.transmit_credential(command)
+    }
+}
+
 /// Execute card activation.
 pub(crate) fn activate_card<T: CardTransport>(
     transport: &mut T,
@@ -437,19 +484,17 @@ pub(crate) fn activate_card<T: CardTransport>(
 
     let bound = activation_serial(transport)?;
     let lengths = read_lengths(transport)?;
-    let confirm = |channel: &mut T| {
-        if activation_serial(channel)? != bound {
-            return Err(CardManagementFailure::SafetyRefused);
-        }
-        Ok(())
+    let mut transaction = BoundActivation {
+        channel: transport,
+        serial: bound,
+        progress: ActivationProgress::BeforeFirst,
     };
-    confirm(transport)?;
-    let mut first_written = false;
-    let result = transport.activate_bound(&lengths, code, new_pin1, new_pin2, |channel| {
-        first_written = true;
-        confirm(channel)
+    transaction.confirm()?;
+    let result = transaction.activate_bound(&lengths, code, new_pin1, new_pin2, |channel| {
+        channel.progress = ActivationProgress::FirstWritten;
+        channel.confirm()
     });
-    if first_written && result.is_err() {
+    if transaction.progress == ActivationProgress::FirstWritten && result.is_err() {
         // Report the completed write so the UI re-probes the remaining target.
         return Ok(ActivationReport {
             scheme,
@@ -600,6 +645,8 @@ mod tests {
         container_body: Vec<u8>,
         token_info: &'static [u8],
         after_write: Option<&'static [u8]>,
+        replace_after_probes: bool,
+        lose_second_response: bool,
     }
 
     impl ScriptedTransport {
@@ -611,6 +658,8 @@ mod tests {
                 container_body: Vec::new(),
                 token_info: TOKEN_INFO,
                 after_write: None,
+                replace_after_probes: false,
+                lose_second_response: false,
             }
         }
     }
@@ -638,7 +687,9 @@ mod tests {
                         .pop_front()
                         .ok_or("missing scripted response")?
                 };
-            let body = if token_read {
+            let body = if token_read && self.replace_after_probes && self.responses.is_empty() {
+                OTHER_TOKEN.to_vec()
+            } else if token_read {
                 self.token_info.to_vec()
             } else if status == StatusWord::Success && is_container_query(wire) {
                 self.container_body.clone()
@@ -653,6 +704,10 @@ mod tests {
             &mut self,
             _command: CredentialCommand,
         ) -> Result<TransportOutcome, Self::Error> {
+            if self.lose_second_response && self.credential_calls == 1 {
+                self.credential_calls += 1;
+                return Ok(TransportOutcome::TimeoutUnknownState);
+            }
             self.credential_calls += 1;
             if let Some(replacement) = self.after_write.take() {
                 self.token_info = replacement;
@@ -1103,6 +1158,34 @@ mod tests {
         let report = activate_by_preset(&mut transport).expect("same insertion");
         assert_eq!(report.pin1, Some(ManageOutcome::Ok));
         assert_eq!(report.pin2, Some(ManageOutcome::Ok));
+        assert_eq!(transport.credential_calls, 2);
+    }
+
+    #[test]
+    fn replacement_during_probes_sends_no_credential_to_the_replacement() {
+        let served = remaining(SERVED_RETRIES);
+        let mut transport = preset_activation_transport(served, served);
+        transport.replace_after_probes = true;
+        assert_eq!(
+            activate_by_preset(&mut transport),
+            Err(CardManagementFailure::CardUnavailable)
+        );
+        assert_eq!(transport.credential_calls, 0);
+    }
+
+    #[test]
+    fn missing_second_response_stays_indeterminate() {
+        let served = remaining(SERVED_RETRIES);
+        let mut transport = preset_activation_transport(served, served);
+        transport
+            .responses
+            .extend(preset_activation_preamble(served, served));
+        transport.credential_answer = Some(StatusWord::Success);
+        transport.lose_second_response = true;
+        assert_eq!(
+            activate_by_preset(&mut transport),
+            Err(CardManagementFailure::TransportError)
+        );
         assert_eq!(transport.credential_calls, 2);
     }
 

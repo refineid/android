@@ -517,6 +517,8 @@ internal fun CardManagementScreen(
                         is CardManagementResult.Failure -> {
                             outcomeNotice = OutcomeNotice(pukFailureNotice(result.kind))
                             outcomeIsError = true
+                            // A lost response can follow a completed write. Refresh before another attempt.
+                            probe()
                         }
                     }
                 }
