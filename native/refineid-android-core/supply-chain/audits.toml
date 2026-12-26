@@ -1,6 +1,24 @@
 
 # cargo-vet audits file
 
+[[audits.jni]]
+who = "Petri Koistinen"
+criteria = "safe-to-deploy"
+delta = "0.22.4 -> 0.22.5"
+notes = "Replaces combine with a small safe hand-written JNI signature parser (removing combine, walkdir, bytes, memchr, same-file, and winapi-util), fixes GetPrimitiveArrayCritical UB by avoiding JNI calls inside critical sections, decodes Android ART 4-byte supplementary UTF-8 in JNIStr, guards Android API < 24 Map default methods via android_system_properties, and updates windows-link to 0.100."
+
+[[audits.jni-macros]]
+who = "Petri Koistinen"
+criteria = "safe-to-deploy"
+delta = "0.22.4 -> 0.22.5"
+notes = "Upgrades syn to 3, adds #[jni(requires = ...)] conditional binding attributes evaluated in isolated helper functions, simplifies _ABI_CHECK_DONE to Acquire/Release atomic load/store, and sorts generated type-mapping checks deterministically. Pure proc-macro codegen with no I/O or unsafe additions."
+
+[[audits.windows-link]]
+who = "Petri Koistinen"
+criteria = "safe-to-deploy"
+delta = "0.2.1 -> 0.100.0"
+notes = "Single-file #![no_std] macro crate (microsoft/windows-rs) with zero dependencies; updates link! macro to Rust 2024 unsafe extern blocks and emits matching function-pointer type aliases. Compiled on Windows targets only."
+
 [[audits.zeroize]]
 who = "Petri Koistinen"
 criteria = "safe-to-deploy"
