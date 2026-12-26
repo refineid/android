@@ -3,7 +3,7 @@
 //! Typed public-certificate reads and public-key classification.
 
 use refineid_apdu::{Aid, CardTransport, StatusWord, TransportOutcome};
-use refineid_cms::x509::OwnedCert;
+use refineid_cms::x509::{OwnedCert, PublicKeyAlgorithm};
 use refineid_pkcs15::{CertSlot, PKCS15_AID, Pkcs15Error, Pkcs15Ops, QualifiedKeyReference};
 use refineid_x509::{EcCurve, PublicKey, UnvalidatedCertificate};
 
@@ -91,11 +91,23 @@ impl ValidatedCaCertificate {
     ) -> Result<Self, CertificateReadFailure> {
         let owned = OwnedCert::from_der(certificate.as_bytes())
             .map_err(|_| CertificateReadFailure::InvalidCertificate)?;
+        Self::from_owned(owned)
+    }
+
+    /// Construct and validate a CA certificate from an already-admitted [`OwnedCert`].
+    pub(crate) fn from_owned(owned: OwnedCert) -> Result<Self, CertificateReadFailure> {
         if owned.issuer_constraints().is_none() {
             return Err(CertificateReadFailure::InvalidCertificate);
         }
-        let _public_key = PublicKey::from_certificate(certificate)
-            .map_err(|_| CertificateReadFailure::InvalidCertificate)?;
+        let spki = owned.view().spki;
+        let supported_key = match spki.algorithm() {
+            PublicKeyAlgorithm::Rsa { .. } => spki.rsa_public_key().is_some(),
+            PublicKeyAlgorithm::Ec(_) => spki.ec_public_key_point().is_some(),
+            PublicKeyAlgorithm::Other => false,
+        };
+        if !supported_key {
+            return Err(CertificateReadFailure::InvalidCertificate);
+        }
         Ok(Self(owned))
     }
 
@@ -106,7 +118,7 @@ impl ValidatedCaCertificate {
     }
 }
 
-/// Validated card Root CA certificate extracted from EF.4334.
+/// Validated card Root CA certificate extracted from the card.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct RootCaCertificate(ValidatedCaCertificate);
 
@@ -118,6 +130,11 @@ impl RootCaCertificate {
         ValidatedCaCertificate::from_unvalidated(certificate).map(Self)
     }
 
+    /// Validate and construct a Root CA certificate from an already-admitted [`OwnedCert`].
+    pub(crate) fn from_owned(owned: OwnedCert) -> Result<Self, CertificateReadFailure> {
+        ValidatedCaCertificate::from_owned(owned).map(Self)
+    }
+
     /// Reconstruct canonical DER at the JNI output boundary.
     #[must_use]
     pub(crate) fn to_der(&self) -> Vec<u8> {
@@ -125,7 +142,7 @@ impl RootCaCertificate {
     }
 }
 
-/// Validated card Intermediate / Issuing CA certificate extracted from EF.4336.
+/// Validated card Intermediate / Issuing CA certificate extracted from the card.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct IntermediateCaCertificate(ValidatedCaCertificate);
 
@@ -135,6 +152,11 @@ impl IntermediateCaCertificate {
         certificate: UnvalidatedCertificate,
     ) -> Result<Self, CertificateReadFailure> {
         ValidatedCaCertificate::from_unvalidated(certificate).map(Self)
+    }
+
+    /// Validate and construct an Intermediate CA certificate from an already-admitted [`OwnedCert`].
+    pub(crate) fn from_owned(owned: OwnedCert) -> Result<Self, CertificateReadFailure> {
+        ValidatedCaCertificate::from_owned(owned).map(Self)
     }
 
     /// Reconstruct canonical DER at the JNI output boundary.

@@ -279,7 +279,11 @@ mod tests {
 
     #[test]
     fn a_card_refusing_select_mf_is_read_and_named() {
-        let mut card = PrePaceCard::new(PaceDomain::NistP384);
+        let mut card = PrePaceCard::with_domains(
+            &[PaceDomain::NistP384],
+            StatusWord::Success,
+            StatusWord::Success,
+        );
         let summary = probe_card_access(&mut card).expect("EF.CardAccess reads");
         assert_eq!(summary.kind, Some(ContactlessCardKind::Organization));
         assert!(
