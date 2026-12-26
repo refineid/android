@@ -13,6 +13,17 @@ import org.junit.Test
 
 class RappPromptTextTest {
     @Test
+    fun webEidNamesTheComputerAndTheCompleteOriginOnlyOnThePhone() {
+        val origin = "https://example.test:8443"
+        val prompt = browserAuth().copy(origin = origin).forDisplay()
+        val text = rappPromptText(prompt)
+        assertEquals(R.string.rapp_prompt_web_eid, text.body)
+        assertEquals(listOf(COMPUTER, origin), text.bodyArgs)
+        assertEquals(R.string.pin1, text.pinLabel)
+        assertTrue(origin !in prompt.toString())
+    }
+
+    @Test
     fun loginNamesTheComputerAndAsksPin1() {
         val text = rappPromptText(browserAuth())
 

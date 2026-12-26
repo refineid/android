@@ -84,3 +84,8 @@
 -keepclassmembers class * implements com.sun.jna.Callback { *; }
 -keepattributes RuntimeVisibleAnnotations
 -dontwarn java.awt.**
+
+# Native Web eID checks cancellation on the card thread before each exchange.
+-keep class fi.refineid.android.core.WebEidCommandGuard {
+    public static boolean isLive();
+}

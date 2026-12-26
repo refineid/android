@@ -37,8 +37,11 @@ internal sealed interface RappAuthRequest {
         override val onDenied: () -> Unit,
         override val onShown: () -> Unit,
         override val wrongPin: RappCardAnswer.WrongPin? = null,
+        val origin: String? = null,
     ) : RappAuthRequest {
         override val action: RappAuthAction get() = RappAuthAction.BROWSER_AUTH
+
+        override fun toString(): String = "BrowserAuth"
     }
 
     data class DocumentSign(
@@ -118,6 +121,7 @@ internal class RappAuthorizationInbox(
         onDenied: () -> Unit,
         onShown: () -> Unit = {},
         wrongPin: RappCardAnswer.WrongPin? = null,
+        origin: String? = null,
     ) {
         val req =
             RappAuthRequest
@@ -125,6 +129,7 @@ internal class RappAuthorizationInbox(
                     requestId = requestId,
                     requester = requester,
                     wrongPin = wrongPin,
+                    origin = origin,
                     onApproved = { pin1 ->
                         notificationManager.dismissNotification()
                         currentRequest = null

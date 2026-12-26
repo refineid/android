@@ -109,6 +109,8 @@ const AUTHENTICATION_ALGORITHM_RSA_PKCS1_SHA256: u8 = 0;
 const AUTHENTICATION_ALGORITHM_RSA_PSS_SHA256: u8 = 1;
 const AUTHENTICATION_ALGORITHM_ECDSA_P384_SHA256: u8 = 2;
 const AUTHENTICATION_ALGORITHM_ECDSA_P384_SHA384: u8 = 3;
+const AUTHENTICATION_WEB_EID_RS256: u8 = 16;
+const AUTHENTICATION_WEB_EID_ES384: u8 = 17;
 const AUTHENTICATION_PREHASHED_RSA_PKCS1_SHA256: u8 = 4;
 const AUTHENTICATION_PREHASHED_RSA_PSS_SHA256: u8 = 5;
 const AUTHENTICATION_PREHASHED_ECDSA_P384_SHA256: u8 = 6;
@@ -1377,9 +1379,29 @@ pub(crate) fn jni_authentication_sign_reply<'local>(
         return one_byte_reply(env, AUTHENTICATION_SIGNATURE_BRIDGE_ERROR);
     }
     let message_bytes = OwnedSecret(env.convert_byte_array(message)?);
+    let vm = matches!(input_mode, AuthenticationSigningInputMode::WebEid)
+        .then(|| env.get_java_vm())
+        .transpose()?;
+    let live = || {
+        vm.as_ref().is_some_and(|vm| {
+            vm.attach_current_thread(|env| {
+                env.call_static_method(
+                    jni::jni_str!("fi/refineid/android/core/WebEidCommandGuard"),
+                    jni::jni_str!("isLive"),
+                    jni::jni_sig!(() -> jboolean),
+                    &[],
+                )?
+                .z()
+            })
+            .unwrap_or(false)
+        })
+    };
 
     let Some((result, bridge_failed)) = with_dispatch_transport(env, callback, |transport| {
         let input = match input_mode {
+            AuthenticationSigningInputMode::WebEid => {
+                AuthenticationSigningInput::WebEid(&message_bytes.0, &live)
+            }
             AuthenticationSigningInputMode::Message => {
                 AuthenticationSigningInput::Message(&message_bytes.0)
             }
@@ -1581,6 +1603,7 @@ fn qualified_request_from_jint(
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum AuthenticationSigningInputMode {
+    WebEid,
     Message,
     Prehashed,
 }
@@ -1595,6 +1618,14 @@ fn authentication_request_from_jint(
         return Some((algorithm, AuthenticationSigningInputMode::Message));
     }
     match value {
+        value if value == jint::from(AUTHENTICATION_WEB_EID_RS256) => Some((
+            AuthenticationSigningAlgorithm::RsaPkcs1Sha256,
+            AuthenticationSigningInputMode::WebEid,
+        )),
+        value if value == jint::from(AUTHENTICATION_WEB_EID_ES384) => Some((
+            AuthenticationSigningAlgorithm::EcdsaP384Sha384,
+            AuthenticationSigningInputMode::WebEid,
+        )),
         value if value == jint::from(AUTHENTICATION_PREHASHED_RSA_PKCS1_SHA256) => Some((
             AuthenticationSigningAlgorithm::RsaPkcs1Sha256,
             AuthenticationSigningInputMode::Prehashed,
@@ -1961,8 +1992,7 @@ mod tests {
     const AUTHENTICATION_ALGORITHM_NON_MESSAGE_CODE: i32 =
         AUTHENTICATION_PREHASHED_RSA_PKCS1_SHA256 as i32;
     const AUTHENTICATION_REQUEST_BELOW_RANGE: i32 = -1;
-    const AUTHENTICATION_REQUEST_ABOVE_RANGE: i32 =
-        AUTHENTICATION_PREHASHED_RSA_PSS_SHA512 as i32 + 1;
+    const AUTHENTICATION_REQUEST_ABOVE_RANGE: i32 = super::AUTHENTICATION_WEB_EID_ES384 as i32 + 1;
     const QUALIFIED_ALGORITHM_BELOW_RANGE: i32 = -1;
     const QUALIFIED_ALGORITHM_ABOVE_RANGE: i32 = 2;
     const QUALIFIED_REQUEST_ABOVE_RANGE: i32 = QUALIFIED_PREHASHED_ECDSA_P384_SHA384 as i32 + 1;

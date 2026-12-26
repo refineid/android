@@ -125,6 +125,7 @@ Myöntäjältä saatua koodia voi silti yrittää: kortti päättää eikä kulu
     <string name="remote_signature_request">%1$s pyytää allekirjoitusta.</string>
     <string name="remote_card_needed">%1$s tarvitsee henkilökorttia.</string>
     <string name="rapp_prompt_authenticate">%1$s pyytää tunnistautumaan.</string>
+    <string name="rapp_prompt_web_eid">%1$s\n%2$s</string>
     <string name="rapp_prompt_sign_document">%1$s pyytää allekirjoittamaan asiakirjan %2$s.</string>
     <string name="rapp_prompt_sign">%1$s pyytää allekirjoittamaan.</string>
     <string name="insert_card_into_reader">Aseta henkilökortti lukijaan.</string>

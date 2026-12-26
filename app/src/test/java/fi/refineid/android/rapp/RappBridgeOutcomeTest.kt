@@ -86,6 +86,7 @@ class RappBridgeOutcomeTest {
         digests: List<ByteArray> = emptyList(),
     ) = RappOperationDescriptor(
         kind = kind,
+        certificateFingerprint = null,
         displayContext = displayContext,
         containedFiles = containedFiles,
         keyProfile = RappCardKeyProfile.ECDSA_P384,
@@ -94,6 +95,25 @@ class RappBridgeOutcomeTest {
         documentNames = documentNames,
         digests = digests,
     )
+
+    @Test
+    fun webEidRequiresItsOwnCertificateBoundRequest() {
+        val origin = "https://example.test"
+        val operation = descriptor(RappOperationKind.WEB_EID_AUTHENTICATE, origin)
+        assertThrows(IllegalStateException::class.java) { RappRequest.from(operation) }
+        val fingerprint = digest("SHA-256")
+        operation.certificateFingerprint = ByteArray(fingerprint.size)
+        assertThrows(IllegalStateException::class.java) { RappRequest.from(operation) }
+        operation.certificateFingerprint = fingerprint
+        val request = RappRequest.from(operation) as RappRequest.WebEidAuthenticate
+        assertEquals(origin, request.origin)
+        assertTrue(request.fingerprint.bind(request.digest).contentEquals(fingerprint + operation.digest))
+        assertTrue(request.matches(RappRequest.from(operation) as RappRequest.WebEidAuthenticate))
+        operation.digest.fill(0)
+        assertTrue(!request.matches(RappRequest.from(operation) as RappRequest.WebEidAuthenticate))
+        operation.displayContext = "http://example.test"
+        assertThrows(IllegalStateException::class.java) { RappRequest.from(operation) }
+    }
 
     @Test
     fun aSendCarriesItsFrameAndWhetherTheSessionEndsAfterIt() {

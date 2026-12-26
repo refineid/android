@@ -54,3 +54,22 @@ internal fun qualifiedSigningAlgorithmFor(
             null
         }
     }
+
+/** Only the two Web eID profiles supported by the native Android signer. */
+internal fun RappRequest.WebEidAuthenticate.signingAlgorithm(): AuthenticationSigningAlgorithm? {
+    val selected =
+        when {
+            keyProfile == RappCardKeyProfile.ECDSA_P384 && algorithm == RappSignatureAlgorithm.ECDSA_SHA384 -> {
+                AuthenticationSigningAlgorithm.ECDSA_P384_SHA384
+            }
+
+            keyProfile == RappCardKeyProfile.RSA3072 && algorithm == RappSignatureAlgorithm.RSA_PKCS1_SHA256 -> {
+                AuthenticationSigningAlgorithm.RSA_PKCS1_SHA256
+            }
+
+            else -> {
+                return null
+            }
+        }
+    return selected.takeIf { digest.size == it.digestLength }
+}

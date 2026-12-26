@@ -12,6 +12,43 @@ import org.junit.Test
 
 class NativeAuthenticationSignReplyTest {
     @Test
+    fun webEidGuardTracksCancellationAndExpiresEvenOnFailure() {
+        val mode = AuthenticationSigningInputMode.WEB_EID
+        var live = true
+        assertFalse(WebEidCommandGuard.isLive())
+        assertThrows(IllegalStateException::class.java) {
+            WebEidCommandGuard.during(mode, { live }) {
+                assertTrue(WebEidCommandGuard.isLive())
+                live = false
+                assertFalse(WebEidCommandGuard.isLive())
+                error("cancelled")
+            }
+        }
+        live = true
+        assertFalse(WebEidCommandGuard.isLive())
+    }
+
+    @Test
+    fun webEidAcceptsOnlyBoundDigestsWithDedicatedNativeCommands() {
+        val mode = AuthenticationSigningInputMode.WEB_EID
+        val commands =
+            mapOf(
+                AuthenticationSigningAlgorithm.RSA_PKCS1_SHA256 to NativeAuthenticationSignWire.REQUEST_WEB_EID_RS256,
+                AuthenticationSigningAlgorithm.ECDSA_P384_SHA384 to NativeAuthenticationSignWire.REQUEST_WEB_EID_ES384,
+            )
+        for (algorithm in AuthenticationSigningAlgorithm.entries) {
+            val size = algorithm.digestLength
+            assertFalse(algorithm.acceptsInputLength(mode, size))
+            assertEquals(algorithm in commands, algorithm.acceptsInputLength(mode, SHA256_DIGEST_LENGTH_BYTES + size))
+            if (algorithm in commands) {
+                assertEquals(commands.getValue(algorithm), algorithm.requestWireValue(mode))
+            } else {
+                assertThrows(IllegalStateException::class.java) { algorithm.requestWireValue(mode) }
+            }
+        }
+    }
+
+    @Test
     fun mapsEveryMessageAndPrehashedRequestToItsStableWireCode() {
         val expectedPrehashedRequests =
             mapOf(

@@ -33,6 +33,7 @@ import fi.refineid.android.core.Pin1VerificationResult
 import fi.refineid.android.core.QualifiedCardService
 import fi.refineid.android.core.QueuedCardManagementService
 import fi.refineid.android.core.QueuedQualifiedCardService
+import fi.refineid.android.core.WebEidCommandGuard
 import fi.refineid.android.core.readOnOwnerThread
 import fi.refineid.android.diagnostics.AppTrace
 import fi.refineid.android.usb.ccid.CcidSessionOpenResult
@@ -727,11 +728,26 @@ internal class UsbReaderController(
             input = digest,
         )
 
+    override fun signWebEid(
+        algorithm: AuthenticationSigningAlgorithm,
+        pin1: Pin1Submission,
+        boundDigest: ByteArray,
+        isLive: () -> Boolean,
+    ): AuthenticationSignResult =
+        signAuthenticationInput(
+            algorithm = algorithm,
+            inputMode = AuthenticationSigningInputMode.WEB_EID,
+            pin1 = pin1,
+            input = boundDigest,
+            isLive = isLive,
+        )
+
     private fun signAuthenticationInput(
         algorithm: AuthenticationSigningAlgorithm,
         inputMode: AuthenticationSigningInputMode,
         pin1: Pin1Submission,
         input: ByteArray,
+        isLive: () -> Boolean = { true },
     ): AuthenticationSignResult {
         if (
             Looper.myLooper() == Looper.getMainLooper() ||
@@ -748,24 +764,18 @@ internal class UsbReaderController(
             ioExecutor.execute {
                 val result =
                     try {
-                        if (isStarted && generation == probeGeneration) {
+                        if (isStarted && generation == probeGeneration && isLive()) {
                             activeSession?.let { session ->
-                                when (inputMode) {
-                                    AuthenticationSigningInputMode.MESSAGE -> {
-                                        session.authenticateAndSign(
-                                            algorithm = algorithm,
-                                            pin1 = pin1,
-                                            message = input,
-                                        )
-                                    }
-
-                                    AuthenticationSigningInputMode.PREHASHED -> {
-                                        session.authenticateAndSignPrehashed(
-                                            algorithm = algorithm,
-                                            pin1 = pin1,
-                                            digest = input,
-                                        )
-                                    }
+                                WebEidCommandGuard.during(inputMode, {
+                                    isStarted && generation == probeGeneration &&
+                                        isLive()
+                                }) {
+                                    session.authenticateAndSignInput(
+                                        algorithm = algorithm,
+                                        inputMode = inputMode,
+                                        pin1 = pin1,
+                                        input = input,
+                                    )
                                 }
                             } ?: run {
                                 pin1.close()

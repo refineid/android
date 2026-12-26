@@ -32,6 +32,17 @@ internal interface AuthenticationCardService {
         message: ByteArray,
     ): AuthenticationSignResult
 
+    /** Fresh PIN 1 only. Native code checks the certificate fingerprint before VERIFY. */
+    fun signWebEid(
+        algorithm: AuthenticationSigningAlgorithm,
+        pin1: Pin1Submission,
+        boundDigest: ByteArray,
+        isLive: () -> Boolean,
+    ): AuthenticationSignResult {
+        pin1.close()
+        return AuthenticationSignResult.Failure(AuthenticationSignFailure.CARD_UNAVAILABLE)
+    }
+
     fun signAuthenticationDigest(
         algorithm: AuthenticationSigningAlgorithm,
         pin1: Pin1Submission,

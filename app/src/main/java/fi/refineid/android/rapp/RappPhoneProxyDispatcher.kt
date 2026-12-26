@@ -34,6 +34,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.asCoroutineDispatcher
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -1308,6 +1309,10 @@ internal class RappPhoneProxyDispatcher(
     ) {
         AppTrace.rappOperationReceived(request.javaClass.simpleName)
         when (request) {
+            is RappRequest.WebEidAuthenticate -> {
+                webEidAuthenticate(bridge, operationId, request)
+            }
+
             is RappRequest.BrowserAuthenticate -> {
                 authenticate(bridge, operationId, request)
             }
@@ -1434,6 +1439,7 @@ internal class RappPhoneProxyDispatcher(
         operationId: RappOperationId,
         wrongPin: RappCardAnswer.WrongPin?,
         firstPrompt: Boolean,
+        origin: String? = null,
     ): Pin1Submission? {
         awaitUnlock(bridge, operationId, RappAuthAction.BROWSER_AUTH)
         val answer = CompletableDeferred<Pin1Submission?>()
@@ -1441,6 +1447,7 @@ internal class RappPhoneProxyDispatcher(
             inbox.askBrowserAuth(
                 requestId = operationId.key,
                 requester = requesterName(),
+                origin = origin,
                 onApproved = { pin -> if (!answer.complete(pin)) pin.close() },
                 onDenied = { answer.complete(null) },
                 onShown = { if (firstPrompt) reportConsentShown(bridge, operationId) },
@@ -1608,7 +1615,11 @@ internal class RappPhoneProxyDispatcher(
                     act(bridge) { it.completeCertificate(operationId.toWire(), certificate.toWire()) }
                 }
 
-                is RappRequest.BrowserAuthenticate, is RappRequest.SignDocument, is RappRequest.BatchSignDocuments -> {
+                is RappRequest.BrowserAuthenticate,
+                is RappRequest.WebEidAuthenticate,
+                is RappRequest.SignDocument,
+                is RappRequest.BatchSignDocuments,
+                -> {
                     fail(bridge, operationId, RappCardFailure.OPERATION_FAILED)
                     return
                 }
@@ -1694,6 +1705,76 @@ internal class RappPhoneProxyDispatcher(
     /** The card this phone holds now, named by its authentication certificate. */
     private suspend fun heldCard(): AuthenticationCardIdentity? =
         (currentCard() as? RappOfferedCard.Present)?.certificate?.toWire()?.let(AuthenticationCardIdentity::of)
+
+    /** One phone prompt and one card command, independent of the TLS PIN cache and retry loop. */
+    private suspend fun webEidAuthenticate(
+        bridge: RappOperationBridge,
+        operationId: RappOperationId,
+        request: RappRequest.WebEidAuthenticate,
+    ) {
+        val algorithm = request.signingAlgorithm() ?: return fail(bridge, operationId, RappCardFailure.UNSUPPORTED)
+        awaitUnlock(bridge, operationId, RappAuthAction.BROWSER_AUTH)
+        val leaf = (currentCard() as? RappOfferedCard.Present)?.certificate
+        if (leaf == null || RappCertificateFingerprint.of(leaf) != request.fingerprint) {
+            return fail(bridge, operationId, RappCardFailure.CARD_ERROR)
+        }
+        val card = AuthenticationCardIdentity.of(leaf.toWire())
+        val pin =
+            askPin1(bridge, operationId, wrongPin = null, firstPrompt = true, origin = request.origin)
+                ?: return fail(bridge, operationId, RappCardFailure.USER_CANCELLED)
+        pin.use {
+            awaitCard(bridge, operationId, RappAuthAction.BROWSER_AUTH)?.let { return fail(bridge, operationId, it) }
+            val checked =
+                when (val read = authenticationPreflight(bridge, operationId)) {
+                    is CardRun.Answered -> read.result
+                    is CardRun.Missing -> return fail(bridge, operationId, read.failure)
+                }
+            if (checked.identity != card || authCardService() !== checked.service) {
+                return fail(bridge, operationId, RappCardFailure.CARD_ERROR)
+            }
+            if (checked.attempts == null || checked.attempts < RappCardAnswer.MINIMUM_REMAINING_ATTEMPTS) {
+                return fail(bridge, operationId, RappCardFailure.RETRY_FLOOR)
+            }
+            if (pin1Custody.refused(pin, card)) return fail(bridge, operationId, RappCardFailure.OPERATION_FAILED)
+            val context = currentCoroutineContext()
+            val live = {
+                context.isActive && !keyguard.isLocked && synchronized(sessionLock) { bridge === operationBridge }
+            }
+            requireLive(bridge)
+            if (!live()) return fail(bridge, operationId, RappCardFailure.USER_CANCELLED)
+            val command =
+                approve(bridge, operationId) as? RappRequest.WebEidAuthenticate
+                    ?: throw CancellationException("Operation ended")
+            if (!request.matches(command)) return fail(bridge, operationId, RappCardFailure.CARD_ERROR)
+            val startedNs = System.nanoTime()
+            val result =
+                checked.service.signWebEid(
+                    algorithm = algorithm,
+                    pin1 = Pin1Submission.fromOwnedBytes(pin.copyBytes()),
+                    boundDigest = command.fingerprint.bind(command.digest),
+                    isLive = live,
+                )
+            when (result) {
+                is AuthenticationSignResult.Success -> {
+                    authenticated(bridge, operationId, startedNs, Custody(null, null), pin, checked.service, result)
+                }
+
+                is AuthenticationSignResult.Failure -> {
+                    val answer = authenticationAnswer(result.kind, result.remainingRetries, pin, card)
+                    if (answer is RappCardAnswer.WrongPin) {
+                        scope.launch(
+                            Dispatchers.Main,
+                        ) { inbox.tell(R.string.wrong_pin1) }
+                    }
+                    fail(
+                        bridge,
+                        operationId,
+                        (answer as? RappCardAnswer.Ends)?.failure ?: RappCardFailure.OPERATION_FAILED,
+                    )
+                }
+            }
+        }
+    }
 
     private suspend fun authenticate(
         bridge: RappOperationBridge,

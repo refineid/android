@@ -72,6 +72,9 @@ internal class RappCertificateFingerprint private constructor(
 
     override fun hashCode(): Int = digest.contentHashCode()
 
+    /** Native Web eID input checks this fingerprint before using the following digest. */
+    fun bind(challengeDigest: ByteArray): ByteArray = digest + challengeDigest
+
     override fun toString(): String = "RappCertificateFingerprint"
 
     companion object {
@@ -162,6 +165,20 @@ internal sealed interface RappRequest {
 
     data object ReadSignatureCertificate : RappRequest
 
+    /** The engine validates the HTTPS origin and recomputes the digest before admission. */
+    class WebEidAuthenticate(
+        val origin: String,
+        val fingerprint: RappCertificateFingerprint,
+        val keyProfile: RappCardKeyProfile,
+        val algorithm: RappSignatureAlgorithm,
+        val digest: ByteArray,
+    ) : RappRequest {
+        fun matches(other: WebEidAuthenticate): Boolean =
+            origin == other.origin && fingerprint == other.fingerprint &&
+                keyProfile == other.keyProfile && algorithm == other.algorithm &&
+                digest.contentEquals(other.digest)
+    }
+
     /** [digest] is the hashed challenge, in transit to the card's signing command. */
     class BrowserAuthenticate(
         val origin: String,
@@ -215,6 +232,18 @@ internal sealed interface RappRequest {
                         keyProfile = checkNotNull(descriptor.keyProfile),
                         algorithm = checkNotNull(descriptor.algorithm),
                         digest = descriptor.digest.also { check(it.isNotEmpty()) },
+                    )
+                }
+
+                RappOperationKind.WEB_EID_AUTHENTICATE -> {
+                    val fingerprint = checkNotNull(descriptor.certificateFingerprint)
+                    check(fingerprint.any { it != 0.toByte() })
+                    WebEidAuthenticate(
+                        origin = checkNotNull(descriptor.displayContext).also { check(it.startsWith("https://")) },
+                        fingerprint = checkNotNull(RappCertificateFingerprint.fromWire(fingerprint)),
+                        keyProfile = checkNotNull(descriptor.keyProfile),
+                        algorithm = checkNotNull(descriptor.algorithm),
+                        digest = descriptor.digest.copyOf().also { check(it.isNotEmpty()) },
                     )
                 }
 
