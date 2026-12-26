@@ -9,7 +9,7 @@ publish = false
 crate-type = ["cdylib"]
 
 [dependencies]
-jni = "=0.22.4"
+jni = "=0.22.5"
 refineid-apdu = { path = "../../core/crates/apdu" }
 refineid-auth = { path = "../../core/crates/auth" }
 refineid-ber = { path = "../../core/crates/ber" }
