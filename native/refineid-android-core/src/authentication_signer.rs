@@ -50,6 +50,8 @@ pub(crate) enum AuthenticationSigningInput<'a> {
     Message(&'a [u8]),
     /// Use these bytes as an already-computed digest after exact-length validation.
     Prehashed(&'a [u8]),
+    /// Authentication certificate fingerprint followed by the Web eID digest.
+    WebEid(&'a [u8], &'a dyn Fn() -> bool),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -116,6 +118,37 @@ pub(crate) enum AuthenticationSignFailure {
     Bridge,
 }
 
+/// Gate every Web eID exchange, including the credential after its last public
+/// counter probe. The inner transport may itself be a held secure channel.
+struct LiveCard<'a, T> {
+    inner: &'a mut T,
+    live: &'a dyn Fn() -> bool,
+}
+
+impl<T: CardTransport> CardTransport for LiveCard<'_, T> {
+    type Error = T::Error;
+
+    fn transmit(
+        &mut self,
+        command: &refineid_apdu::CommandApdu,
+    ) -> Result<TransportOutcome, Self::Error> {
+        if !(self.live)() {
+            return Ok(TransportOutcome::NoCard);
+        }
+        self.inner.transmit(command)
+    }
+
+    fn transmit_credential(
+        &mut self,
+        command: refineid_apdu::CredentialCommand,
+    ) -> Result<TransportOutcome, Self::Error> {
+        if !(self.live)() {
+            return Ok(TransportOutcome::NoCard);
+        }
+        self.inner.transmit_credential(command)
+    }
+}
+
 /// Present one fresh PIN1 exactly once and sign one validated request input.
 ///
 /// FINEID S1 v4.2 sections 3.5, 3.6, 3.7.2.3, and 3.8 govern the sequence:
@@ -132,6 +165,44 @@ where
     T: CardTransport,
 {
     let pin_input = UnvalidatedSecret::from_owned_bytes(pin_bytes);
+    if let AuthenticationSigningInput::WebEid(bytes, live) = input {
+        let mut guarded = LiveCard {
+            inner: transport,
+            live,
+        };
+        let transport = &mut guarded;
+        use crate::card_certificate::CardKeyProfile;
+        let expected_profile = match algorithm {
+            AuthenticationSigningAlgorithm::RsaPkcs1Sha256 => CardKeyProfile::Rsa3072,
+            AuthenticationSigningAlgorithm::EcdsaP384Sha384 => CardKeyProfile::EcdsaP384,
+            _ => return Err(AuthenticationSignFailure::Bridge),
+        };
+        let (expected, digest) = bytes
+            .split_at_checked(refineid_digest::SHA256_LEN)
+            .ok_or(AuthenticationSignFailure::Bridge)?;
+        let leaf = crate::card_certificate::read_authentication_certificate_contact(transport)
+            .map_err(|_| AuthenticationSignFailure::SafetyRefused)?;
+        if leaf.profile() != expected_profile || Sha256::of(&leaf.to_der()).as_bytes() != expected {
+            return Err(AuthenticationSignFailure::SafetyRefused);
+        }
+        return sign_checked(
+            transport,
+            algorithm,
+            pin_input,
+            AuthenticationSigningInput::Prehashed(digest),
+            Some(leaf),
+        );
+    }
+    sign_checked(transport, algorithm, pin_input, input, None)
+}
+
+fn sign_checked<T: CardTransport>(
+    transport: &mut T,
+    algorithm: AuthenticationSigningAlgorithm,
+    pin_input: UnvalidatedSecret,
+    input: AuthenticationSigningInput<'_>,
+    web_card: Option<crate::card_certificate::CardCertificate>,
+) -> Result<AuthenticationSignature, AuthenticationSignFailure> {
     let prepared_input = prepare_signing_input(algorithm, input)?;
     let pin = Pin1::reconstruct(pin_input).map_err(|_| AuthenticationSignFailure::InvalidPin)?;
     let preflight = probe_pin_preflight(transport, PinSlot::Pin1).map_err(map_preflight_failure)?;
@@ -141,7 +212,9 @@ where
 
     let scheme = SignScheme::from(preflight.scheme);
 
-    if preflight.state == PinState::Verified {
+    if let Some(leaf) = web_card {
+        require_active_web_card(transport, preflight.scheme, &leaf)?;
+    } else if preflight.state == PinState::Verified {
         match sign_prepared(transport, scheme, prepared_input) {
             Ok(bytes) => return Ok(AuthenticationSignature { algorithm, bytes }),
             Err(SignError::Status(_, StatusWord::SecurityNotSatisfied)) => {
@@ -197,6 +270,33 @@ pub(crate) fn verify_authentication_pin<T: CardTransport>(
     }
 }
 
+/// RAPP section 9.2 requires positive activation evidence before a fresh VERIFY.
+fn require_active_web_card<T: CardTransport>(
+    transport: &mut T,
+    numbering: refineid_auth::PinReferenceScheme,
+    leaf: &crate::card_certificate::CardCertificate,
+) -> Result<(), AuthenticationSignFailure> {
+    use refineid_auth::{ActivationScheme, PinManageOps, PinReferenceScheme};
+    match numbering {
+        PinReferenceScheme::Estonian => Ok(()),
+        PinReferenceScheme::Organizational => Err(AuthenticationSignFailure::SafetyRefused),
+        PinReferenceScheme::Citizen => {
+            let scheme = ActivationScheme::from_numbering_and_validity_start(
+                numbering,
+                leaf.validity_start_epoch_seconds(),
+            )
+            .ok_or(AuthenticationSignFailure::SafetyRefused)?;
+            let needs = transport
+                .activation_needs(scheme)
+                .map_err(|_| AuthenticationSignFailure::SafetyRefused)?;
+            if needs.any() {
+                return Err(AuthenticationSignFailure::SafetyRefused);
+            }
+            Ok(())
+        }
+    }
+}
+
 pub(crate) fn prepare_signing_input(
     algorithm: AuthenticationSigningAlgorithm,
     input: AuthenticationSigningInput<'_>,
@@ -234,6 +334,7 @@ fn sha256_input(
 ) -> Result<Sha256, AuthenticationSignFailure> {
     match input {
         AuthenticationSigningInput::Message(message) => Ok(Sha256::of(message)),
+        AuthenticationSigningInput::WebEid(..) => Err(AuthenticationSignFailure::SafetyRefused),
         AuthenticationSigningInput::Prehashed(digest) => {
             let fixed: [u8; refineid_digest::SHA256_LEN] = digest
                 .try_into()
@@ -251,6 +352,7 @@ fn sha384_input(
 ) -> Result<Sha384, AuthenticationSignFailure> {
     match input {
         AuthenticationSigningInput::Message(message) => Ok(Sha384::of(message)),
+        AuthenticationSigningInput::WebEid(..) => Err(AuthenticationSignFailure::SafetyRefused),
         AuthenticationSigningInput::Prehashed(digest) => {
             let fixed: [u8; refineid_digest::SHA384_LEN] = digest
                 .try_into()
@@ -268,6 +370,7 @@ fn sha512_input(
 ) -> Result<Sha512, AuthenticationSignFailure> {
     match input {
         AuthenticationSigningInput::Message(message) => Ok(Sha512::of(message)),
+        AuthenticationSigningInput::WebEid(..) => Err(AuthenticationSignFailure::SafetyRefused),
         AuthenticationSigningInput::Prehashed(digest) => {
             let fixed: [u8; refineid_digest::SHA512_LEN] = digest
                 .try_into()
@@ -444,6 +547,7 @@ mod tests {
         credential_response: TransportOutcome,
         public_calls: usize,
         credential_calls: usize,
+        expect_probe_first: bool,
     }
 
     impl ScriptedTransport {
@@ -454,6 +558,7 @@ mod tests {
                 credential_response: response(credential_status, Vec::new()),
                 public_calls: 0,
                 credential_calls: 0,
+                expect_probe_first: true,
             }
         }
     }
@@ -464,7 +569,7 @@ mod tests {
         fn transmit(&mut self, command: &CommandApdu) -> Result<TransportOutcome, Self::Error> {
             self.public_calls += 1;
             self.public_commands.push(command.as_bytes().to_vec());
-            if self.public_calls <= SINGLE_PROBE_CALLS {
+            if self.expect_probe_first && self.public_calls <= SINGLE_PROBE_CALLS {
                 assert_eq!(
                     command.as_bytes().get(INSTRUCTION_OFFSET).copied(),
                     Some(VERIFY_INSTRUCTION)
@@ -832,6 +937,102 @@ mod tests {
             assert_eq!(result.algorithm, algorithm);
             assert_eq!(result.bytes.len(), signature_length);
             assert_eq!(transport.credential_calls, 1);
+        }
+    }
+
+    /// Synthetic Estonian reference probes and an already verified card.
+    fn web_script(state: StatusWord) -> (ScriptedTransport, Vec<u8>, usize) {
+        use crate::card_certificate::{CardKeyProfile, test_certs::synthetic_certificate_der};
+        const SERIAL: u8 = 1;
+        const READ_CHUNK: usize = 0xDF;
+        let der = synthetic_certificate_der(CardKeyProfile::Rsa3072, SERIAL);
+        let mut bound = refineid_digest::Sha256::of(&der).as_bytes().to_vec();
+        bound.extend_from_slice(&SYNTHETIC_SHA256_DIGEST);
+        let ok = response(StatusWord::Success, Vec::new());
+        let absent = response(StatusWord::ReferenceDataNotFound, Vec::new());
+        let mut steps = vec![ok.clone(), ok.clone()];
+        steps.extend(
+            der.chunks(READ_CHUNK)
+                .map(|part| response(StatusWord::Success, part.to_vec())),
+        );
+        steps.extend([
+            absent.clone(),
+            absent,
+            response(state, Vec::new()),
+            ok.clone(),
+        ]);
+        let before_verify = steps.len();
+        steps.extend([
+            ok.clone(),
+            ok,
+            response(
+                StatusWord::Success,
+                vec![SIGNATURE_FILL; RSA_3072_SIG_BYTES],
+            ),
+        ]);
+        let mut transport = ScriptedTransport::new(steps, StatusWord::Success);
+        transport.expect_probe_first = false;
+        (transport, bound, before_verify)
+    }
+
+    fn web_request(
+        transport: &mut ScriptedTransport,
+        bound: &[u8],
+        live: &dyn Fn() -> bool,
+    ) -> bool {
+        authenticate_and_sign(
+            transport,
+            AuthenticationSigningAlgorithm::RsaPkcs1Sha256,
+            SYNTHETIC_PIN.to_vec(),
+            AuthenticationSigningInput::WebEid(bound, live),
+        )
+        .is_ok()
+    }
+
+    #[test]
+    fn web_eid_explicitly_verifies_even_an_already_verified_card() {
+        let (mut transport, bound, _) = web_script(StatusWord::Success);
+        assert!(web_request(&mut transport, &bound, &|| true));
+        assert_eq!(transport.credential_calls, 1);
+        assert!(transport.public_responses.is_empty());
+    }
+
+    #[test]
+    fn web_eid_refuses_a_card_swap_or_low_counter_before_verify() {
+        let (mut transport, mut bound, _) = web_script(StatusWord::Success);
+        bound[0] ^= 1;
+        assert!(!web_request(&mut transport, &bound, &|| true));
+        assert_eq!(transport.credential_calls, 0);
+        let (mut transport, bound, _) = web_script(status(LOW_RETRIES));
+        assert!(!web_request(&mut transport, &bound, &|| true));
+        assert_eq!(transport.credential_calls, 0);
+    }
+
+    #[test]
+    fn web_eid_permits_two_but_refuses_the_last_try_even_on_the_final_probe() {
+        const TWO_ATTEMPTS: u8 = 2;
+        for attempts in [TWO_ATTEMPTS, LOW_RETRIES] {
+            let (mut transport, bound, before_verify) = web_script(status(TWO_ATTEMPTS));
+            transport.public_responses[before_verify - 1] = response(status(attempts), Vec::new());
+            let allowed = attempts == TWO_ATTEMPTS;
+            assert_eq!(web_request(&mut transport, &bound, &|| true), allowed);
+            assert_eq!(transport.credential_calls, usize::from(allowed));
+        }
+    }
+
+    #[test]
+    fn web_eid_stops_before_verify_or_sign_when_cancelled() {
+        use std::cell::Cell;
+        for allowed in [0, 1] {
+            let (mut transport, bound, before_verify) = web_script(StatusWord::Success);
+            let budget = Cell::new(before_verify + allowed);
+            assert!(!web_request(&mut transport, &bound, &|| {
+                let left = budget.get();
+                budget.set(left.saturating_sub(1));
+                left > 0
+            }));
+            assert_eq!(transport.credential_calls, allowed);
+            assert_eq!(transport.public_calls, before_verify);
         }
     }
 

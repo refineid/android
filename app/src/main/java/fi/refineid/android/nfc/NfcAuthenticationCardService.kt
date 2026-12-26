@@ -12,6 +12,7 @@ import fi.refineid.android.core.AuthenticationSigningAlgorithm
 import fi.refineid.android.core.AuthenticationSigningInputMode
 import fi.refineid.android.core.NativeAuthenticationCertificate
 import fi.refineid.android.core.Pin1Submission
+import fi.refineid.android.core.WebEidCommandGuard
 import fi.refineid.android.core.readOnOwnerThread
 import fi.refineid.android.usb.awaitPreservingInterrupt
 import java.util.concurrent.CompletableFuture
@@ -111,17 +112,34 @@ internal class NfcAuthenticationCardService(
             input = digest,
         )
 
+    override fun signWebEid(
+        algorithm: AuthenticationSigningAlgorithm,
+        pin1: Pin1Submission,
+        boundDigest: ByteArray,
+        isLive: () -> Boolean,
+    ): AuthenticationSignResult =
+        signAuthenticationInput(
+            algorithm = algorithm,
+            inputMode = AuthenticationSigningInputMode.WEB_EID,
+            pin1 = pin1,
+            input = boundDigest,
+            isLive = isLive,
+        )
+
     private fun signAuthenticationInput(
         algorithm: AuthenticationSigningAlgorithm,
         inputMode: AuthenticationSigningInputMode,
         pin1: Pin1Submission,
         input: ByteArray,
+        isLive: () -> Boolean = { true },
     ): AuthenticationSignResult {
         if (Looper.myLooper() == Looper.getMainLooper()) {
             pin1.close()
             return AuthenticationSignResult.Failure(AuthenticationSignFailure.CARD_UNAVAILABLE)
         }
-        if (!isReady() && !kotlinx.coroutines.runBlocking { awaitReady() }) {
+        if (!isReady() &&
+            (inputMode == AuthenticationSigningInputMode.WEB_EID || !kotlinx.coroutines.runBlocking { awaitReady() })
+        ) {
             pin1.close()
             return AuthenticationSignResult.Failure(AuthenticationSignFailure.CARD_UNAVAILABLE)
         }
@@ -132,18 +150,20 @@ internal class NfcAuthenticationCardService(
                 val result =
                     try {
                         val session = activeSession()
-                        if (session == null || generation != currentGeneration()) {
+                        if (session == null || generation != currentGeneration() || !isLive()) {
                             pin1.close()
                             AuthenticationSignResult.Failure(
                                 AuthenticationSignFailure.CARD_UNAVAILABLE,
                             )
                         } else {
-                            session.authenticateAndSignInput(
-                                algorithm = algorithm,
-                                inputMode = inputMode,
-                                pin1 = pin1,
-                                input = input,
-                            )
+                            WebEidCommandGuard.during(inputMode, { generation == currentGeneration() && isLive() }) {
+                                session.authenticateAndSignInput(
+                                    algorithm = algorithm,
+                                    inputMode = inputMode,
+                                    pin1 = pin1,
+                                    input = input,
+                                )
+                            }
                         }
                     } catch (_: RuntimeException) {
                         pin1.close()

@@ -283,7 +283,7 @@ internal object NativeCore {
             exchange = exchange,
         )
 
-    private fun authenticateAndSignInput(
+    internal fun authenticateAndSignInput(
         algorithm: AuthenticationSigningAlgorithm,
         inputMode: AuthenticationSigningInputMode,
         pin1: Pin1Submission,

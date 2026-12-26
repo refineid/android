@@ -6,7 +6,7 @@ package fi.refineid.android.rapp
 import fi.refineid.android.core.AuthenticationSignFailure
 import fi.refineid.android.core.QualifiedSignFailure
 
-/** Why a remote operation ends without a result (RAPP v26.11.2 section 10.3). */
+/** Why a remote operation ends without a result (RAPP v26.12.25 section 10.3). */
 internal enum class RappCardFailure {
     /** The holder declined or cancelled on the phone: `user_cancelled`. */
     USER_CANCELLED,
@@ -38,11 +38,11 @@ internal enum class RappCardFailure {
 
 /**
  * What a PIN-consuming card command means for the remote operation that ran
- * it (RAPP v26.11.2 section 10.2).
+ * it (RAPP v26.12.25 section 10.2).
  *
  * The native card session reads the PIN status with a header-only VERIFY
- * before every verification and, without sending one, refuses two or one
- * remaining attempts and a status that carries no count and is not "verified";
+ * before every verification and, without sending one, refuses one
+ * remaining attempt and a status that carries no count and is not "verified";
  * those refusals end the operation as `retry_floor`. At no attempts left or a
  * blocked PIN the VERIFY goes out and the card answers for itself, spending
  * nothing; the operation ends the same way on the wire and the holder is told

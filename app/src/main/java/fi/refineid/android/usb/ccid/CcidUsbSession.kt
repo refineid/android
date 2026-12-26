@@ -453,7 +453,7 @@ internal class CcidUsbSession(
             input = digest,
         )
 
-    private fun authenticateAndSignInput(
+    internal fun authenticateAndSignInput(
         algorithm: AuthenticationSigningAlgorithm,
         inputMode: AuthenticationSigningInputMode,
         pin1: Pin1Submission,
@@ -485,25 +485,13 @@ internal class CcidUsbSession(
                     onPreflightRefreshed = sessionMaterial::cachePin1Preflight,
                 )
             } else {
-                when (inputMode) {
-                    AuthenticationSigningInputMode.MESSAGE -> {
-                        NativeCore.authenticateAndSign(
-                            algorithm = algorithm,
-                            pin1 = pin1,
-                            message = input,
-                            exchange = null,
-                        )
-                    }
-
-                    AuthenticationSigningInputMode.PREHASHED -> {
-                        NativeCore.authenticateAndSignPrehashed(
-                            algorithm = algorithm,
-                            pin1 = pin1,
-                            digest = input,
-                            exchange = null,
-                        )
-                    }
-                }
+                NativeCore.authenticateAndSignInput(
+                    algorithm = algorithm,
+                    inputMode = inputMode,
+                    pin1 = pin1,
+                    input = input,
+                    exchange = null,
+                )
             }
         return verifiedAuthenticationResult(
             certificate = certificate,

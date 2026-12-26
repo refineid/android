@@ -124,6 +124,7 @@
     <string name="remote_signature_request">%1$s taotleb allkirja.</string>
     <string name="remote_card_needed">%1$s vajab sinu ID-kaarti.</string>
     <string name="rapp_prompt_authenticate">%1$s palub sul oma isikut tõendada.</string>
+    <string name="rapp_prompt_web_eid">%1$s\n%2$s</string>
     <string name="rapp_prompt_sign_document">%1$s palub sul allkirjastada dokumendi %2$s.</string>
     <string name="rapp_prompt_sign">%1$s palub sul allkirjastada.</string>
     <string name="insert_card_into_reader">Sisesta oma ID-kaart lugejasse.</string>

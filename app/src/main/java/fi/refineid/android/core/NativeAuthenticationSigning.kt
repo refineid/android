@@ -37,6 +37,8 @@ internal object NativeAuthenticationSignWire {
     const val REQUEST_PREHASHED_RSA_PSS_SHA384 = 13
     const val REQUEST_PREHASHED_RSA_PKCS1_SHA512 = 14
     const val REQUEST_PREHASHED_RSA_PSS_SHA512 = 15
+    const val REQUEST_WEB_EID_RS256 = 16
+    const val REQUEST_WEB_EID_ES384 = 17
 
     const val BRIDGE_ERROR_TAG = 0
     const val SUCCESS_TAG = 1
@@ -64,6 +66,7 @@ internal object NativeAuthenticationSignWire {
 internal enum class AuthenticationSigningInputMode {
     MESSAGE,
     PREHASHED,
+    WEB_EID,
 }
 
 internal enum class AuthenticationDigest(
@@ -150,6 +153,14 @@ internal fun AuthenticationSigningAlgorithm.requestWireValue(inputMode: Authenti
             wireValue
         }
 
+        AuthenticationSigningInputMode.WEB_EID -> {
+            when (this) {
+                AuthenticationSigningAlgorithm.RSA_PKCS1_SHA256 -> NativeAuthenticationSignWire.REQUEST_WEB_EID_RS256
+                AuthenticationSigningAlgorithm.ECDSA_P384_SHA384 -> NativeAuthenticationSignWire.REQUEST_WEB_EID_ES384
+                else -> error("Unsupported Web eID algorithm")
+            }
+        }
+
         AuthenticationSigningInputMode.PREHASHED -> {
             when (this) {
                 AuthenticationSigningAlgorithm.RSA_PKCS1_SHA256 -> {
@@ -198,6 +209,14 @@ internal fun AuthenticationSigningAlgorithm.acceptsInputLength(
 
         AuthenticationSigningInputMode.PREHASHED -> {
             inputLength == digestLength
+        }
+
+        AuthenticationSigningInputMode.WEB_EID -> {
+            inputLength == SHA256_DIGEST_LENGTH_BYTES + digestLength &&
+                (
+                    this == AuthenticationSigningAlgorithm.RSA_PKCS1_SHA256 ||
+                        this == AuthenticationSigningAlgorithm.ECDSA_P384_SHA384
+                )
         }
     }
 

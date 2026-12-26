@@ -199,8 +199,8 @@ internal fun rappPromptText(request: RappAuthRequest): RappPromptText =
         is RappAuthRequest.BrowserAuth -> {
             RappPromptText(
                 title = R.string.authentication,
-                body = R.string.rapp_prompt_authenticate,
-                bodyArgs = listOf(request.requester),
+                body = if (request.origin == null) R.string.rapp_prompt_authenticate else R.string.rapp_prompt_web_eid,
+                bodyArgs = listOfNotNull(request.requester, request.origin),
                 pinLabel = R.string.pin1,
                 listedDocuments = emptyList(),
             )

@@ -28,6 +28,16 @@ class RappCardAnswerTest {
     private fun ends(answer: RappCardAnswer): RappCardFailure = (answer as RappCardAnswer.Ends).failure
 
     @Test
+    fun webEidAllowsFreshInputAtTwoAndReservesTheLastAttempt() {
+        val wrong = AuthenticationSignFailure.WRONG_PIN
+        for (remaining in listOf(null, BLOCKED, LAST_ATTEMPT)) {
+            assertEquals(RappCardAnswer.Ends(RappCardFailure.RETRY_FLOOR), RappCardAnswer.of(wrong, remaining))
+        }
+        val retry = RappCardAnswer.of(wrong, FLOOR) as RappCardAnswer.WrongPin
+        assertEquals(FLOOR, retry.attemptsLeft)
+    }
+
+    @Test
     fun aWrongPinAtTheFloorAsksAgainWithTheCount() {
         val answer = RappCardAnswer.of(AuthenticationSignFailure.WRONG_PIN, FLOOR) as RappCardAnswer.WrongPin
         assertEquals(FLOOR, answer.attemptsLeft)

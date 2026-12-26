@@ -34,6 +34,14 @@ internal fun verifiedAuthenticationResult(
                         )
                     }
 
+                    AuthenticationSigningInputMode.WEB_EID -> {
+                        AuthenticationSignatureVerifier.verifyPrehashed(
+                            certificate = certificate,
+                            digest = input.copyOfRange(SHA256_DIGEST_LENGTH_BYTES, input.size),
+                            signature = nativeResult.signature,
+                        )
+                    }
+
                     AuthenticationSigningInputMode.PREHASHED -> {
                         AuthenticationSignatureVerifier.verifyPrehashed(
                             certificate = certificate,

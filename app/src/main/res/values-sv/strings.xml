@@ -125,6 +125,7 @@ En kod från utfärdaren kan ändå prövas: kortet avgör och förbrukar inget.
     <string name="remote_signature_request">%1$s begär en underskrift.</string>
     <string name="remote_card_needed">%1$s behöver ditt ID-kort.</string>
     <string name="rapp_prompt_authenticate">%1$s ber dig att autentisera dig.</string>
+    <string name="rapp_prompt_web_eid">%1$s\n%2$s</string>
     <string name="rapp_prompt_sign_document">%1$s ber dig att underteckna %2$s.</string>
     <string name="rapp_prompt_sign">%1$s ber dig att underteckna.</string>
     <string name="insert_card_into_reader">Sätt in ID-kortet i läsaren.</string>

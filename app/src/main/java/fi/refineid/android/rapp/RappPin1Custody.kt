@@ -55,6 +55,11 @@ internal class RappPin1Custody(
         return heldFor == null || (!heldElsewhere && retention != null)
     }
 
+    /** Discard any TLS hold when a Web eID refusal makes its counter unsafe. */
+    fun invalidate() {
+        cache?.clear()
+    }
+
     /** Whether [pin] is the PIN 1 already held for [card], so the card needs no separate VERIFY for it. */
     fun holds(
         pin: Pin1Submission,
