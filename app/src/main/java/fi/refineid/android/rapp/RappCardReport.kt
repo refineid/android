@@ -6,9 +6,10 @@ package fi.refineid.android.rapp
 import fi.refineid.android.usb.ReaderConnectionStatus
 import fi.refineid.android.usb.UsbReaderSnapshot
 import uniffi.refineid_rapp.RappCardReader
+import uniffi.refineid_rapp.RappSigningAvailability
 
 /**
- * What `card.status` says on a session (RAPP v26.11.2 section 8.4 item 1):
+ * What `card.status` says on a session (RAPP v26.12.26 section 8.4 item 1):
  * the card this phone holds, and whether a card reader is connected to it.
  * A session is sent one right after `session.ready` and another whenever
  * either part changes.
@@ -17,6 +18,9 @@ internal data class RappCardReport(
     val card: RappOfferedCard,
     val reader: RappCardReader,
 ) {
+    val signing: RappSigningAvailability
+        get() = (card as? RappOfferedCard.Present)?.signing ?: RappSigningAvailability.UNAVAILABLE
+
     /** The authentication certificate the report names, in its wire form; null while no card is held. */
     fun certificateWire(): ByteArray? = (card as? RappOfferedCard.Present)?.certificate?.toWire()
 

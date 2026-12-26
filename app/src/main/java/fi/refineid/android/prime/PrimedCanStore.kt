@@ -8,6 +8,8 @@ import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import androidx.core.content.edit
 import fi.refineid.android.core.CanSubmission
+import fi.refineid.android.rapp.RappSigningEvidence
+import uniffi.refineid_rapp.RappSigningAvailability
 import java.io.IOException
 import java.security.GeneralSecurityException
 import java.security.KeyStore
@@ -151,6 +153,8 @@ internal class PrimedCanStore(
                         ENTRY_NAME + CIPHERTEXT_SUFFIX,
                         Base64.getEncoder().encodeToString(ciphertext),
                     ).remove(ENTRY_ORGANIZATION)
+                    .remove(ENTRY_SIGNING_READY)
+                    .remove(ENTRY_INITIAL_PIN2)
                     .remove(ENTRY_QUALIFIED_CERT)
                     .commit()
             if (!committed) {
@@ -193,8 +197,27 @@ internal class PrimedCanStore(
     }
 
     @Synchronized
-    fun writeAuthCertificateDer(der: ByteArray?) {
+    fun writeAuthCertificateDer(
+        der: ByteArray?,
+        signing: RappSigningEvidence? = null,
+    ) {
+        val changed = der == null || !der.contentEquals(readAuthCertificateDer())
         preferences.edit {
+            if (changed) {
+                remove(ENTRY_QUALIFIED_CERT)
+                remove(ENTRY_SIGNING_READY)
+                remove(ENTRY_INITIAL_PIN2)
+            }
+            if (der != null && signing != null) {
+                putBoolean(ENTRY_SIGNING_READY, signing.availability == RappSigningAvailability.AVAILABLE)
+                putBoolean(ENTRY_INITIAL_PIN2, signing.availability == RappSigningAvailability.PIN2_CHANGE_REQUIRED)
+                val leaf = signing.qualified
+                if (leaf == null) {
+                    remove(ENTRY_QUALIFIED_CERT)
+                } else {
+                    putString(ENTRY_QUALIFIED_CERT, Base64.getEncoder().encodeToString(leaf))
+                }
+            }
             if (der != null) {
                 putString(ENTRY_AUTH_CERT, Base64.getEncoder().encodeToString(der))
             } else {
@@ -202,6 +225,19 @@ internal class PrimedCanStore(
             }
         }
     }
+
+    val signingAvailability: RappSigningAvailability
+        @Synchronized get() =
+            when {
+                preferences.getBoolean(ENTRY_INITIAL_PIN2, false) -> RappSigningAvailability.PIN2_CHANGE_REQUIRED
+
+                preferences.getBoolean(
+                    ENTRY_SIGNING_READY,
+                    false,
+                ) -> RappSigningEvidence.assess(readQualifiedCertificateDer())
+
+                else -> RappSigningAvailability.UNAVAILABLE
+            }
 
     @Synchronized
     fun clear() {
@@ -252,6 +288,8 @@ internal class PrimedCanStore(
         const val ENTRY_NAME = "can"
         const val ENTRY_HOLDER_NAME = "holder_name"
         const val ENTRY_AUTH_CERT = "auth_cert_der"
+        const val ENTRY_SIGNING_READY = "signing_ready"
+        const val ENTRY_INITIAL_PIN2 = "initial_pin2"
         const val ENTRY_QUALIFIED_CERT = "qualified_cert_der"
         const val ENTRY_ORGANIZATION = "organization_card"
         const val IV_SUFFIX = ".iv"

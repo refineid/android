@@ -56,6 +56,7 @@ import uniffi.refineid_rapp.RappPreAuthenticationLimiter
 import uniffi.refineid_rapp.RappProgressEvent
 import uniffi.refineid_rapp.RappSessionBridge
 import uniffi.refineid_rapp.RappSignatureAlgorithm
+import uniffi.refineid_rapp.RappSigningAvailability
 import uniffi.refineid_rapp.rappFreshInstanceName
 import uniffi.refineid_rapp.rappQuitWithdrawalBoundMs
 import uniffi.refineid_rapp.rappRandomByteCounts
@@ -97,7 +98,7 @@ internal class RappPhoneProxyDispatcher(
     private val qualifiedCardService: () -> QualifiedCardService?,
     private val isCardReady: () -> Boolean = { false },
     private val awaitCardReady: suspend () -> Boolean = { false },
-    private val offeredCard: suspend () -> RappOfferedCard = { RappOfferedCard.Absent },
+    private val offeredCard: suspend (Boolean) -> RappOfferedCard = { RappOfferedCard.Absent },
     private val cardReader: () -> RappCardReader = { RappCardReader.ABSENT },
     private val onAuthenticationVerified: ((ByteArray, Pin1Retention, Long) -> Boolean)? = null,
     private val capturePin2ChangeRequired: ((QualifiedCardService) -> (() -> Unit))? = null,
@@ -184,6 +185,10 @@ internal class RappPhoneProxyDispatcher(
     /** The card and reader last reported on the open session; null before the first report. */
     @Volatile
     private var reportedCard: RappCardReport? = null
+
+    /** Cleared on every change of card or signing eligibility, including a return to the same card. */
+    @Volatile
+    private var selectedLeaf: RappCertificate? = null
 
     @Volatile
     private var lastReadAuthCertDer: ByteArray? = null
@@ -418,7 +423,7 @@ internal class RappPhoneProxyDispatcher(
 
     /**
      * The card this phone holds, or its card reader, may have changed:
-     * reports both on the open session (RAPP v26.11.2 section 8.4 item 1).
+     * reports both on the open session (RAPP v26.12.26 section 8.4 item 1).
      * Present is a card in the reader, from insertion until removal or the
      * reader's detachment, or an NFC card the holder added to the phone,
      * until the holder removes it; a card busy with an operation, or one
@@ -434,20 +439,29 @@ internal class RappPhoneProxyDispatcher(
         val bridge = operationBridge ?: return
         val reported = cardReported
         try {
-            val report = RappCardReport(currentCard(), cardReader())
-            if (report == reportedCard) return
-            if (act(bridge) { it.reportCardStatus(report.certificateWire(), report.reader) } != null) {
-                reportedCard = report
+            val report = RappCardReport(currentCard(includeSigning = true), cardReader())
+            synchronized(sessionLock) {
+                if (report == reportedCard || bridge !== operationBridge) return
+                val sent = act(bridge) { it.reportCardStatus(report.certificateWire(), report.reader, report.signing) }
+                if (sent != null) {
+                    if (reportedCard?.card != report.card) selectedLeaf = null
+                    reportedCard = report
+                }
             }
         } finally {
             reported?.complete(Unit)
         }
     }
 
+    private suspend fun signingOffered(): Boolean {
+        val reported = reportedCard?.card as? RappOfferedCard.Present ?: return false
+        return reported.signing == RappSigningAvailability.AVAILABLE && reported == currentCard(includeSigning = true)
+    }
+
     /** The card this phone holds now. */
-    private suspend fun currentCard(): RappOfferedCard =
+    private suspend fun currentCard(includeSigning: Boolean = false): RappOfferedCard =
         try {
-            offeredCard()
+            offeredCard(includeSigning)
         } catch (_: Exception) {
             RappOfferedCard.Absent
         }
@@ -912,6 +926,7 @@ internal class RappPhoneProxyDispatcher(
         establishedAtMs = RappClock.monotonicMs().toLong()
         val bridge = RappOperationBridge.beginProxy(session, MAXIMUM_OPERATION_LIFETIME_MS, RappClock.monotonicMs())
         cardReported = CompletableDeferred()
+        selectedLeaf = null
         reportedCard = null
         operationBridge = bridge
         startLivenessLoop(bridge)
@@ -1191,6 +1206,7 @@ internal class RappPhoneProxyDispatcher(
             routed = null
             pair?.record?.close()
             cardReported = null
+            selectedLeaf = null
             reportedCard = null
             lastReadAuthCertDer = null
             _connectedPeer.value = null
@@ -1486,6 +1502,10 @@ internal class RappPhoneProxyDispatcher(
         firstPrompt: Boolean,
     ): Pin2Submission? {
         awaitUnlock(bridge, operationId, RappAuthAction.DOCUMENT_SIGN)
+        if (selectedLeaf == null || !signingOffered()) {
+            fail(bridge, operationId, RappCardFailure.CARD_ERROR)
+            throw CancellationException("Signing offer ended")
+        }
         val answer = CompletableDeferred<Pin2Submission?>()
         withContext(Dispatchers.Main) {
             inbox.askDocumentSign(
@@ -1623,12 +1643,21 @@ internal class RappPhoneProxyDispatcher(
                 }
 
                 RappRequest.ReadSignatureCertificate -> {
+                    selectedLeaf = null
+                    val offer = reportedCard
+                    if (!signingOffered()) return fail(bridge, operationId, RappCardFailure.CARD_ERROR)
                     val certificate =
                         when (val read = signatureCertificate(bridge, operationId)) {
                             is CardRun.Answered -> read.result
                             is CardRun.Missing -> return fail(bridge, operationId, read.failure)
                         }
-                    act(bridge) { it.completeCertificate(operationId.toWire(), certificate.toWire()) }
+                    synchronized(sessionLock) {
+                        if (reportedCard !== offer || operationBridge !== bridge) {
+                            return fail(bridge, operationId, RappCardFailure.CARD_ERROR)
+                        }
+                        val sent = act(bridge) { it.completeCertificate(operationId.toWire(), certificate.toWire()) }
+                        if (sent != null) selectedLeaf = certificate
+                    }
                 }
 
                 is RappRequest.BrowserAuthenticate,
@@ -2296,6 +2325,7 @@ internal class RappPhoneProxyDispatcher(
             fail(bridge, operationId, RappCardFailure.UNSUPPORTED)
             return
         }
+        val expected = selectedLeaf ?: return fail(bridge, operationId, RappCardFailure.CARD_ERROR)
         val first = askPin2(bridge, operationId, names, containedFiles, wrongPin = null, firstPrompt = true)
         if (first == null) {
             fail(bridge, operationId, RappCardFailure.USER_CANCELLED)
@@ -2310,6 +2340,10 @@ internal class RappPhoneProxyDispatcher(
                     is CardRun.Answered -> read.result
                     is CardRun.Missing -> return fail(bridge, operationId, read.failure)
                 }
+            if (!matchesSelectedLeaf(expected, certificate)) {
+                certificate.close()
+                return fail(bridge, operationId, RappCardFailure.CARD_ERROR)
+            }
             val signatures = mutableListOf<ByteArray>()
             val outcome =
                 try {
@@ -2345,10 +2379,35 @@ internal class RappPhoneProxyDispatcher(
                 }
 
                 is RappBatchSignatureRun.Outcome.Stopped -> {
+                    if (outcome.failure == RappCardFailure.RETRY_FLOOR) withdrawSigning()
                     fail(bridge, operationId, outcome.failure)
                 }
             }
         }
+    }
+
+    private fun matchesSelectedLeaf(
+        expected: RappCertificate,
+        certificate: NativeQualifiedCertificate,
+    ): Boolean {
+        val der = certificate.copyDer()
+        return expected === selectedLeaf &&
+            expected.toWire().contentEquals(der) &&
+            RappSigningEvidence.assess(der) == RappSigningAvailability.AVAILABLE
+    }
+
+    private fun withdrawSigning() {
+        selectedLeaf = null
+        val offered = reportedCard?.card as? RappOfferedCard.Present ?: return
+        primedCanStore?.let { store ->
+            synchronized(store) {
+                val auth = store.readAuthCertificateDer()
+                if (auth != null && offered.certificate.toWire().contentEquals(auth)) {
+                    store.writeAuthCertificateDer(auth, RappSigningEvidence.unavailable())
+                }
+            }
+        }
+        cardChanged()
     }
 
     /** Brings the card and reads the signature certificate the card must sign with. */
@@ -2481,6 +2540,8 @@ internal class RappPhoneProxyDispatcher(
                 attemptsLeft = attemptsLeft,
                 command = {
                     if (keyguard.isLocked) return@run null
+                    val expected = selectedLeaf ?: return@run null
+                    if (!matchesSelectedLeaf(expected, fresh ?: certificate)) return@run null
                     val request = approval.value
                     check(request is RappRequest.SignDocument || request is RappRequest.BatchSignDocuments)
                     check(!keyguard.isLocked)
