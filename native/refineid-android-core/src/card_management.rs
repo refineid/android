@@ -10,6 +10,8 @@ use refineid_auth::{
     PinManageOps, PinOps, PinReferenceScheme, PinStatus, Puk, UnvalidatedSecret,
 };
 
+use refineid_pkcs15::{ChipSerial, Pkcs15Ops};
+
 use crate::card_certificate::read_authentication_certificate;
 
 pub(crate) const MANAGEMENT_TAG_BRIDGE_ERROR: u8 = 0;
@@ -385,6 +387,24 @@ pub(crate) fn encode_manage_outcome_reply(
     }
 }
 
+impl<E> From<AuthError<E>> for CardManagementFailure {
+    fn from(error: AuthError<E>) -> Self {
+        map_auth_error(error)
+    }
+}
+
+/// Follow the card-ops activation transaction. A missing serial cannot
+/// identify an insertion and must stop the transaction before another write.
+fn activation_serial<T: CardTransport>(
+    transport: &mut T,
+) -> Result<ChipSerial, CardManagementFailure> {
+    transport
+        .read_token_info()
+        .ok()
+        .and_then(|token| token.serial_number_hex().cloned())
+        .ok_or(CardManagementFailure::SafetyRefused)
+}
+
 /// Execute card activation.
 pub(crate) fn activate_card<T: CardTransport>(
     transport: &mut T,
@@ -415,10 +435,29 @@ pub(crate) fn activate_card<T: CardTransport>(
         .transpose()
         .map_err(|_| CardManagementFailure::InvalidCredential)?;
 
+    let bound = activation_serial(transport)?;
     let lengths = read_lengths(transport)?;
-    transport
-        .activate_card(&lengths, code, new_pin1, new_pin2)
-        .map_err(map_auth_error)
+    let confirm = |channel: &mut T| {
+        if activation_serial(channel)? != bound {
+            return Err(CardManagementFailure::SafetyRefused);
+        }
+        Ok(())
+    };
+    confirm(transport)?;
+    let mut first_written = false;
+    let result = transport.activate_bound(&lengths, code, new_pin1, new_pin2, |channel| {
+        first_written = true;
+        confirm(channel)
+    });
+    if first_written && result.is_err() {
+        // Report the completed write so the UI re-probes the remaining target.
+        return Ok(ActivationReport {
+            scheme,
+            pin1: Some(ManageOutcome::Ok),
+            pin2: None,
+        });
+    }
+    result
 }
 
 fn outcome_to_pair(outcome: Option<ManageOutcome>) -> (u8, u8) {
@@ -468,7 +507,7 @@ mod tests {
     use std::collections::VecDeque;
 
     use super::*;
-    use refineid_apdu::iso7816::SelectFile;
+    use refineid_apdu::iso7816::{SelectByAidNoFci, SelectEfNoFci, SelectFile};
     use refineid_apdu::{CommandApdu, CredentialCommand, PinRetries, ResponseApdu, StatusWord};
     use refineid_auth::credentials::{
         FINEID_PIN1_MIN_LENGTH, FINEID_PIN2_MIN_LENGTH, PIN_MAX_LENGTH, PUK_MAX_LENGTH,
@@ -543,10 +582,14 @@ mod tests {
             && wire.get(P2_OFFSET) == Some(&CONTAINER_QUERY_P2)
     }
 
+    const TOKEN_INFO: &[u8] = b"\x30\x0D\x02\x01\x01\x04\x08testcard";
+    const OTHER_TOKEN: &[u8] = b"\x30\x0D\x02\x01\x01\x04\x08replaced";
+    const READ_BINARY_INS: u8 = 0xB0;
+
     /// Answers public commands from a script and records every credential
     /// command, answering it only when `credential_answer` names a status.
-    /// A SELECT is answered file not found without taking a scripted answer,
-    /// so the PIN length read finds no EF.AOD. A PIN container query the
+    /// The PKCS #15 application and EF.TokenInfo are selectable. Other
+    /// files are absent so the PIN length read finds no EF.AOD. A PIN container query the
     /// script answers with success carries `container_body`, so a
     /// change-record read can report a PIN unchanged since manufacture;
     /// every other answer carries no body.
@@ -555,6 +598,8 @@ mod tests {
         credential_calls: usize,
         credential_answer: Option<StatusWord>,
         container_body: Vec<u8>,
+        token_info: &'static [u8],
+        after_write: Option<&'static [u8]>,
     }
 
     impl ScriptedTransport {
@@ -564,6 +609,8 @@ mod tests {
                 credential_calls: 0,
                 credential_answer: None,
                 container_body: Vec::new(),
+                token_info: TOKEN_INFO,
+                after_write: None,
             }
         }
     }
@@ -573,14 +620,27 @@ mod tests {
 
         fn transmit(&mut self, command: &CommandApdu) -> Result<TransportOutcome, Self::Error> {
             let wire = command.as_bytes();
-            let status = if wire.get(INSTRUCTION_OFFSET) == Some(&SelectFile::INS) {
-                StatusWord::FileNotFound
-            } else {
-                self.responses
-                    .pop_front()
-                    .ok_or("missing scripted response")?
-            };
-            let body = if status == StatusWord::Success && is_container_query(wire) {
+            let aid =
+                refineid_apdu::Aid::from_slice(refineid_pkcs15::PKCS15_AID).expect("standard aid");
+            let select_app = SelectByAidNoFci { aid }.into_apdu();
+            let select_token = SelectEfNoFci {
+                fid: refineid_pkcs15::EF_TOKEN_INFO_FID,
+            }
+            .into_apdu();
+            let token_read = wire.get(INSTRUCTION_OFFSET) == Some(&READ_BINARY_INS);
+            let status =
+                if token_read || wire == select_app.as_bytes() || wire == select_token.as_bytes() {
+                    StatusWord::Success
+                } else if wire.get(INSTRUCTION_OFFSET) == Some(&SelectFile::INS) {
+                    StatusWord::FileNotFound
+                } else {
+                    self.responses
+                        .pop_front()
+                        .ok_or("missing scripted response")?
+                };
+            let body = if token_read {
+                self.token_info.to_vec()
+            } else if status == StatusWord::Success && is_container_query(wire) {
                 self.container_body.clone()
             } else {
                 Vec::new()
@@ -594,6 +654,9 @@ mod tests {
             _command: CredentialCommand,
         ) -> Result<TransportOutcome, Self::Error> {
             self.credential_calls += 1;
+            if let Some(replacement) = self.after_write.take() {
+                self.token_info = replacement;
+            }
             let status = self
                 .credential_answer
                 .ok_or("this script does not answer a credential")?;
@@ -1016,6 +1079,50 @@ mod tests {
             Some(SYNTHETIC_NEW_PIN1.to_vec()),
             Some(SYNTHETIC_NEW_PIN2.to_vec()),
         )
+    }
+
+    #[test]
+    fn activation_without_a_readable_serial_never_starts() {
+        let mut transport = ScriptedTransport::new(&[]);
+        transport.token_info = &[];
+        assert_eq!(
+            activate_by_preset(&mut transport),
+            Err(CardManagementFailure::SafetyRefused)
+        );
+        assert_eq!(transport.credential_calls, 0);
+    }
+
+    #[test]
+    fn same_card_with_fresh_activation_evidence_completes_both_writes() {
+        let served = remaining(SERVED_RETRIES);
+        let mut transport = preset_activation_transport(served, served);
+        transport
+            .responses
+            .extend(preset_activation_preamble(served, served));
+        transport.credential_answer = Some(StatusWord::Success);
+        let report = activate_by_preset(&mut transport).expect("same insertion");
+        assert_eq!(report.pin1, Some(ManageOutcome::Ok));
+        assert_eq!(report.pin2, Some(ManageOutcome::Ok));
+        assert_eq!(transport.credential_calls, 2);
+    }
+
+    #[test]
+    fn lost_or_replaced_card_after_pin1_stops_before_pin2() {
+        for replacement in [OTHER_TOKEN, &[][..]] {
+            let served = remaining(SERVED_RETRIES);
+            let mut transport = preset_activation_transport(served, served);
+            transport.after_write = Some(replacement);
+            transport.credential_answer = Some(StatusWord::Success);
+            assert_eq!(
+                activate_by_preset(&mut transport),
+                Ok(ActivationReport {
+                    scheme: ActivationScheme::PresetActivationPin,
+                    pin1: Some(ManageOutcome::Ok),
+                    pin2: None,
+                })
+            );
+            assert_eq!(transport.credential_calls, 1);
+        }
     }
 
     #[test]
