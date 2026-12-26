@@ -3,6 +3,15 @@
 
 package fi.refineid.android.rapp
 
+import fi.refineid.android.core.CardActivationNeeds
+import fi.refineid.android.core.CardManagementResult
+import fi.refineid.android.core.CardManagementScheme
+import fi.refineid.android.core.CredentialHealth
+import fi.refineid.android.core.NativeCertificateReadFailure
+import fi.refineid.android.core.NativeCertificateReadResult
+import fi.refineid.android.core.NativePin1State
+import fi.refineid.android.core.NativePin2State
+import fi.refineid.android.core.NativePinReferenceScheme
 import fi.refineid.android.usb.CardPresence
 import fi.refineid.android.usb.ReaderConnectionStatus
 import fi.refineid.android.usb.UsbReaderSnapshot
@@ -11,9 +20,60 @@ import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
 import uniffi.refineid_rapp.RappCardReader
+import uniffi.refineid_rapp.RappSigningAvailability
 
 /** Whether `card.status` reports a card reader on the phone (RAPP v26.11.2 section 8.4 item 1). */
 class RappCardReportTest {
+    private val ready =
+        CredentialHealth(
+            pin1State = NativePin1State.NoInformation,
+            pin2State = NativePin2State.Remaining(RappCardAnswer.MINIMUM_REMAINING_ATTEMPTS),
+            pukState = NativePin1State.NoInformation,
+            scheme = NativePinReferenceScheme.ESTONIAN,
+            pin2ChangeKnown = true,
+            activationScheme = CardManagementScheme.UNKNOWN,
+            activationNeeds = CardActivationNeeds(pin1 = false, pin2 = false),
+        )
+
+    @Test
+    fun firstUseAndLastAttemptDoNotReadASigningLeaf() {
+        val first = ready.copy(pin2RequiresChangeBeforeSigning = true)
+        val last = ready.copy(pin2State = NativePin2State.Remaining(RappCardAnswer.MINIMUM_REMAINING_ATTEMPTS - 1))
+        val inactive = ready.copy(activationNeeds = CardActivationNeeds(pin1 = true, pin2 = true))
+        val unknown = ready.copy(pin2State = NativePin2State.NoInformation)
+
+        fun status(health: CredentialHealth) =
+            RappSigningEvidence
+                .read(
+                    CardManagementResult.Success(health),
+                ) { error("unexpected certificate read") }
+                .availability
+        assertEquals(RappSigningAvailability.PIN2_CHANGE_REQUIRED, status(first))
+        for (health in listOf(
+            last,
+            last.copy(pin2RequiresChangeBeforeSigning = true),
+            inactive,
+            unknown,
+            ready.copy(pin2ChangeKnown = false),
+            ready.copy(scheme = NativePinReferenceScheme.CITIZEN),
+        )) {
+            assertEquals(RappSigningAvailability.UNAVAILABLE, status(health))
+        }
+    }
+
+    @Test
+    fun twoAttemptsPermitDiscoveryButMissingLeafDoesNotPermitSigning() {
+        var read = false
+        val evidence =
+            RappSigningEvidence.read(CardManagementResult.Success(ready)) {
+                read = true
+                NativeCertificateReadResult.Failure(NativeCertificateReadFailure.REJECTED)
+            }
+        assertEquals(true, read)
+        assertEquals(RappSigningAvailability.UNAVAILABLE, evidence.availability)
+        assertNull(evidence.qualified)
+    }
+
     @Test
     fun aDetachedOrMissingReaderIsAbsent() {
         assertEquals(RappCardReader.ABSENT, RappCardReport.readerOf(UsbReaderSnapshot()))

@@ -49,9 +49,11 @@ import fi.refineid.android.core.primedAuthenticationCertificate
 import fi.refineid.android.core.primedQualifiedCertificate
 import fi.refineid.android.diagnostics.AppTrace
 import fi.refineid.android.prime.PrimedCanStore
+import fi.refineid.android.rapp.RappSigningEvidence
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withTimeoutOrNull
+import uniffi.refineid_rapp.RappSigningAvailability
 import java.io.IOException
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
@@ -511,6 +513,13 @@ internal class NfcReaderController(
                 authenticationCertificate = identity.certificate,
                 qualifiedCertificate = opened.qualifiedCertificate,
             )
+        activeSession?.let { card ->
+            val health = card.probeCredentialHealth(readPinLengths = false)
+            primedCanStore.writeAuthCertificateDer(
+                certDer,
+                RappSigningEvidence.read(health, card::readQualifiedCertificate),
+            )
+        }
         feedback.onCardSuccess()
         publishAsync(
             generation,
@@ -1077,14 +1086,12 @@ internal class NfcReaderController(
         if (mintOnSuccess && opened.preflight.referenceScheme != NativePinReferenceScheme.ORGANIZATIONAL) {
             primedCanStore.write(canBytes.copyOf())
             primedCanStore.writeHolderName(holderName)
-            primedCanStore.writeAuthCertificateDer(certDer)
             primedCardStored = true
             AppTrace.nfcPrimedMinted()
         } else if (primedCardStored) {
             if (holderName != null) {
                 primedCanStore.writeHolderName(holderName)
             }
-            primedCanStore.writeAuthCertificateDer(certDer)
         }
         pin1?.close()
         val session =
@@ -1095,13 +1102,14 @@ internal class NfcReaderController(
                 heldSession = true,
             )
         activeSession = session
-        val pin2ChangeRequired =
-            if (opened.preflight.referenceScheme == NativePinReferenceScheme.ESTONIAN) {
-                val health = session.probeCredentialHealth(readPinLengths = false)
-                (health as? CardManagementResult.Success)?.value?.pin2RequiresChangeBeforeSigning == true
-            } else {
-                false
+        val signing =
+            RappSigningEvidence.read(session.probeCredentialHealth(readPinLengths = false)) {
+                NativeContactlessSession.readQualifiedCertificateOnSession(
+                    exchange = NfcNativeBlockExchange(IsoDepCardChannel(isoDep)),
+                )
             }
+        if (primedCardStored) primedCanStore.writeAuthCertificateDer(certDer, signing)
+        val pin2ChangeRequired = signing.availability == RappSigningAvailability.PIN2_CHANGE_REQUIRED
         feedback.onCardSuccess()
         publishAsync(
             generation,

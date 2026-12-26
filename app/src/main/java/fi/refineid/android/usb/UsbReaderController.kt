@@ -36,11 +36,15 @@ import fi.refineid.android.core.QueuedQualifiedCardService
 import fi.refineid.android.core.WebEidCommandGuard
 import fi.refineid.android.core.readOnOwnerThread
 import fi.refineid.android.diagnostics.AppTrace
+import fi.refineid.android.rapp.RappCardRead
+import fi.refineid.android.rapp.RappSigningEvidence
 import fi.refineid.android.usb.ccid.CcidSessionOpenResult
 import fi.refineid.android.usb.ccid.CcidUsbSession
 import fi.refineid.android.usb.ccid.CcidUsbSessionOpener
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withTimeoutOrNull
+import uniffi.refineid_rapp.RappSigningAvailability
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
@@ -675,6 +679,21 @@ internal class UsbReaderController(
         }, { activeSession }, NativeAuthenticationCertificate::close, onResult) {
             it?.copyAuthenticationCertificate()
         }
+    }
+
+    /** The health and qualified leaf belong to one uninterrupted insertion. */
+    internal suspend fun signingAvailability(): RappSigningAvailability {
+        val generation = probeGeneration
+        val result = CompletableDeferred<RappSigningAvailability?>()
+        readOnOwnerThread(ioExecutor, mainHandler, {
+            servesReads(generation)
+        }, { activeSession }, {}, { value: RappSigningAvailability? -> result.complete(value) }) { session ->
+            session?.let {
+                val health = it.probeCredentialHealth(readPinLengths = false)
+                RappSigningEvidence.read(health, it::readQualifiedCertificate).availability
+            }
+        }
+        return withTimeoutOrNull(RappCardRead.TIMEOUT_MS) { result.await() } ?: RappSigningAvailability.UNAVAILABLE
     }
 
     override fun requestPin1AttemptsLeft(onResult: (Int?) -> Unit) {

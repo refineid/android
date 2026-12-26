@@ -60,6 +60,7 @@ internal data class CredentialHealth(
     val activationNeeds: CardActivationNeeds,
     val pin2RequiresChangeBeforeSigning: Boolean = false,
     val pinLengths: CardPinLengths? = null,
+    val pin2ChangeKnown: Boolean = scheme != NativePinReferenceScheme.ESTONIAN || pin2RequiresChangeBeforeSigning,
 )
 
 /**
@@ -185,6 +186,7 @@ internal object NativeCardManagementWire {
 
     const val PIN2_CHANGE_NOT_REQUIRED = 0
     const val PIN2_CHANGE_REQUIRED = 1
+    const val PIN2_CHANGE_UNKNOWN = 2
 
     const val ACTIVATION_SCHEME_UNKNOWN = 0
     const val ACTIVATION_SCHEME_PUK = 1
@@ -647,13 +649,17 @@ internal object NativeCardManagement {
                                 decodeActivationNeeds(
                                     reply[NativeCardManagementWire.HEALTH_ACTIVATION_NEEDS_OFFSET].toInt(),
                                 )
+                            val change = reply[NativeCardManagementWire.HEALTH_PIN2_CHANGE_REQUIRED_OFFSET].toInt()
                             val pin2RequiresChange =
-                                when (reply[NativeCardManagementWire.HEALTH_PIN2_CHANGE_REQUIRED_OFFSET].toInt()) {
+                                when (change) {
+                                    NativeCardManagementWire.PIN2_CHANGE_UNKNOWN -> false
                                     NativeCardManagementWire.PIN2_CHANGE_NOT_REQUIRED -> false
                                     NativeCardManagementWire.PIN2_CHANGE_REQUIRED -> true
                                     else -> return CardManagementResult.Failure(CardManagementFailure.BRIDGE_ERROR)
                                 }
-                            if (pin2RequiresChange && scheme != NativePinReferenceScheme.ESTONIAN) {
+                            if (change != NativeCardManagementWire.PIN2_CHANGE_NOT_REQUIRED &&
+                                scheme != NativePinReferenceScheme.ESTONIAN
+                            ) {
                                 return CardManagementResult.Failure(CardManagementFailure.BRIDGE_ERROR)
                             }
                             CardManagementResult.Success(
@@ -665,6 +671,7 @@ internal object NativeCardManagement {
                                     activationScheme = actScheme,
                                     activationNeeds = needs,
                                     pin2RequiresChangeBeforeSigning = pin2RequiresChange,
+                                    pin2ChangeKnown = change != NativeCardManagementWire.PIN2_CHANGE_UNKNOWN,
                                     pinLengths = decodePinLengths(reply),
                                 ),
                             )

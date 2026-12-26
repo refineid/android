@@ -8,6 +8,7 @@ import uniffi.refineid_rapp.RappCloseReason
 import uniffi.refineid_rapp.RappOperationBridge
 import uniffi.refineid_rapp.RappPairRecord
 import uniffi.refineid_rapp.RappSessionBridge
+import uniffi.refineid_rapp.RappSigningAvailability
 import java.io.DataInputStream
 import java.io.DataOutputStream
 import java.io.IOException
@@ -88,7 +89,7 @@ internal class RappLoopbackPeer(
         val bridge = checkNotNull(operation)
         val reported =
             RappBridgeOutcome.from(
-                bridge.reportCardStatus(certificate.toWire(), RappCardReader.ABSENT),
+                bridge.reportCardStatus(certificate.toWire(), RappCardReader.ABSENT, RappSigningAvailability.AVAILABLE),
             ) as RappBridgeOutcome.Send
         writeFrame(reported.frame)
     }
