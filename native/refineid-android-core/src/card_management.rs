@@ -37,6 +37,7 @@ pub(crate) const SCHEME_ESTONIAN: u8 = 3;
 
 pub(crate) const PIN2_CHANGE_NOT_REQUIRED: u8 = 0;
 pub(crate) const PIN2_CHANGE_REQUIRED: u8 = 1;
+pub(crate) const PIN2_CHANGE_UNKNOWN: u8 = 2;
 
 pub(crate) const ACTIVATION_SCHEME_UNKNOWN: u8 = 0;
 pub(crate) const ACTIVATION_SCHEME_PUK: u8 = 1;
@@ -212,6 +213,7 @@ impl PinLengthsRead {
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct CredentialHealthAnswer {
     pub(crate) report: CredentialHealthReport,
+    pub(crate) pin2_change_unknown: bool,
     pub(crate) lengths: Option<CardPinLengths>,
 }
 
@@ -230,7 +232,23 @@ pub(crate) fn probe_credential_health<T: CardTransport>(
         PinLengthsRead::Read => Some(read_lengths(transport)?),
         PinLengthsRead::Skip => None,
     };
-    Ok(CredentialHealthAnswer { report, lengths })
+    // A false first-use flag also covers an unreadable DF 2F. Only a
+    // positive change record allows advertising Estonian signing.
+    let pin2_change_unknown = report.pin_reference_scheme == PinReferenceScheme::Estonian
+        && !report.pin2_requires_change_before_signing
+        && !matches!(
+            refineid_auth::read_pin_change_record_with_scheme(
+                transport,
+                PinReferenceScheme::Estonian,
+                refineid_auth::PinSlot::Pin2
+            ),
+            Ok(refineid_auth::PinChangeRecord::Changed)
+        );
+    Ok(CredentialHealthAnswer {
+        report,
+        lengths,
+        pin2_change_unknown,
+    })
 }
 
 /// The PIN and PUK lengths of the card on `transport`, read where PINs are
@@ -257,7 +275,11 @@ pub(crate) fn encode_credential_health_reply(
     result: Result<CredentialHealthAnswer, CardManagementFailure>,
 ) -> Vec<u8> {
     match result {
-        Ok(CredentialHealthAnswer { report, lengths }) => {
+        Ok(CredentialHealthAnswer {
+            report,
+            lengths,
+            pin2_change_unknown,
+        }) => {
             let (p1_state, p1_retries) = encode_pin_status(report.pin1_status);
             let (p2_state, p2_retries) = encode_pin_status(report.pin2_status);
             let (puk_state, puk_retries) = encode_pin_status(report.puk_status);
@@ -274,6 +296,8 @@ pub(crate) fn encode_credential_health_reply(
                 .map_or(ACTIVATION_NEEDS_NONE, activation_needs_byte);
             let pin2_change_required_byte = if report.pin2_requires_change_before_signing {
                 PIN2_CHANGE_REQUIRED
+            } else if pin2_change_unknown {
+                PIN2_CHANGE_UNKNOWN
             } else {
                 PIN2_CHANGE_NOT_REQUIRED
             };
@@ -1369,6 +1393,7 @@ mod tests {
             pin2_requires_change_before_signing: false,
         };
         let encoded = encode_credential_health_reply(Ok(CredentialHealthAnswer {
+            pin2_change_unknown: false,
             report,
             lengths: None,
         }));
@@ -1382,6 +1407,7 @@ mod tests {
         assert_eq!(encoded[10], PIN2_CHANGE_NOT_REQUIRED);
 
         let encoded = encode_credential_health_reply(Ok(CredentialHealthAnswer {
+            pin2_change_unknown: false,
             report,
             lengths: Some(CardPinLengths::not_listed(PinReferenceScheme::Citizen)),
         }));
@@ -1403,6 +1429,7 @@ mod tests {
         estonian_report.activation_needs = None;
         estonian_report.pin2_requires_change_before_signing = true;
         let estonian_encoded = encode_credential_health_reply(Ok(CredentialHealthAnswer {
+            pin2_change_unknown: false,
             report: estonian_report,
             lengths: None,
         }));
@@ -1412,6 +1439,13 @@ mod tests {
         assert_eq!(estonian_encoded[8], ACTIVATION_SCHEME_UNKNOWN);
         assert_eq!(estonian_encoded[9], ACTIVATION_NEEDS_NONE);
         assert_eq!(estonian_encoded[10], PIN2_CHANGE_REQUIRED);
+        estonian_report.pin2_requires_change_before_signing = false;
+        let unknown = encode_credential_health_reply(Ok(CredentialHealthAnswer {
+            report: estonian_report,
+            lengths: None,
+            pin2_change_unknown: true,
+        }));
+        assert_eq!(unknown[10], PIN2_CHANGE_UNKNOWN);
         assert_eq!(
             map_auth_error::<&str>(AuthError::UnsupportedSlot {
                 scheme: PinReferenceScheme::Estonian,

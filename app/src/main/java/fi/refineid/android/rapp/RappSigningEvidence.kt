@@ -4,9 +4,11 @@
 package fi.refineid.android.rapp
 
 import fi.refineid.android.core.CardManagementResult
+import fi.refineid.android.core.CardManagementScheme
 import fi.refineid.android.core.CredentialHealth
 import fi.refineid.android.core.NativeCertificateReadResult
 import fi.refineid.android.core.NativePin2State
+import fi.refineid.android.core.NativePinReferenceScheme
 import fi.refineid.android.core.NativeQualifiedCertificate
 import uniffi.refineid_rapp.RappSigningAvailability
 import java.security.cert.CertificateException
@@ -27,7 +29,12 @@ internal class RappSigningEvidence private constructor(
         ): RappSigningEvidence {
             val health = (result as? CardManagementResult.Success)?.value
             val unavailable = unavailable()
-            if (health == null || health.activationNeeds.any) return unavailable
+            if (health == null || health.activationNeeds.any || !health.pin2ChangeKnown) return unavailable
+            if (health.scheme == NativePinReferenceScheme.CITIZEN &&
+                health.activationScheme == CardManagementScheme.UNKNOWN
+            ) {
+                return unavailable
+            }
             if (health.pin2RequiresChangeBeforeSigning) {
                 return RappSigningEvidence(RappSigningAvailability.PIN2_CHANGE_REQUIRED)
             }

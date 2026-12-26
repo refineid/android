@@ -30,6 +30,7 @@ class RappCardReportTest {
             pin2State = NativePin2State.Remaining(RappCardAnswer.MINIMUM_REMAINING_ATTEMPTS),
             pukState = NativePin1State.NoInformation,
             scheme = NativePinReferenceScheme.ESTONIAN,
+            pin2ChangeKnown = true,
             activationScheme = CardManagementScheme.UNKNOWN,
             activationNeeds = CardActivationNeeds(pin1 = false, pin2 = false),
         )
@@ -48,7 +49,13 @@ class RappCardReportTest {
                 ) { error("unexpected certificate read") }
                 .availability
         assertEquals(RappSigningAvailability.PIN2_CHANGE_REQUIRED, status(first))
-        for (health in listOf(last, inactive, unknown)) {
+        for (health in listOf(
+            last,
+            inactive,
+            unknown,
+            ready.copy(pin2ChangeKnown = false),
+            ready.copy(scheme = NativePinReferenceScheme.CITIZEN),
+        )) {
             assertEquals(RappSigningAvailability.UNAVAILABLE, status(health))
         }
     }

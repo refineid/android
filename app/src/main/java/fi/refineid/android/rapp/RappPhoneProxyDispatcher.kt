@@ -1721,7 +1721,7 @@ internal class RappPhoneProxyDispatcher(
 
     internal fun storeReadAuthCertificate(certDer: ByteArray) {
         lastReadAuthCertDer = certDer.copyOf()
-        primedCanStore?.writeAuthCertificateDer(certDer)
+        // Only NFC setup may replace the identity bound to a saved CAN.
         val pairId = catalog.listPairs().firstOrNull()?.pairIdHex ?: return
         catalog.updateCertificateDer(pairId, certDer)
     }
