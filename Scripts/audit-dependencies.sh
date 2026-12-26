@@ -17,6 +17,15 @@ echo "==> Auditing Rust crates with cargo audit..."
 (cd native/refineid-rapp-android && cargo audit -D warnings)
 (cd native/refineid-doc-sign-android && cargo audit -D warnings)
 
+if command -v cargo-vet > /dev/null 2>&1 || cargo vet --version > /dev/null 2>&1; then
+  echo "==> Verifying Rust supply-chain audits with cargo vet..."
+  (cd native/refineid-android-core && cargo vet --locked)
+  (cd native/refineid-rapp-android && cargo vet --locked)
+  (cd native/refineid-doc-sign-android && cargo vet --locked)
+else
+  echo "==> Skipping cargo vet (cargo-vet not installed)."
+fi
+
 if command -v osv-scanner > /dev/null; then
   echo "==> Auditing lockfiles with osv-scanner..."
   osv-scanner -r native/
