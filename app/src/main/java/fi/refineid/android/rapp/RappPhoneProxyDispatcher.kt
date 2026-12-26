@@ -1695,6 +1695,7 @@ internal class RappPhoneProxyDispatcher(
             fail(bridge, operationId, RappCardFailure.CARD_ERROR)
             return null
         }
+        if (bridge !== operationBridge) return null
         storeReadAuthCertificate(certificate.toWire())
         return certificate
     }
@@ -1720,10 +1721,9 @@ internal class RappPhoneProxyDispatcher(
     }
 
     internal fun storeReadAuthCertificate(certDer: ByteArray) {
+        // The current card belongs to this session. A USB read must neither
+        // change a pairing record nor replace the identity bound to a saved CAN.
         lastReadAuthCertDer = certDer.copyOf()
-        // Only NFC setup may replace the identity bound to a saved CAN.
-        val pairId = catalog.listPairs().firstOrNull()?.pairIdHex ?: return
-        catalog.updateCertificateDer(pairId, certDer)
     }
 
     private suspend fun readAuthCertWithTimeout(): RappCertificate? =
@@ -2290,10 +2290,11 @@ internal class RappPhoneProxyDispatcher(
 
     private fun ensureAuthCertCached(service: AuthenticationCardService) {
         if (lastReadAuthCertDer != null) return
+        val bridge = operationBridge ?: return
         service.requestAuthenticationCertificate { cert ->
             try {
                 cert?.copyDer()?.let { der ->
-                    storeReadAuthCertificate(der)
+                    if (bridge === operationBridge) storeReadAuthCertificate(der)
                 }
             } catch (_: Exception) {
             } finally {

@@ -51,6 +51,7 @@ class RappCardReportTest {
         assertEquals(RappSigningAvailability.PIN2_CHANGE_REQUIRED, status(first))
         for (health in listOf(
             last,
+            last.copy(pin2RequiresChangeBeforeSigning = true),
             inactive,
             unknown,
             ready.copy(pin2ChangeKnown = false),

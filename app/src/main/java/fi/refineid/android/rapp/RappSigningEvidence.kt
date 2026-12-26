@@ -35,11 +35,11 @@ internal class RappSigningEvidence private constructor(
             ) {
                 return unavailable
             }
+            val remaining = (health.pin2State as? NativePin2State.Remaining)?.attempts ?: return unavailable
+            if (remaining < RappCardAnswer.MINIMUM_REMAINING_ATTEMPTS) return unavailable
             if (health.pin2RequiresChangeBeforeSigning) {
                 return RappSigningEvidence(RappSigningAvailability.PIN2_CHANGE_REQUIRED)
             }
-            val remaining = (health.pin2State as? NativePin2State.Remaining)?.attempts ?: return unavailable
-            if (remaining < RappCardAnswer.MINIMUM_REMAINING_ATTEMPTS) return unavailable
             val leaf = (readLeaf() as? NativeCertificateReadResult.Success)?.certificate ?: return unavailable
             val der = leaf.use { it.copyDer() }
             val availability = assess(der)

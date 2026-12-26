@@ -225,7 +225,7 @@ pub(crate) fn probe_credential_health<T: CardTransport>(
     lengths_read: PinLengthsRead,
 ) -> Result<CredentialHealthAnswer, CardManagementFailure> {
     let validity_start = authentication_certificate_validity_start(transport);
-    let report = transport
+    let mut report = transport
         .probe_credential_health(validity_start)
         .map_err(map_auth_error)?;
     let lengths = match lengths_read {
@@ -234,16 +234,24 @@ pub(crate) fn probe_credential_health<T: CardTransport>(
     };
     // A false first-use flag also covers an unreadable DF 2F. Only a
     // positive change record allows advertising Estonian signing.
-    let pin2_change_unknown = report.pin_reference_scheme == PinReferenceScheme::Estonian
+    let pin2_change_unknown = if report.pin_reference_scheme == PinReferenceScheme::Estonian
         && !report.pin2_requires_change_before_signing
-        && !matches!(
-            refineid_auth::read_pin_change_record_with_scheme(
-                transport,
-                PinReferenceScheme::Estonian,
-                refineid_auth::PinSlot::Pin2
-            ),
-            Ok(refineid_auth::PinChangeRecord::Changed)
-        );
+    {
+        match refineid_auth::read_pin_change_record_with_scheme(
+            transport,
+            PinReferenceScheme::Estonian,
+            refineid_auth::PinSlot::Pin2,
+        ) {
+            Ok(refineid_auth::PinChangeRecord::Changed) => false,
+            Ok(refineid_auth::PinChangeRecord::Unchanged) => {
+                report.pin2_requires_change_before_signing = true;
+                false
+            }
+            Ok(refineid_auth::PinChangeRecord::Unreadable) | Err(_) => true,
+        }
+    } else {
+        false
+    };
     Ok(CredentialHealthAnswer {
         report,
         lengths,
