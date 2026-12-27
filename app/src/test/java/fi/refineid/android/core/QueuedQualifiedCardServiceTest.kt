@@ -534,6 +534,44 @@ class QueuedQualifiedCardServiceTest {
         (results.last() as NativeCertificateReadResult.Success).certificate.close()
     }
 
+    @Test
+    fun lostCertificateReadRetiresOnlyTheCurrentSessionBeforeTheResult() {
+        val queue = ManualQueue()
+        val session = RecordingQualifiedSession()
+        var generation = INITIAL_GENERATION
+        val events = mutableListOf<String>()
+        val service =
+            QueuedQualifiedCardService(
+                worker = queue.worker,
+                postResult = queue.postResult,
+                isReady = { true },
+                currentGeneration = { generation },
+                activeSession = { session },
+                onCertificateCardLost = { events += "lost" },
+            )
+
+        fun request(failure: NativeCertificateReadFailure) {
+            session.nextCertificateOutcome = NativeCertificateReadResult.Failure(failure)
+            service.requestQualifiedCertificate { events += "answer" }
+        }
+        val losses = listOf(NativeCertificateReadFailure.CARD_UNAVAILABLE, NativeCertificateReadFailure.TRANSPORT_ERROR)
+        for (failure in losses) {
+            request(failure)
+            queue.runWorker()
+            assertEquals(listOf("lost"), events)
+            queue.runPosted()
+            assertEquals(listOf("lost", "answer"), events)
+            events.clear()
+        }
+        request(NativeCertificateReadFailure.INVALID_CERTIFICATE)
+        queue.drainAll()
+        request(NativeCertificateReadFailure.TRANSPORT_ERROR)
+        generation++
+        queue.drainAll()
+        assertEquals(listOf("answer", "answer"), events)
+        assertTrue(session.recordedSignInputs.isEmpty())
+    }
+
     private class ManualQueue {
         val workerTasks = ArrayDeque<Runnable>()
         val resultTasks = ArrayDeque<() -> Unit>()

@@ -34,6 +34,7 @@ internal class QueuedQualifiedCardService(
     private val isCurrentGeneration: (Int) -> Boolean = { generation -> generation == currentGeneration() },
     private val activeSession: () -> QualifiedCardSessionOps?,
     private val onCertificatePaceRejected: () -> Unit = {},
+    private val onCertificateCardLost: (Int) -> Unit = {},
 ) : QualifiedCardService {
     override fun requestQualifiedCertificate(
         onResult: (NativeCertificateReadResult<NativeQualifiedCertificate>) -> Unit,
@@ -57,10 +58,16 @@ internal class QueuedQualifiedCardService(
                             NativeCertificateReadFailure.BRIDGE_ERROR,
                         )
                     }
-                if (result is NativeCertificateReadResult.Failure &&
-                    result.kind == NativeCertificateReadFailure.PACE_REJECTED
-                ) {
-                    onCertificatePaceRejected()
+                if (result is NativeCertificateReadResult.Failure && isCurrentGeneration(generation)) {
+                    when (result.kind) {
+                        NativeCertificateReadFailure.PACE_REJECTED -> onCertificatePaceRejected()
+
+                        NativeCertificateReadFailure.CARD_UNAVAILABLE,
+                        NativeCertificateReadFailure.TRANSPORT_ERROR,
+                        -> onCertificateCardLost(generation)
+
+                        else -> Unit
+                    }
                 }
                 postResult {
                     if (isCurrentGeneration(generation)) {

@@ -204,15 +204,7 @@ internal class NfcReaderController(
                     awaitCardReady()
                 }
             },
-            onCardLost = { generation ->
-                val sessionWasActive = activeSession != null
-                closeActiveSession()
-                publishAsync(
-                    generation,
-                    NfcReaderStatus.WAITING_FOR_CARD,
-                    awaitingCard = sessionWasActive,
-                )
-            },
+            onCardLost = ::cardLeftField,
         )
 
     internal val qualifiedCardService: QualifiedCardService =
@@ -225,6 +217,7 @@ internal class NfcReaderController(
             currentGeneration = { probeGeneration },
             activeSession = { activeSession },
             onCertificatePaceRejected = CanSessionStore::drop,
+            onCertificateCardLost = ::cardLeftField,
         )
 
     internal val cardManagementService: CardManagementService =
@@ -1327,6 +1320,19 @@ internal class NfcReaderController(
             }
         val holderName = cardDetails?.holderName ?: holderNameFromCert
         return Pair(cardDetails, holderName)
+    }
+
+    /** On the NFC worker, retire the lost session before delivering the failed read.
+     * The registered identity can still answer a later tap. */
+    private fun cardLeftField(generation: Int) {
+        if (generation != probeGeneration) return
+        val sessionWasActive = activeSession != null
+        closeActiveSession()
+        publishAsync(
+            generation,
+            NfcReaderStatus.WAITING_FOR_CARD,
+            awaitingCard = sessionWasActive,
+        )
     }
 
     private fun closeActiveSession() {

@@ -48,6 +48,10 @@ Interrupt-IN endpoint:
 - Both interrupt and polling paths invalidate the insertion generation on
   removal before publishing an empty slot. A poll of a confirmed empty
   slot leaves an NFC operation alone until the reader reports a change.
+- For a failed power-on, Core recognizes an empty slot only when the
+  reader reports both an absent card and ICC_MUTE. With an inactive
+  card the same error code can indicate a timeout. Other failures
+  retain their original meaning. See USB-IF CCID 1.1 Table 6.1-2.
 
 ### 2. Selecting the card protocol
 

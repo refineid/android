@@ -67,7 +67,6 @@ import uniffi.refineid_rapp.rappWithdrawnRecord
 import java.io.IOException
 import java.security.SecureRandom
 import java.util.concurrent.Executors
-import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * The custodian side of RAPP v26.11.2: serves the paired computers' sessions
@@ -1606,27 +1605,27 @@ internal class RappPhoneProxyDispatcher(
         forcePrompt: Boolean = false,
     ): RappCardFailure? {
         if (!forcePrompt && isCardReady()) return null
-        val cancelled = AtomicBoolean(false)
+        val cancelled = CompletableDeferred<Unit>()
         AppTrace.rappCardPromptShown(action.name)
         act(bridge) { it.reportProgress(operationId.toWire(), RappProgressEvent.WAITING_FOR_CARD) }
-        withContext(Dispatchers.Main) {
-            inbox.showTapPrompt(
-                requestId = operationId.key,
-                requester = requesterName(),
-                action = action,
-                onCancel = { cancelled.set(true) },
-            )
-        }
         val ready =
             try {
-                awaitCardReady()
+                withContext(Dispatchers.Main) {
+                    inbox.showTapPrompt(
+                        requestId = operationId.key,
+                        requester = requesterName(),
+                        action = action,
+                        onCancel = { cancelled.complete(Unit) },
+                    )
+                }
+                RappCardRetry.awaitReady(cancelled, awaitCardReady)
             } finally {
                 AppTrace.rappCardPromptDismissed()
                 withContext(NonCancellable + Dispatchers.Main) { inbox.dismissTapPrompt(operationId.key) }
                 act(bridge) { it.reportProgress(operationId.toWire(), RappProgressEvent.CARD_WAIT_ENDED) }
             }
         return when {
-            cancelled.get() -> RappCardFailure.USER_CANCELLED
+            cancelled.isCompleted -> RappCardFailure.USER_CANCELLED
             ready && bridge === operationBridge -> null
             else -> RappCardFailure.CARD_ERROR
         }
@@ -1805,20 +1804,8 @@ internal class RappPhoneProxyDispatcher(
     ): CardRun<NativeQualifiedCertificate>? {
         val missing = CardRun.Missing(RappCardFailure.CARD_ERROR)
         if (currentOffer() !== expected.offer) return missing
-        val deferred = CompletableDeferred<NativeCertificateReadResult<NativeQualifiedCertificate>>()
         val service = qualifiedCardService() ?: return null
-        service.requestQualifiedCertificate { result ->
-            if (!deferred.complete(result) && result is NativeCertificateReadResult.Success) {
-                result.certificate.close()
-            }
-        }
-        val result =
-            try {
-                withTimeoutOrNull(RappCardRead.TIMEOUT_MS) { deferred.await() }
-            } finally {
-                deferred.cancel()
-            }
-        if (result == null) return null
+        val result = RappCardRead.qualifiedCertificate(service) ?: return missing
         if (result is NativeCertificateReadResult.Failure) {
             return when (result.kind) {
                 // REJECTED includes a missing file after qualified slot discovery.

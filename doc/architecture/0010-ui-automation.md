@@ -92,6 +92,12 @@ fingerprint of the certificate already read. Matching names alone leave
 two rows. An inserted card takes priority for new requests. A detached
 reader or a confirmed empty slot allows NFC when the phone supports it.
 
+To check a lost NFC session, leave the USB reader empty, tap the saved
+personal card and take it away once the name appears. Choose a test PDF
+on a paired computer. The phone must keep the tap prompt visible. Cancel
+it and check that the computer stops promptly without producing a file.
+Leave all credential fields empty.
+
 A local signing visit stays with its original USB insertion or NFC
 registration. If that selection becomes unavailable, the form clears its
 credential fields and disables submission. Switching cards requires a

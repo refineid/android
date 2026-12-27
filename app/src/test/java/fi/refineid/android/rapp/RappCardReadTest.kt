@@ -11,6 +11,7 @@ import fi.refineid.android.core.AuthenticationSignResult
 import fi.refineid.android.core.AuthenticationSigningAlgorithm
 import fi.refineid.android.core.NativeAuthenticationCertificate
 import fi.refineid.android.core.NativeCardKeyProfile
+import fi.refineid.android.core.NativeCertificateReadResult
 import fi.refineid.android.core.NativePin2Preflight
 import fi.refineid.android.core.NativePin2PreflightFailure
 import fi.refineid.android.core.NativePin2PreflightResult
@@ -19,6 +20,7 @@ import fi.refineid.android.core.NativePinReferenceScheme
 import fi.refineid.android.core.NativeQualifiedCertificate
 import fi.refineid.android.core.Pin1Submission
 import fi.refineid.android.core.Pin2Submission
+import fi.refineid.android.core.QualifiedCertificateService
 import fi.refineid.android.core.QualifiedSignFailure
 import fi.refineid.android.core.QualifiedSignResult
 import fi.refineid.android.core.QualifiedSigningAlgorithm
@@ -26,12 +28,13 @@ import fi.refineid.android.core.QualifiedSigningService
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
 import org.junit.Assume.assumeTrue
 import org.junit.Test
 
 /**
  * A card service that never answers cannot stall a session: a bounded read
- * ends with nothing, which the custodian reports as no card (RAPP v26.11.2
+ * ends with nothing, which the custodian reports as no card (RAPP v26.12.27
  * section 8.4 item 1) or as a count it cannot compare (section 10.2).
  */
 class RappCardReadTest {
@@ -99,6 +102,25 @@ class RappCardReadTest {
             onResult: (QualifiedSignResult) -> Unit,
         ) = onResult(QualifiedSignResult.Failure(QualifiedSignFailure.CARD_UNAVAILABLE))
     }
+
+    @Test
+    fun aTimedOutReadDiscardsTheLateCertificate() =
+        runBlocking {
+            lateinit var reply: (NativeCertificateReadResult<NativeQualifiedCertificate>) -> Unit
+            val silent =
+                object : QualifiedCertificateService {
+                    override fun requestQualifiedCertificate(
+                        onResult: (NativeCertificateReadResult<NativeQualifiedCertificate>) -> Unit,
+                    ) {
+                        reply = onResult
+                    }
+                }
+            assertNull(RappCardRead.qualifiedCertificate(silent, TEST_TIMEOUT_MS))
+            val late = NativeQualifiedCertificate(NativeCardKeyProfile.ECDSA_P384, CERTIFICATE_A.encodeToByteArray())
+            reply(NativeCertificateReadResult.Success(late))
+            assertThrows(IllegalStateException::class.java) { late.copyDer() }
+            Unit
+        }
 
     private fun preflight(state: NativePin2State) =
         NativePin2PreflightResult.Success(NativePin2Preflight(NativePinReferenceScheme.CITIZEN, state, true))

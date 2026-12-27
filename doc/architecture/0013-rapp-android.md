@@ -266,6 +266,14 @@ to the requester. A signing restriction preserves PIN 1 login and document
 verification. Recheck the offer before a prompt and check the card again
 before sending a credential.
 
+A saved NFC identity remains available when the contact slot is empty.
+If the signing certificate read reports that the card has left the
+field, the NFC worker closes the stale session before delivering that
+result. A new tap must establish a working session with the selected
+card. Cancelling the tap ends both reader waits. An unanswered read
+expires after 20 seconds and ends the request. The late result is
+discarded. This step uses no PIN.
+
 ## Version mismatch
 
 An incompatible RAPP offer never receives a code proof. Keep searching and
