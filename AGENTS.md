@@ -56,8 +56,9 @@ Android app and RAPP reader for national electronic identity cards.
   (keep byte-identical across the 5 active repos). Only the front agent
   writes to the issue tracker (judgment call, not a reflex; search open
   issues first; discuss ambiguous findings with the owner or file clear
-  out-of-scope defects directly). Independent review uses a distinct
-  training organization via [.agents/skills/deep-code-review/SKILL.md](.agents/skills/deep-code-review/SKILL.md).
+  out-of-scope defects directly).
+  Choose either review path described there and follow
+  [Core's review procedure](https://github.com/refineid/core/blob/main/.agents/skills/deep-code-review/SKILL.md).
 - **Commits & integration:** imperative commits, no attribution trailers,
   `Copyright YEAR Petri Koistinen` on new files (Apache-2.0). Front agent
   runs `Scripts/agent-housekeeping.sh --clean` before/after write tasks,
