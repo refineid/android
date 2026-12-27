@@ -12,7 +12,7 @@ use refineid_auth::{
 
 use refineid_pkcs15::{ChipSerial, Pkcs15Ops};
 
-use crate::card_certificate::read_authentication_certificate;
+use crate::card_certificate::{CardCertificate, read_authentication_certificate};
 
 pub(crate) const MANAGEMENT_TAG_BRIDGE_ERROR: u8 = 0;
 pub(crate) const MANAGEMENT_TAG_SUCCEEDED: u8 = 1;
@@ -109,26 +109,84 @@ fn encode_pin_status(status: PinStatus) -> (u8, u8) {
     }
 }
 
-/// The validity start of the authentication certificate on `transport`,
-/// or nothing when the certificate or its date cannot be read.
-fn authentication_certificate_validity_start<T: CardTransport>(transport: &mut T) -> Option<i64> {
-    read_authentication_certificate(transport)
-        .ok()
-        .and_then(|certificate| certificate.validity_start_epoch_seconds())
+/// The response that identified a credential profile also supplies the
+/// PIN 1 status. It belongs to this insertion only.
+pub(crate) struct InitialProbe {
+    numbering: PinReferenceScheme,
+    status: PinStatus,
 }
 
-/// The activation scheme the core decides for the card on `transport`
-/// from its resolved credential numbering and `validity_start`, the
-/// authentication certificate's notBefore: organization numbering is
-/// FINEID S4-1 section 4.6.1 whatever the date, citizen numbering follows
-/// the date, and a citizen card without a date has no scheme. A card whose
-/// numbering cannot be resolved has no scheme either.
-pub(crate) fn decided_activation_scheme<T: CardTransport>(
-    transport: &mut T,
-    validity_start: Option<i64>,
-) -> Option<ActivationScheme> {
-    let numbering = transport.resolve_pin_reference_scheme().ok()?;
-    ActivationScheme::from_numbering_and_validity_start(numbering, validity_start)
+impl InitialProbe {
+    pub(crate) fn read<T: CardTransport>(card: &mut T) -> Result<Self, AuthError<T::Error>> {
+        let (numbering, status) = card.pin1_status_and_scheme()?;
+        // Core's default numbering on an unrecognised response is not
+        // positive profile evidence for registration.
+        match status {
+            PinStatus::Other(
+                refineid_apdu::StatusWord::SecurityNotSatisfied
+                | refineid_apdu::StatusWord::SmDataObjectsIncorrect,
+            ) => Err(AuthError::ActivationChannelRefused),
+            PinStatus::Other(_) => Err(AuthError::ActivationUnconfirmed),
+            PinStatus::Verified
+            | PinStatus::Remaining(_)
+            | PinStatus::NoInfo
+            | PinStatus::Locked => Ok(Self { numbering, status }),
+        }
+    }
+
+    /// The issuer date of the leaf read on this channel determines
+    /// the citizen activation scheme. EstEID has no FINEID activation.
+    pub(crate) fn registration<T: CardTransport>(
+        self,
+        card: &mut T,
+        leaf: &CardCertificate,
+    ) -> Result<RegistrationStatus, AuthError<T::Error>> {
+        let issuance = ActivationScheme::from_numbering_and_validity_start(
+            self.numbering,
+            leaf.validity_start_epoch_seconds(),
+        );
+        self.confirm(card, issuance)
+    }
+
+    fn confirm<T: CardTransport>(
+        self,
+        card: &mut T,
+        issuance: Option<ActivationScheme>,
+    ) -> Result<RegistrationStatus, AuthError<T::Error>> {
+        if self.numbering != PinReferenceScheme::Estonian {
+            let scheme = issuance.ok_or(AuthError::ActivationUnconfirmed)?;
+            match refineid_auth::activation::require_activated(
+                card,
+                self.numbering,
+                Some(scheme),
+                Some((refineid_auth::PinSlot::Pin1, self.status)),
+            ) {
+                Ok(()) => {}
+                Err(AuthError::ActivationRequired(_)) => {
+                    // Only the activation screen needs the individual targets.
+                    let needs = card.activation_needs(scheme)?;
+                    if !needs.any() {
+                        return Err(AuthError::ActivationUnconfirmed);
+                    }
+                    return Ok(RegistrationStatus::ActivationRequired(scheme, needs));
+                }
+                Err(error) => return Err(error),
+            }
+        }
+        Ok(RegistrationStatus::Confirmed(
+            crate::pin_status::pin_preflight_of(
+                self.numbering,
+                refineid_auth::PinSlot::Pin1,
+                self.status,
+            ),
+        ))
+    }
+}
+
+/// A failed or inconclusive probe returns an error, never a registration.
+pub(crate) enum RegistrationStatus {
+    Confirmed(crate::pin_status::PinPreflight),
+    ActivationRequired(ActivationScheme, CardActivationNeeds),
 }
 
 /// The wire byte of an activation scheme, or of none.
@@ -224,7 +282,22 @@ pub(crate) fn probe_credential_health<T: CardTransport>(
     transport: &mut T,
     lengths_read: PinLengthsRead,
 ) -> Result<CredentialHealthAnswer, CardManagementFailure> {
-    let validity_start = authentication_certificate_validity_start(transport);
+    probe_health_on_channel(transport, lengths_read, None)
+}
+
+/// Only a certificate observed on this uninterrupted secure channel
+/// can replace the read here. Counters and change records stay live.
+pub(super) fn probe_health_on_channel<T: CardTransport>(
+    transport: &mut T,
+    lengths_read: PinLengthsRead,
+    observed: Option<&CardCertificate>,
+) -> Result<CredentialHealthAnswer, CardManagementFailure> {
+    let validity_start = match observed {
+        Some(leaf) => leaf.validity_start_epoch_seconds(),
+        None => read_authentication_certificate(transport)
+            .ok()
+            .and_then(|leaf| leaf.validity_start_epoch_seconds()),
+    };
     let mut report = transport
         .probe_credential_health(validity_start)
         .map_err(map_auth_error)?;
@@ -671,6 +744,7 @@ mod tests {
     /// change-record read can report a PIN unchanged since manufacture;
     /// every other answer carries no body.
     struct ScriptedTransport {
+        application_selected: bool,
         responses: VecDeque<StatusWord>,
         credential_calls: usize,
         credential_answer: Option<StatusWord>,
@@ -684,6 +758,7 @@ mod tests {
     impl ScriptedTransport {
         fn new(statuses: &[StatusWord]) -> Self {
             Self {
+                application_selected: false,
                 responses: statuses.iter().copied().collect(),
                 credential_calls: 0,
                 credential_answer: None,
@@ -704,6 +779,7 @@ mod tests {
             let aid =
                 refineid_apdu::Aid::from_slice(refineid_pkcs15::PKCS15_AID).expect("standard aid");
             let select_app = SelectByAidNoFci { aid }.into_apdu();
+            self.application_selected |= wire == select_app.as_bytes();
             let select_token = SelectEfNoFci {
                 fid: refineid_pkcs15::EF_TOKEN_INFO_FID,
             }
@@ -1303,7 +1379,11 @@ mod tests {
         for validity_start in VALIDITY_STARTS {
             let mut transport = ScriptedTransport::new(&organizational_resolution());
 
-            let scheme = decided_activation_scheme(&mut transport, validity_start);
+            let probe = InitialProbe::read(&mut transport).expect("profile");
+            let scheme = ActivationScheme::from_numbering_and_validity_start(
+                probe.numbering,
+                validity_start,
+            );
 
             assert_eq!(
                 scheme,
@@ -1325,7 +1405,11 @@ mod tests {
         for (validity_start, expected) in VALIDITY_STARTS.into_iter().zip(expected) {
             let mut transport = ScriptedTransport::new(&[remaining(SERVED_RETRIES)]);
 
-            let scheme = decided_activation_scheme(&mut transport, validity_start);
+            let probe = InitialProbe::read(&mut transport).expect("profile");
+            let scheme = ActivationScheme::from_numbering_and_validity_start(
+                probe.numbering,
+                validity_start,
+            );
 
             assert_eq!(scheme, expected, "{validity_start:?}");
             assert!(transport.responses.is_empty());
@@ -1336,10 +1420,91 @@ mod tests {
     fn unresolved_numbering_decides_no_scheme() {
         let mut transport = ScriptedTransport::new(&[]);
 
-        assert_eq!(
-            decided_activation_scheme(&mut transport, Some(CUTOVER_EPOCH_SECONDS)),
-            None
+        assert!(InitialProbe::read(&mut transport).is_err());
+        assert_eq!(transport.credential_calls, 0);
+    }
+
+    #[test]
+    fn held_health_reuses_the_leaf_without_reselecting_the_application() {
+        use crate::card_certificate::{CardKeyProfile, test_certs::synthetic_card_certificate};
+
+        let leaf = synthetic_card_certificate(CardKeyProfile::EcdsaP384, u8::MAX);
+        let available = remaining(SERVED_RETRIES);
+        let changed = StatusWord::Success;
+        let mut transport = ScriptedTransport::new(&[
+            // Full status deliberately requests all three current counters.
+            available, available, available, available,
+            // Resolve the profile and inspect both change records.
+            available, changed, available, changed, available,
+        ]);
+        transport.container_body = CHANGED_PIN_CONTAINER.to_vec();
+        let health = probe_health_on_channel(&mut transport, PinLengthsRead::Skip, Some(&leaf))
+            .expect("live health");
+        assert!(health.report.activation_scheme.is_some());
+        assert!(!transport.application_selected);
+        assert!(transport.responses.is_empty());
+        assert_eq!(transport.credential_calls, 0);
+    }
+
+    #[test]
+    fn registration_uses_the_original_probe_and_both_change_records() {
+        let mut transport = ScriptedTransport::new(&[
+            remaining(SERVED_RETRIES),
+            StatusWord::Success,
+            StatusWord::Success,
+        ]);
+        transport.container_body = CHANGED_PIN_CONTAINER.to_vec();
+        let probe = InitialProbe::read(&mut transport).expect("profile");
+        let result = probe.confirm(&mut transport, Some(ActivationScheme::PresetActivationPin));
+        assert!(
+            matches!(result, Ok(RegistrationStatus::Confirmed(preflight))
+            if preflight.scheme == PinReferenceScheme::Citizen &&
+                preflight.state == crate::pin_status::PinState::Remaining(SERVED_RETRIES))
         );
+        assert!(transport.responses.is_empty());
+        assert_eq!(transport.credential_calls, 0);
+    }
+
+    #[test]
+    fn registration_refuses_an_unknown_date_or_an_unconfirmed_pin() {
+        for scheme in [None, Some(ActivationScheme::PresetActivationPin)] {
+            for answer in [
+                StatusWord::SecurityNotSatisfied,
+                StatusWord::ReferenceDataNotFound,
+            ] {
+                let mut transport = ScriptedTransport::new(&[
+                    remaining(SERVED_RETRIES),
+                    StatusWord::Success,
+                    answer,
+                ]);
+                transport.container_body = CHANGED_PIN_CONTAINER.to_vec();
+                let probe = InitialProbe::read(&mut transport).expect("profile");
+                assert!(probe.confirm(&mut transport, scheme).is_err());
+                assert_eq!(transport.credential_calls, 0);
+            }
+        }
+    }
+
+    #[test]
+    fn a_factory_card_supplies_activation_targets_only() {
+        let mut transport = ScriptedTransport::new(&[
+            remaining(SERVED_RETRIES),
+            StatusWord::Success,
+            remaining(SERVED_RETRIES),
+            StatusWord::Success,
+            remaining(SERVED_RETRIES),
+            StatusWord::Success,
+            remaining(SERVED_RETRIES),
+        ]);
+        transport.container_body = UNCHANGED_PIN_CONTAINER.to_vec();
+        let probe = InitialProbe::read(&mut transport).expect("profile");
+        let result = probe.confirm(&mut transport, Some(ActivationScheme::PresetActivationPin));
+        assert!(
+            matches!(result, Ok(RegistrationStatus::ActivationRequired(_, needs))
+            if needs.pin1 && needs.pin2)
+        );
+        assert!(transport.responses.is_empty());
+        assert_eq!(transport.credential_calls, 0);
     }
 
     #[test]

@@ -21,22 +21,23 @@ property for session keys — the most sensitive state the app handles.
 
 ## Decision
 
-The one-shot border is kept. Each contactless native operation owns one
-ISO-DEP connection for its whole lifetime: reconstruct the typed CAN,
-run PACE, wrap the transport in secure messaging, select the PKCS#15
-application, perform exactly one reviewed operation, and return. Session
-keys never survive a JNI call; the next operation runs PACE again. The
-per-operation handshake costs a few card exchanges and is accepted for
-this slice.
+The one-shot path opens PACE, wraps its transport and drops the session
+at the end of the operation. A held channel belongs to one physical
+transport owner. A new open first clears that owner's previous session.
+Closing or losing the channel invalidates the observation with it.
 
-Two operations cross the border. The session opener runs the PKCS#15
-selection, the authentication-certificate read, and the counter-safe
-PIN1 preflight inside one secure-messaging session, so everything the
-browser path caches arrives under a single handshake. The signing
-operation runs the one-shot preflight, VERIFY, and signing sequence.
-The generalized certificate read and the already transport-generic
-preflight and signer are reused verbatim; contactless adds composition,
-not protocol.
+On contactless registration, the authentication certificate reader selects
+PKCS#15 itself. The opener can omit a preceding selection. The
+[activation decision](0044-card-activation-at-first-tap.md) reuses the
+PIN 1 status that resolved the profile. Issuer discovery still restores
+PKCS#15 after visiting other directories.
+
+After a confirmed open, the held session can supply the authentication
+leaf to the immediately following credential health check. That check
+needs the certificate's validity start and can skip downloading the leaf
+again. Returning the session drops the observation. A new channel or a
+different owner cannot use it. Each signing operation still performs its
+own preflight and reads the required evidence.
 
 A card left inside an earlier secure-messaging session refuses the next
 plain command once: ISO 7816-4 terminates secure messaging when a plain

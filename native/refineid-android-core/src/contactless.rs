@@ -33,8 +33,8 @@ use crate::card_certificate::{
     read_qualified_certificate, read_qualified_certificate_with_discovery,
 };
 use crate::card_management::{
-    CardManagementFailure, CredentialHealthAnswer, PinLengthsRead, PinManageOp, activate_card,
-    decided_activation_scheme, manage_pin, probe_credential_health,
+    CardManagementFailure, CredentialHealthAnswer, InitialProbe, PinLengthsRead, PinManageOp,
+    RegistrationStatus, activate_card, manage_pin, probe_health_on_channel,
 };
 use crate::organization_card::{
     CardClassificationFailure, ContactlessCardKind, classify_contactless_card,
@@ -45,7 +45,7 @@ use crate::qualified_signer::{
     QualifiedSigningAlgorithm, QualifiedSigningInput, qualified_sign,
 };
 use refineid_auth::{
-    ActivationReport, ActivationScheme, CardActivationNeeds, ManageOutcome, PinManageOps, PinSlot,
+    ActivationReport, ActivationScheme, CardActivationNeeds, ManageOutcome, PinSlot,
     UnvalidatedSecret,
 };
 
@@ -129,18 +129,24 @@ impl<S> HeldSessions<S> {
     }
 }
 
+/// Only the next operation on the still-open field may reuse its leaf.
+/// Closing, replacing or consuming the session drops the observation.
+struct HeldCanSession {
+    pace: PaceSession<OpenedByCan>,
+    authentication: Option<CardCertificate>,
+}
+
 /// The host halves of live contactless secure-messaging sessions: the PACE
 /// keys and the send-sequence counters, held between JNI calls for as long
 /// as each transport keeps its RF field up. Phone NFC and USB CCID occupy
 /// separate slots so closing or reconnecting one transport never clears the
 /// other's live session.
-static HELD_SESSIONS: Mutex<HeldSessions<PaceSession<OpenedByCan>>> =
-    Mutex::new(HeldSessions::new());
+static HELD_SESSIONS: Mutex<HeldSessions<HeldCanSession>> = Mutex::new(HeldSessions::new());
 
 /// Adopt the live session for reuse by the next operation on `owner`'s
 /// transport. A poisoned lock silently drops the session: the next operation
 /// finds no session and the holder reconnects, which is the safe outcome.
-fn store_held_session(owner: ContactlessSessionOwner, session: PaceSession<OpenedByCan>) {
+fn store_held_session(owner: ContactlessSessionOwner, session: HeldCanSession) {
     if let Ok(mut slots) = HELD_SESSIONS.lock() {
         slots.store(owner, session);
     }
@@ -149,7 +155,7 @@ fn store_held_session(owner: ContactlessSessionOwner, session: PaceSession<Opene
 /// Take `owner`'s live session, leaving its slot empty. The caller either
 /// rebuilds the channel and stores the advanced session back, or lets it
 /// drop and the keys with it.
-fn take_held_session(owner: ContactlessSessionOwner) -> Option<PaceSession<OpenedByCan>> {
+fn take_held_session(owner: ContactlessSessionOwner) -> Option<HeldCanSession> {
     HELD_SESSIONS
         .lock()
         .ok()
@@ -362,49 +368,35 @@ pub(crate) enum ContactlessOpenOutcome {
     Failure(CertificateReadFailure),
 }
 
-/// The first-tap classification, inside the secure channel (FINEID S4-1
-/// section 4.6): the core decides the scheme from the card's resolved
-/// credential numbering and the validity start of the authentication
-/// certificate already read, and the needs come from the card by
-/// counter-safe probes alone. An organization card takes section 4.6.1
-/// whatever the date. A citizen card whose validity start cannot be read
-/// gets no activation decision and is opened as an activated card; a card
-/// the probes cannot answer for is treated the same, so a transient fault
-/// never routes an activated card to activation.
-fn activation_needs<T: CardTransport>(
-    transport: &mut T,
-    certificate: &CardCertificate,
-) -> Option<(ActivationScheme, CardActivationNeeds)> {
-    let validity_start = certificate.validity_start_epoch_seconds();
-    let scheme = decided_activation_scheme(transport, validity_start)?;
-    let needs = transport.activation_needs(scheme).ok()?;
-    needs.any().then_some((scheme, needs))
-}
-
-/// The open sequence after the PKCS#15 selection: the authentication
-/// certificate, then the activation classification from it, then, for a
-/// card that awaits no activation, the on-card CA certificates and the
-/// counter-safe PIN1 preflight. A card awaiting activation returns no
-/// identity.
-fn open_selected<T>(secure: &mut T) -> ContactlessOpenOutcome
-where
-    T: CardTransport + Pkcs15Ops,
-{
+/// The authentication read selects its own application. Confirm
+/// activation on that channel before discovering an issuer or returning
+/// an identity. A failed probe cannot establish activation.
+fn open_registration<T: CardTransport>(secure: &mut T) -> ContactlessOpenOutcome {
     clear_last_read_ca_certificates();
     let certificate = match read_authentication_certificate(secure) {
         Ok(certificate) => certificate,
         Err(failure) => return ContactlessOpenOutcome::Failure(failure),
     };
-    if let Some((scheme, needs)) = activation_needs(secure, &certificate) {
-        return ContactlessOpenOutcome::ActivationRequired(scheme, needs);
-    }
+    let status =
+        InitialProbe::read(secure).and_then(|probe| probe.registration(secure, &certificate));
+    let preflight = match status {
+        Ok(RegistrationStatus::Confirmed(preflight)) => preflight,
+        Ok(RegistrationStatus::ActivationRequired(scheme, needs)) => {
+            return ContactlessOpenOutcome::ActivationRequired(scheme, needs);
+        }
+        Err(refineid_auth::AuthError::ActivationUnconfirmed) => {
+            return ContactlessOpenOutcome::Failure(CertificateReadFailure::Rejected);
+        }
+        Err(error) => {
+            return ContactlessOpenOutcome::Failure(open_preflight_failure(
+                crate::pin_status::map_auth_error(error),
+            ));
+        }
+    };
     if let Err(failure) = read_on_card_ca_certificates(secure, certificate.certificate()) {
         return ContactlessOpenOutcome::Failure(failure);
     }
-    match probe_pin_preflight(secure, PinSlot::Pin1) {
-        Ok(preflight) => ContactlessOpenOutcome::Ready(certificate, preflight),
-        Err(failure) => ContactlessOpenOutcome::Failure(open_preflight_failure(failure)),
-    }
+    ContactlessOpenOutcome::Ready(certificate, preflight)
 }
 
 /// The persistent-session opener. One PACE handshake, then the PKCS#15
@@ -423,10 +415,7 @@ pub(crate) fn contactless_connect<T: CardTransport>(
     contactless_close(owner);
     let (outcome, transport, session) = match open_secure_channel(transport, can_bytes) {
         Ok(mut secure) => {
-            let outcome = match secure.select_pkcs15_application().map_err(map_pkcs15_error) {
-                Err(failure) => ContactlessOpenOutcome::Failure(failure),
-                Ok(()) => open_selected(&mut secure),
-            };
+            let outcome = open_registration(&mut secure);
             let (transport, session) = secure.into_parts();
             (outcome, transport, session)
         }
@@ -437,12 +426,19 @@ pub(crate) fn contactless_connect<T: CardTransport>(
         ),
     };
 
-    if matches!(
-        outcome,
-        ContactlessOpenOutcome::Ready(_, _) | ContactlessOpenOutcome::ActivationRequired(..)
-    ) && let Some(session) = session
-    {
-        store_held_session(owner, session);
+    if let Some(pace) = session {
+        let authentication = match &outcome {
+            ContactlessOpenOutcome::Ready(leaf, _) => Some(leaf.clone()),
+            ContactlessOpenOutcome::ActivationRequired(..) => None,
+            ContactlessOpenOutcome::Failure(_) => return (outcome, transport),
+        };
+        store_held_session(
+            owner,
+            HeldCanSession {
+                pace,
+                authentication,
+            },
+        );
     }
     (outcome, transport)
 }
@@ -487,7 +483,7 @@ pub(crate) fn contactless_verify_pin1_on_session<T: CardTransport>(
         pin_bytes.fill(0);
         return (Err(AuthenticationSignFailure::CardUnavailable), transport);
     };
-    let mut secure = SmTransport::new(transport, session);
+    let mut secure = SmTransport::new(transport, session.pace);
     if let Err(error) = secure.select_pkcs15_application() {
         pin_bytes.fill(0);
         return (
@@ -500,7 +496,13 @@ pub(crate) fn contactless_verify_pin1_on_session<T: CardTransport>(
     let result = verify_authentication_pin(&mut secure, pin_bytes);
     let (transport, session) = secure.into_parts();
     if let Some(session) = session {
-        store_held_session(owner, session);
+        store_held_session(
+            owner,
+            HeldCanSession {
+                pace: session,
+                authentication: None,
+            },
+        );
     }
     (result, transport)
 }
@@ -633,6 +635,7 @@ pub(crate) enum ManagedPin {
 struct OpenContactlessChannel<T: CardTransport> {
     secure: SmTransport<T, OpenedByCan>,
     session_owner: Option<ContactlessSessionOwner>,
+    authentication: Option<CardCertificate>,
 }
 
 /// The error of the secure-messaging transport over `T`.
@@ -659,10 +662,10 @@ fn open_contactless_channel<T: CardTransport>(
     channel: ContactlessChannel,
 ) -> Result<OpenContactlessChannel<T>, (ChannelOpenFailure<SecureTransportError<T>>, T)> {
     let mut channel = channel;
-    let (mut secure, session_owner) = match &mut channel {
+    let (mut secure, session_owner, authentication) = match &mut channel {
         ContactlessChannel::Pace(can_bytes) => {
             match open_secure_channel(transport, core::mem::take(can_bytes)) {
-                Ok(secure) => (secure, None),
+                Ok(secure) => (secure, None, None),
                 Err((transport, failure)) => {
                     return Err((ChannelOpenFailure::Handshake(failure), transport));
                 }
@@ -673,13 +676,18 @@ fn open_contactless_channel<T: CardTransport>(
             let Some(session) = take_held_session(owner) else {
                 return Err((ChannelOpenFailure::NoHeldSession, transport));
             };
-            (SmTransport::new(transport, session), Some(owner))
+            (
+                SmTransport::new(transport, session.pace),
+                Some(owner),
+                session.authentication,
+            )
         }
     };
     match secure.select_pkcs15_application() {
         Ok(()) => Ok(OpenContactlessChannel {
             secure,
             session_owner,
+            authentication,
         }),
         Err(error) => Err((
             ChannelOpenFailure::Selection(error),
@@ -696,7 +704,13 @@ fn open_contactless_channel<T: CardTransport>(
 fn close_contactless_channel<T: CardTransport>(channel: OpenContactlessChannel<T>) -> T {
     let (transport, session) = channel.secure.into_parts();
     if let (Some(owner), Some(session)) = (channel.session_owner, session) {
-        store_held_session(owner, session);
+        store_held_session(
+            owner,
+            HeldCanSession {
+                pace: session,
+                authentication: None,
+            },
+        );
     }
     transport
 }
@@ -719,7 +733,11 @@ pub(crate) fn contactless_probe_credential_health<T: CardTransport>(
 ) -> (Result<CredentialHealthAnswer, CardManagementFailure>, T) {
     match open_contactless_channel(transport, channel) {
         Ok(mut open) => {
-            let result = probe_credential_health(&mut open.secure, lengths_read);
+            let result = probe_health_on_channel(
+                &mut open.secure,
+                lengths_read,
+                open.authentication.as_ref(),
+            );
             (result, close_contactless_channel(open))
         }
         Err((failure, transport)) => (Err(management_open_failure(failure)), transport),

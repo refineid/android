@@ -30,26 +30,28 @@ PIN is changed. The rules are recorded in refineid-core's
   the Idemia Cosmo X organization card) is section 4.6.1 whatever the
   date. Under citizen numbering the validity start decides: from
   13 January 2026 section 4.6.2, before it section 4.6.1. A citizen card
-  whose validity start cannot be read has no scheme, and the card is
-  opened as an activated one. The native crate only reads the validity
-  start from the certificate (`certificate_validity`); the open resolves
-  the numbering and asks the core, and the health probe hands the date to
-  the core's `probe_credential_health`, which does the same. Neither the
-  chip generation, nor the certificate key family, nor the issuer name
-  names the scheme.
+  whose validity start cannot be read has no confirmed scheme. A
+  contactless open stops there. The native crate reads the validity start
+  from the authentication leaf. Core receives the date and the resolved
+  numbering. The chip generation, key family and issuer name cannot
+  establish the scheme.
 - **No identity before activation.** The open reads the authentication
   certificate first, inside the secure channel after the PKCS#15
   selection, for its validity start. A card awaiting activation has no
   identity: the certificate serves the decision only, so no name is shown,
   nothing is stored for it but the access number, and nothing is offered
   to a browser or a paired computer.
-- **Needs from the card.** With a scheme in hand, the open asks the core's
-  `activation_needs`, which judges each PIN by its PIN changed flag and,
-  where the card does not return the flag, under section 4.6.1 by its
-  counter-safe status; under section 4.6.2 a PIN without a readable flag
-  is not judged to await activation. A probe the card refuses leaves the
-  card treated as activated, so a transient fault never routes an
-  activated card to activation.
+- **Keep the first observation.** On a contactless open, `InitialProbe`
+  carries the credential numbering and the PIN 1 status that established
+  it. Core's `require_activated` uses that observation in the same session.
+  On confirmation the open also uses it for the PIN 1 preflight. This
+  read-only status query presents no PIN. It cannot authorize a later
+  signature. Estonian cards follow their own credential rules.
+- **Ask for individual targets only for activation.** When Core reports
+  that activation is needed, `activation_needs` identifies the individual
+  PINs that the form may offer. A refused channel, inconclusive activation
+  or disagreement between these decisions stops the open with no identity
+  and no guessed activation target.
 - **The reply names the procedure.** The contactless open reply for a card
   awaiting activation is the scheme byte and the needs byte and nothing
   else, with the management reply's vocabulary; Kotlin refuses a reply with
@@ -102,15 +104,21 @@ the per-PIN probes.
   command, on a guessed scheme (H: a try spent). CC: the core decides the
   scheme from the numbering and the validity start; an undecided scheme
   gets no attempt, on either side of the bridge.
-- UCA-3: the app routes an activated card to activation on a stale or
-  failed reading (H: the holder enters codes for nothing). CC: a refused
-  probe reads as activated; the form re-probes before it submits.
+- UCA-3: a failed contactless reading routes the holder to the wrong
+  screen or publishes a factory card. Require positive evidence for each
+  route. The form rechecks the targets before it submits anything.
 - UCA-4: the app sends a plain command to a card opened under PACE (H:
   the card ends the channel mid-operation). CC: while a reader holds the
   PACE session, every card command runs inside it, and the plain select
   and certificate read send nothing.
 
 ## Verification
+
+The native registration tests exercise an activated card, a card needing
+activation and inconclusive observations. They check the command sequence
+without presenting any credential. These tests cover the opening decision.
+The [remaining Android work](https://github.com/refineid/android/issues/75)
+includes live serial matching and deferred signing discovery.
 
 A physical Android phone with a USB contact reader opened the
 organization card activation form for a factory-state Finnish organization
