@@ -20,6 +20,7 @@ internal interface QualifiedSigningService {
         pin2: Pin2Submission,
         digest: ByteArray,
         expectedCertificate: NativeQualifiedCertificate,
+        stillAllowed: () -> Boolean = { true },
         onResult: (QualifiedSignResult) -> Unit,
     )
 }

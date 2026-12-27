@@ -121,7 +121,10 @@ class RappRequesterClientLoopbackTest {
                     events.statuses.add(status)
                 }
 
-                override fun onSessionEnd(end: RappRequesterSessionEnd) {
+                override fun onSessionEnd(
+                    end: RappRequesterSessionEnd,
+                    interruptedRequest: Boolean,
+                ) {
                     events.ends.add(end)
                 }
 
@@ -132,6 +135,14 @@ class RappRequesterClientLoopbackTest {
             localName = { checkNotNull(RappDisplayName.parse(RappTestOffers.COMPUTER_NAME)) },
             monotonicMs = { monotonicMs() },
         )
+
+    @Test
+    fun onlyAProtocolViolationInterruptingAUserRequestSuggestsAnUpdate() {
+        for (end in RappRequesterSessionEnd.entries) {
+            assertEquals(false, end.suggestsUpdate(interruptedRequest = false))
+            assertEquals(end == RappRequesterSessionEnd.VIOLATION, end.suggestsUpdate(interruptedRequest = true))
+        }
+    }
 
     @Test
     fun aSessionOpensServesAnOperationAndClosesAcknowledged() =

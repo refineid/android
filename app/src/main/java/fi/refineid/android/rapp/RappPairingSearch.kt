@@ -102,6 +102,9 @@ internal class RappPairingSearch(
          */
         data object NoneFound : Outcome
 
+        /** Only an incompatible wire version was identified before discovery ended. */
+        data object VersionMismatch : Outcome
+
         /**
          * A custodian was found but none could be reached: every connection
          * failed to open, and none opened.
@@ -121,7 +124,7 @@ internal class RappPairingSearch(
     )
 
     /** What one connection to a custodian ends with. */
-    private sealed interface Attempt {
+    internal sealed interface Attempt {
         data class Paired(
             val record: RappPairRecord,
             val peer: RappPeerHello,
@@ -134,6 +137,8 @@ internal class RappPairingSearch(
 
         /** The custodian refused the code, or the open connection closed before it took it. */
         data object Refused : Attempt
+
+        data object VersionMismatch : Attempt
 
         /** The connection to the custodian could not be opened. */
         data object NotOpened : Attempt
@@ -184,7 +189,7 @@ internal class RappPairingSearch(
                                 )?.let { return it }
                             }
 
-                            Attempt.Refused, Attempt.NotOpened -> {
+                            Attempt.Refused, Attempt.NotOpened, Attempt.VersionMismatch -> {
                                 afterClosed(ledger.closed(), foundSignal, graceUntilMs, reach)?.let { return it }
                             }
 
@@ -216,16 +221,19 @@ internal class RappPairingSearch(
      * custodian that opened a connection and served no offer is not in
      * pairing mode, while one that could not be reached says nothing of it.
      */
-    private class Reach {
+    internal class Reach {
         private var anyOpened = false
         private var anyNotOpened = false
+        private var sawVersionMismatch = false
 
         fun record(attempt: Attempt) {
+            if (attempt == Attempt.VersionMismatch) sawVersionMismatch = true
             if (attempt == Attempt.NotOpened) anyNotOpened = true else anyOpened = true
         }
 
         fun noneTried(): Outcome =
             when {
+                sawVersionMismatch -> Outcome.VersionMismatch
                 anyOpened -> Outcome.NoneFound
                 anyNotOpened -> Outcome.Unreachable
                 else -> Outcome.NoneFound
@@ -294,6 +302,8 @@ internal class RappPairingSearch(
             val offer =
                 try {
                     RappPairingBridge.fromBootstrap(bootstrap, rappStreamProfileName(), monotonicMs())
+                } catch (_: RappBindingException.VersionMismatch) {
+                    return Attempt.VersionMismatch
                 } catch (_: RappBindingException.CustodianBusy) {
                     return busy(bootstrap)
                 } catch (_: RappBindingException) {

@@ -517,6 +517,8 @@ internal fun CardManagementScreen(
                         is CardManagementResult.Failure -> {
                             outcomeNotice = OutcomeNotice(pukFailureNotice(result.kind))
                             outcomeIsError = true
+                            // A lost response can follow a completed write. Refresh before another attempt.
+                            probe()
                         }
                     }
                 }
@@ -528,8 +530,7 @@ internal fun CardManagementScreen(
         modifier =
             Modifier
                 .fillMaxWidth()
-                .imePadding()
-                .testTag("CardManagementScreen"),
+                .imePadding(),
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
         // NFC Connection section if card is not ready

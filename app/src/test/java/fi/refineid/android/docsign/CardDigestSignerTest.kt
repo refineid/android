@@ -92,6 +92,7 @@ class CardDigestSignerTest {
             pin2: Pin2Submission,
             digest: ByteArray,
             expectedCertificate: NativeQualifiedCertificate,
+            stillAllowed: () -> Boolean,
             onResult: (QualifiedSignResult) -> Unit,
         ) {
             algorithms += algorithm

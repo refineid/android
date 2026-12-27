@@ -59,6 +59,7 @@ internal class RemoteCardModel(
     private val vault: RappPairVault,
     private val catalog: RappPairCatalog,
     private val settings: RappSettings = RappSettings(context),
+    private val suggestUpdate: () -> Unit = {},
     private val searchEndpoints: () -> RappPairingEndpoints = { RappNetworkPairingEndpoints(context, scope) },
     private val directDialEndpoint: RappDialCandidates.Endpoint? = null,
     private val openDiscovery: (CoroutineScope, (RappRequesterDiscovery.Event) -> Unit) -> AutoCloseable =
@@ -282,8 +283,12 @@ internal class RemoteCardModel(
                 launchDriver { handleCardStatus(status) }
             }
 
-            override fun onSessionEnd(end: RappRequesterSessionEnd) {
+            override fun onSessionEnd(
+                end: RappRequesterSessionEnd,
+                interruptedRequest: Boolean,
+            ) {
                 launchDriver { handleSessionEnd(end) }
+                if (end.suggestsUpdate(interruptedRequest)) scope.launch(Dispatchers.Main) { suggestUpdate() }
             }
 
             override fun onCustodianNamed(name: RappDisplayName) {
@@ -600,7 +605,11 @@ internal class RemoteCardModel(
                     updateOfferedFlows()
                 }
                 scope.launch(Dispatchers.IO) {
-                    val certificate = client.readAuthenticationCertificate(CERTIFICATE_READ_TIMEOUT_MS)
+                    val certificate =
+                        client.readAuthenticationCertificate(
+                            CERTIFICATE_READ_TIMEOUT_MS,
+                            userRequest = false,
+                        )
                     launchDriver {
                         if (confirmable(status, certificate)) {
                             identity.confirmCard(checkNotNull(certificate))
@@ -861,3 +870,7 @@ internal class RemoteCardModel(
         }
     }
 }
+
+/** Only an authenticated violation that interrupts a user request calls for guidance. */
+internal fun RappRequesterSessionEnd.suggestsUpdate(interruptedRequest: Boolean): Boolean =
+    interruptedRequest && this == RappRequesterSessionEnd.VIOLATION

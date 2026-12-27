@@ -9,6 +9,7 @@ import androidx.compose.ui.test.assertHasNoClickAction
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -20,6 +21,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import fi.refineid.android.R
 import fi.refineid.android.core.ActivationReport
+import fi.refineid.android.core.AuthenticationCardIdentity
 import fi.refineid.android.core.AuthenticationCardService
 import fi.refineid.android.core.AuthenticationSignFailure
 import fi.refineid.android.core.AuthenticationSignResult
@@ -50,6 +52,9 @@ import fi.refineid.android.core.QualifiedSignResult
 import fi.refineid.android.core.QualifiedSigningAlgorithm
 import fi.refineid.android.nfc.NfcReaderSnapshot
 import fi.refineid.android.nfc.NfcReaderStatus
+import fi.refineid.android.nfc.NfcTapPrompts
+import fi.refineid.android.rapp.RappAuthAction
+import fi.refineid.android.rapp.RappAuthorizationInbox
 import fi.refineid.android.settings.TimestampAuthorityConfiguration
 import fi.refineid.android.settings.TimestampAuthorityRepository
 import fi.refineid.android.usb.CardPresence
@@ -115,15 +120,18 @@ internal class MainScreenTest {
             cardManagementService = management,
         )
 
-        composeRule
-            .onNodeWithTag("CardManagementScreen")
-            .assertDoesNotExist()
+        composeRule.onNodeWithTag("CardManagementScreen").assertIsDisplayed()
+        composeRule.onNodeWithTag(UiAutomationIds.BROWSER_ACTION).assertDoesNotExist()
+        composeRule.onNodeWithTag(UiAutomationIds.SIGN_ROW).assertDoesNotExist()
+        composeRule.onNodeWithTag(UiAutomationIds.ACTIVATION_CODE_FIELD).assertDoesNotExist()
+        composeRule.onNodeWithTag(UiAutomationIds.ACTIVATION_SUBMIT_ACTION).assertDoesNotExist()
 
         composeRule.runOnIdle { management.answer(ORGANIZATION_CARD_AWAITING_ACTIVATION) }
 
-        composeRule
-            .onNodeWithTag("CardManagementScreen")
-            .assertIsDisplayed()
+        composeRule.onNodeWithTag(UiAutomationIds.ACTIVATION_CODE_FIELD).assertIsDisplayed()
+        composeRule.onNodeWithTag(UiAutomationIds.ACTIVATION_NEW_PIN1_FIELD).assertExists()
+        composeRule.onNodeWithTag(UiAutomationIds.ACTIVATION_NEW_PIN2_FIELD).assertExists()
+        composeRule.onNodeWithTag(UiAutomationIds.ACTIVATION_SUBMIT_ACTION).assertIsNotEnabled()
         composeRule
             .onNodeWithText(
                 InstrumentationRegistry
@@ -139,6 +147,40 @@ internal class MainScreenTest {
         composeRule
             .onNodeWithTag(UiAutomationIds.SIGN_ROW)
             .assertDoesNotExist()
+    }
+
+    @Test
+    fun activationRemainsReachableBesideAnotherRememberedIdentity() {
+        val management = HeldCardManagementService()
+        composeRule.setContent {
+            RefineIdTheme {
+                MainScreen(
+                    snapshot =
+                        UsbReaderSnapshot(
+                            status = ReaderConnectionStatus.ACTIVATION_REQUIRED,
+                            cardPresence = CardPresence.PRESENT,
+                            holderName = SYNTHETIC_HOLDER_NAME,
+                        ),
+                    nfcSnapshot =
+                        NfcReaderSnapshot(
+                            status = NfcReaderStatus.WAITING_FOR_CARD,
+                            holderName = "Other holder",
+                            isPrimed = true,
+                        ),
+                    onRequestPermission = {},
+                    cardManagementService = management,
+                )
+            }
+        }
+        composeRule.runOnIdle { management.answer(ORGANIZATION_CARD_AWAITING_ACTIVATION) }
+        composeRule.onNodeWithTag(UiAutomationIds.ACTIVATION_CODE_FIELD).assertIsDisplayed()
+        composeRule.onNodeWithTag(UiAutomationIds.BACK_ACTION).performClick()
+        composeRule.onNodeWithTag(UiAutomationIds.BROWSER_ACTION).assertDoesNotExist()
+        composeRule.onNodeWithTag(UiAutomationIds.SIGN_ROW).assertDoesNotExist()
+        composeRule.onNodeWithText("Other holder").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText(SYNTHETIC_HOLDER_NAME).performScrollTo().performClick()
+        composeRule.runOnIdle { management.answer(ORGANIZATION_CARD_AWAITING_ACTIVATION) }
+        composeRule.onNodeWithTag(UiAutomationIds.ACTIVATION_CODE_FIELD).assertIsDisplayed()
     }
 
     @Test
@@ -294,6 +336,43 @@ internal class MainScreenTest {
     }
 
     @Test
+    fun oneIdentityFollowsTheInsertedCardAndReturnsToNfcWhenTheSlotEmpties() {
+        val details =
+            PersonCardDetails(
+                holderName = SYNTHETIC_HOLDER_NAME,
+                fullName = SYNTHETIC_HOLDER_NAME,
+                authenticationIdentity = AuthenticationCardIdentity.of("synthetic leaf".encodeToByteArray()),
+            )
+        val wired = READY_WITH_CARD.copy(holderName = SYNTHETIC_HOLDER_NAME, cardDetails = details)
+        val reader = mutableStateOf(wired)
+        composeRule.setContent {
+            RefineIdTheme {
+                MainScreen(
+                    snapshot = reader.value,
+                    onRequestPermission = {},
+                    hasNfc = true,
+                    nfcSnapshot =
+                        NfcReaderSnapshot(
+                            status = NfcReaderStatus.WAITING_FOR_CARD,
+                            holderName = SYNTHETIC_HOLDER_NAME,
+                            isPrimed = true,
+                            cardDetails = details,
+                        ),
+                )
+            }
+        }
+        composeRule.onNodeWithTag(UiAutomationIds.IDENTITY_ROW).performScrollTo().assertHasNoClickAction()
+        composeRule.onNodeWithText(SYNTHETIC_HOLDER_NAME).assertIsDisplayed()
+        composeRule.onNodeWithTag(UiAutomationIds.FORGET_IDENTITY_ACTION).assertDoesNotExist()
+        reader.value = UsbReaderSnapshot(status = ReaderConnectionStatus.READY, cardPresence = CardPresence.NOT_PRESENT)
+        composeRule.onNodeWithTag(UiAutomationIds.IDENTITY_ROW).performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag(UiAutomationIds.FORGET_IDENTITY_ACTION).assertIsDisplayed()
+        reader.value = wired
+        composeRule.onNodeWithTag(UiAutomationIds.IDENTITY_ROW).performScrollTo().assertHasNoClickAction()
+        composeRule.onNodeWithTag(UiAutomationIds.FORGET_IDENTITY_ACTION).assertDoesNotExist()
+    }
+
+    @Test
     fun wiredIdentityRowShowsTheHolderOnly() {
         show(
             snapshot =
@@ -315,6 +394,61 @@ internal class MainScreenTest {
         composeRule
             .onNodeWithTag(UiAutomationIds.FORGET_IDENTITY_ACTION)
             .assertDoesNotExist()
+    }
+
+    @Test
+    fun emptyReaderOffersOneRemoteTapAndOneCancellationClearsBothWaits() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val inbox = RappAuthorizationInbox(context)
+        var cancelled = false
+        val prompts = NfcTapPrompts()
+        val waiting = mutableStateOf(false)
+        val empty = UsbReaderSnapshot(status = ReaderConnectionStatus.READY, cardPresence = CardPresence.NOT_PRESENT)
+        composeRule.setContent {
+            RefineIdTheme {
+                MainScreen(
+                    snapshot = empty,
+                    onRequestPermission = {},
+                    hasNfc = true,
+                    nfcSnapshot =
+                        NfcReaderSnapshot(
+                            status = NfcReaderStatus.WAITING_FOR_CARD,
+                            isPrimed = true,
+                            holderName = SYNTHETIC_HOLDER_NAME,
+                            awaitingCard = waiting.value,
+                        ),
+                    onCancelAwaitingCard = { error("A remote request cancelled a local wait") },
+                    rappInbox = inbox,
+                )
+            }
+        }
+        val release =
+            composeRule.runOnIdle {
+                inbox.updateForeground(true)
+                val finishTap = checkNotNull(prompts.beginRemote(waiting.value))
+                inbox.showTapPrompt("request", "Computer", RappAuthAction.DOCUMENT_SIGN) { cancelled = true }
+                finishTap
+            }
+        val prompt = composeRule.onNodeWithTag("RappCardTapMessage")
+        prompt.assertIsDisplayed().assertTextEquals(context.getString(R.string.hold_card_against_back))
+        composeRule.runOnIdle { waiting.value = prompts.showLocal(true) }
+        prompt.assertIsDisplayed()
+        composeRule.onNodeWithTag(UiAutomationIds.NFC_CARD_TAP_DIALOG).assertDoesNotExist()
+        composeRule.onNodeWithText(context.getString(R.string.cancel)).performClick()
+        prompt.assertDoesNotExist()
+        composeRule.onNodeWithTag(UiAutomationIds.NFC_CARD_TAP_DIALOG).assertDoesNotExist()
+        composeRule.runOnIdle {
+            assertEquals(true, cancelled)
+            waiting.value = prompts.showLocal(true)
+            release()
+        }
+        composeRule.onNodeWithTag(UiAutomationIds.NFC_CARD_TAP_DIALOG).assertDoesNotExist()
+        composeRule.runOnIdle {
+            waiting.value = prompts.showLocal(true)
+            assertEquals(null, prompts.beginRemote(waiting.value))
+        }
+        prompt.assertDoesNotExist()
+        composeRule.onNodeWithTag(UiAutomationIds.NFC_CARD_TAP_DIALOG).assertIsDisplayed()
     }
 
     @Test
@@ -580,6 +714,7 @@ internal class MainScreenTest {
                     pin2: Pin2Submission,
                     digest: ByteArray,
                     expectedCertificate: NativeQualifiedCertificate,
+                    stillAllowed: () -> Boolean,
                     onResult: (QualifiedSignResult) -> Unit,
                 ): Unit = error("card service must not be touched")
             }

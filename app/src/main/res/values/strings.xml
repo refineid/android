@@ -57,6 +57,8 @@
     <string name="pairing_failed">Pairing failed</string>
     <string name="pairing_code">Pairing code</string>
     <string name="pairing_code_not_accepted">The pairing code was not accepted.</string>
+    <string name="remote_check_updates">Check for RefineID updates on both devices.</string>
+    <string name="pairing_version_mismatch">Update RefineID on both devices.</string>
     <string name="no_phone_in_pairing_mode">No phone in pairing mode was found.</string>
     <string name="phone_unreachable">Could not connect to the phone. Check that the phone and this device are on the same network.</string>
     <string name="pairing_ended_incomplete">Pairing ended before it was completed.</string>

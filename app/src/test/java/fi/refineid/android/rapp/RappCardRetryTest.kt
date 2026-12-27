@@ -3,6 +3,9 @@
 
 package fi.refineid.android.rapp
 
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertSame
@@ -12,9 +15,39 @@ import org.junit.Test
 /**
  * A PIN command the card did not answer runs again only when the PIN's
  * attempts, read before and after, show the card did not count it
- * (credential custody; RAPP v26.11.2 section 10.2).
+ * (credential custody; RAPP v26.12.27 section 10.2).
  */
 class RappCardRetryTest {
+    @Test
+    fun cancellingATapStopsTheWaitBeforeAnotherCardCanAnswer() =
+        runBlocking {
+            val cancelled = CompletableDeferred<Unit>()
+            val started = CompletableDeferred<Unit>()
+            var stopped = false
+            val waiting =
+                async {
+                    RappCardRetry.awaitReady(cancelled) {
+                        started.complete(Unit)
+                        try {
+                            awaitCancellation()
+                        } finally {
+                            stopped = true
+                        }
+                    }
+                }
+            started.await()
+            cancelled.complete(Unit)
+            assertEquals(false, waiting.await())
+            assertTrue(stopped)
+            assertEquals(false, RappCardRetry.awaitReady(cancelled) { error("wait restarted") })
+        }
+
+    @Test
+    fun aFreshTapStillResumesTheRequest() =
+        runBlocking {
+            assertTrue(RappCardRetry.awaitReady(CompletableDeferred()) { true })
+        }
+
     private enum class Answer { SIGNED, CARD_LEFT }
 
     private companion object {

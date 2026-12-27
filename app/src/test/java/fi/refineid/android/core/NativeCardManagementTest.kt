@@ -80,6 +80,7 @@ internal class NativeCardManagementTest {
                 "SCHEME_ESTONIAN" to NativeCardManagementWire.SCHEME_ESTONIAN,
                 "PIN2_CHANGE_NOT_REQUIRED" to NativeCardManagementWire.PIN2_CHANGE_NOT_REQUIRED,
                 "PIN2_CHANGE_REQUIRED" to NativeCardManagementWire.PIN2_CHANGE_REQUIRED,
+                "PIN2_CHANGE_UNKNOWN" to NativeCardManagementWire.PIN2_CHANGE_UNKNOWN,
                 "ACTIVATION_SCHEME_UNKNOWN" to NativeCardManagementWire.ACTIVATION_SCHEME_UNKNOWN,
                 "ACTIVATION_SCHEME_PUK" to NativeCardManagementWire.ACTIVATION_SCHEME_PUK,
                 "ACTIVATION_SCHEME_PRESET" to NativeCardManagementWire.ACTIVATION_SCHEME_PRESET,
@@ -350,6 +351,13 @@ internal class NativeCardManagementTest {
                 NativeCardManagementWire.ACTIVATION_NEEDS_NONE.toByte(),
                 NativeCardManagementWire.PIN2_CHANGE_REQUIRED.toByte(),
             )
+        val unknown = estonianReply.copyOf()
+        unknown[NativeCardManagementWire.HEALTH_PIN2_CHANGE_REQUIRED_OFFSET] =
+            NativeCardManagementWire.PIN2_CHANGE_UNKNOWN.toByte()
+        val decoded = NativeCardManagement.decodeCredentialHealth(unknown) as CardManagementResult.Success
+        assertEquals(false, decoded.value.pin2ChangeKnown)
+        assertEquals(false, decoded.value.pin2RequiresChangeBeforeSigning)
+        assertZeroed(unknown)
         assertEquals(
             CardManagementResult.Success(
                 CredentialHealth(
@@ -428,7 +436,11 @@ internal class NativeCardManagementTest {
                 invalidHealthReply(scheme = INVALID_SCHEME_ZERO),
                 invalidHealthReply(scheme = INVALID_SCHEME_FOUR),
                 invalidHealthReply(scheme = INVALID_OCTET),
-                invalidHealthReply(pin2ChangeRequired = INVALID_PIN2_CHANGE_TWO),
+                invalidHealthReply(pin2ChangeRequired = INVALID_PIN2_CHANGE_THREE),
+                invalidHealthReply(
+                    scheme = NativeCardManagementWire.SCHEME_CITIZEN,
+                    pin2ChangeRequired = NativeCardManagementWire.PIN2_CHANGE_UNKNOWN,
+                ),
                 invalidHealthReply(pin2ChangeRequired = INVALID_OCTET),
                 invalidHealthReply(
                     scheme = NativeCardManagementWire.SCHEME_CITIZEN,
@@ -598,7 +610,7 @@ internal class NativeCardManagementTest {
         const val HEX_RADIX = 16
         const val INVALID_SCHEME_ZERO = 0
         const val INVALID_SCHEME_FOUR = 4
-        const val INVALID_PIN2_CHANGE_TWO = 2
+        const val INVALID_PIN2_CHANGE_THREE = 3
         const val INVALID_OCTET = 0xFF
     }
 }

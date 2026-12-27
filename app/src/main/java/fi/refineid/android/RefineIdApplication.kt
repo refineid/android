@@ -6,11 +6,16 @@
 package fi.refineid.android
 
 import android.app.Application
+import android.widget.Toast
 import fi.refineid.android.core.AuthenticationPinCache
 import fi.refineid.android.core.Pin1Retention
 import fi.refineid.android.docsign.CoreDocuments
 import fi.refineid.android.nfc.NfcReaderController
 import fi.refineid.android.prime.PrimedCanStore
+import fi.refineid.android.rapp.RappCardRead
+import fi.refineid.android.rapp.RappCardRoute
+import fi.refineid.android.rapp.RappCertificate
+import fi.refineid.android.rapp.RappOfferedCard
 import fi.refineid.android.settings.TimestampAuthorityStore
 import fi.refineid.android.usb.CardPresence
 import fi.refineid.android.usb.ReaderCardPresenceWatch
@@ -21,6 +26,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.selects.select
+import uniffi.refineid_rapp.RappSigningAvailability
 import java.io.File
 
 class RefineIdApplication : Application() {
@@ -199,6 +205,7 @@ class RefineIdApplication : Application() {
                 scope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Default),
                 vault = rappVault,
                 catalog = rappPairCatalog,
+                suggestUpdate = { Toast.makeText(this, R.string.remote_check_updates, Toast.LENGTH_LONG).show() },
             )
         val readerCardPresence = ReaderCardPresenceWatch()
         readerController.addStateListener { snapshot ->
@@ -288,7 +295,14 @@ class RefineIdApplication : Application() {
                     }
                 }
             },
-            offeredCard = { offeredRappCard(primedStore) },
+            offeredCard = { includeSigning -> offeredRappCard(primedStore, includeSigning) },
+            cardRoute = {
+                if (readerController.snapshot.cardPresence == CardPresence.PRESENT) {
+                    RappCardRoute.Usb(readerController.authenticationSessionGeneration, readerController.isCardReady)
+                } else {
+                    RappCardRoute.Nfc(primedStore?.registrationGeneration ?: 0L)
+                }
+            },
             cardReader = {
                 fi.refineid.android.rapp.RappCardReport
                     .readerOf(readerController.snapshot)
@@ -308,6 +322,7 @@ class RefineIdApplication : Application() {
                 }
             },
             isCardReady = ::isAnyCardReady,
+            beginRemoteTap = nfcReaderController::beginRemoteTap,
             awaitCardReady = {
                 if (readerController.snapshot.cardPresence == CardPresence.PRESENT) {
                     readerController.awaitCardReady()
@@ -352,33 +367,43 @@ class RefineIdApplication : Application() {
      * named by its authentication certificate. A reader that does not hand
      * the certificate over in time reports no card.
      */
-    private suspend fun offeredRappCard(primedStore: PrimedCanStore?): fi.refineid.android.rapp.RappOfferedCard {
-        val certificate =
-            when {
-                readerController.isCardReady -> {
-                    fi.refineid.android.rapp.RappCardRead
-                        .authenticationCertificate(readerController)
-                }
-
-                nfcReaderController.isCardReady -> {
-                    nfcReaderController.currentAuthenticationCertificateDer
-                        ?.let(fi.refineid.android.rapp.RappCertificate::fromDer)
-                }
-
-                primedStore?.isPrimed() == true -> {
-                    primedStore.readAuthCertificateDer()?.let(fi.refineid.android.rapp.RappCertificate::fromDer)
-                }
-
-                else -> {
-                    null
+    private suspend fun offeredRappCard(
+        primedStore: PrimedCanStore?,
+        includeSigning: Boolean,
+    ): RappOfferedCard {
+        if (readerController.snapshot.cardPresence == CardPresence.PRESENT) {
+            if (!readerController.isCardReady) return RappOfferedCard.Absent
+            val generation = readerController.authenticationSessionGeneration
+            val certificate = RappCardRead.authenticationCertificate(readerController) ?: return RappOfferedCard.Absent
+            val evidence = if (includeSigning) readerController.signingEvidence() else null
+            if (!readerController.isCardReady || generation != readerController.authenticationSessionGeneration) {
+                return RappOfferedCard.Absent
+            }
+            return RappOfferedCard.Present(
+                certificate,
+                evidence?.availability ?: RappSigningAvailability.UNAVAILABLE,
+                evidence?.qualified?.let(RappCertificate::fromDer),
+            )
+        }
+        val der =
+            if (nfcReaderController.isCardReady) {
+                nfcReaderController.currentAuthenticationCertificateDer
+            } else {
+                primedStore?.takeIf { it.isPrimed() }?.readAuthCertificateDer()
+            } ?: return RappOfferedCard.Absent
+        val certificate = RappCertificate.fromDer(der) ?: return RappOfferedCard.Absent
+        if (includeSigning && primedStore != null) {
+            synchronized(primedStore) {
+                if (der.contentEquals(primedStore.readAuthCertificateDer())) {
+                    return RappOfferedCard.Present(
+                        certificate,
+                        primedStore.signingAvailability,
+                        primedStore.readQualifiedCertificateDer()?.let(RappCertificate::fromDer),
+                    )
                 }
             }
-        return if (certificate != null) {
-            fi.refineid.android.rapp.RappOfferedCard
-                .Present(certificate)
-        } else {
-            fi.refineid.android.rapp.RappOfferedCard.Absent
         }
+        return RappOfferedCard.Present(certificate, RappSigningAvailability.UNAVAILABLE)
     }
 
     private companion object {

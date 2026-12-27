@@ -47,11 +47,15 @@ import fi.refineid.android.core.attemptsLeft
 import fi.refineid.android.core.organizationPin1Refused
 import fi.refineid.android.core.primedAuthenticationCertificate
 import fi.refineid.android.core.primedQualifiedCertificate
+import fi.refineid.android.core.readOnOwnerThread
 import fi.refineid.android.diagnostics.AppTrace
 import fi.refineid.android.prime.PrimedCanStore
+import fi.refineid.android.prime.needsRegistration
+import fi.refineid.android.rapp.RappSigningEvidence
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withTimeoutOrNull
+import uniffi.refineid_rapp.RappSigningAvailability
 import java.io.IOException
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
@@ -85,17 +89,16 @@ internal class NfcReaderController(
     private var primedCardStored = primedCanStore.isPrimed()
 
     @Volatile
-    private var rememberedHolderName: String? =
+    private var rememberedDetails: PersonCardDetails? =
         if (primedCardStored) {
-            primedCanStore.readAuthCertificateDer()?.let(CertificateHolderName::lineFromDer)
-                ?: primedCanStore.readHolderName()
+            primedCanStore.readAuthCertificateDer()?.let(PersonCardDetails::fromDer)
+                ?: primedCanStore.readHolderName()?.let(PersonCardDetails::fromHolderName)
         } else {
             null
         }
 
     @Volatile
-    private var rememberedDetails: PersonCardDetails? =
-        rememberedHolderName?.let { PersonCardDetails.fromHolderName(it) }
+    private var rememberedHolderName: String? = rememberedDetails?.holderName
 
     @Volatile
     private var latestSnapshot =
@@ -103,6 +106,7 @@ internal class NfcReaderController(
             isPrimed = primedCardStored,
             holderName = rememberedHolderName,
             cardDetails = rememberedDetails,
+            registrationGeneration = primedCanStore.registrationGeneration,
         )
 
     @Volatile
@@ -151,6 +155,8 @@ internal class NfcReaderController(
 
     /** Remote or local operations currently waiting on the card. */
     private val activeWaits = AtomicInteger(0)
+    private val tapPrompts = NfcTapPrompts()
+    private var remoteTapEnteredPin = false
 
     @Volatile
     private var currentAuthCertDer: ByteArray? = null
@@ -200,15 +206,7 @@ internal class NfcReaderController(
                     awaitCardReady()
                 }
             },
-            onCardLost = { generation ->
-                val sessionWasActive = activeSession != null
-                closeActiveSession()
-                publishAsync(
-                    generation,
-                    NfcReaderStatus.WAITING_FOR_CARD,
-                    awaitingCard = sessionWasActive,
-                )
-            },
+            onCardLost = { generation -> cardLeftField(generation, promptLocally = true) },
         )
 
     internal val qualifiedCardService: QualifiedCardService =
@@ -221,6 +219,8 @@ internal class NfcReaderController(
             currentGeneration = { probeGeneration },
             activeSession = { activeSession },
             onCertificatePaceRejected = CanSessionStore::drop,
+            // The signing request owns its tap prompt.
+            onCertificateCardLost = { generation -> cardLeftField(generation, promptLocally = false) },
         )
 
     internal val cardManagementService: CardManagementService =
@@ -232,6 +232,7 @@ internal class NfcReaderController(
                     latestSnapshot.status == NfcReaderStatus.ACTIVATION_REQUIRED
             },
             currentGeneration = { probeGeneration },
+            onPin2Updated = ::refreshSigningAfterPin2Update,
             activeSession = { activeSession },
         )
 
@@ -433,7 +434,7 @@ internal class NfcReaderController(
             }
             if (!ensureIsoDepConnected(isoDep)) {
                 // The card left before the PIN reached it: the PIN waits for its next tap.
-                typedOrganizationPin1.hold(pin1)
+                typedOrganizationPin1.holdIfCurrent(pin1) { generation == probeGeneration }
                 AppTrace.nfcSessionOpenFailed()
                 publishAsync(generation, NfcReaderStatus.WAITING_FOR_CARD, awaitingCard = true)
                 return
@@ -441,6 +442,11 @@ internal class NfcReaderController(
             val candidate = pin1.copyBytes()
             try {
                 val exchange = NfcNativeBlockExchange(IsoDepCardChannel(isoDep))
+                // Connecting can outlive the wait. Do not start a PIN operation after cancellation.
+                if (generation != probeGeneration) {
+                    pin1.close()
+                    return
+                }
                 when (val opened = NativeOrganizationCard.open(pin1, exchange)) {
                     is NativeOrganizationOpenResult.Opened -> {
                         handleOrganizationOpened(generation, opened, candidate, isoDep)
@@ -511,6 +517,13 @@ internal class NfcReaderController(
                 authenticationCertificate = identity.certificate,
                 qualifiedCertificate = opened.qualifiedCertificate,
             )
+        activeSession?.let { card ->
+            val health = card.probeCredentialHealth(readPinLengths = false)
+            primedCanStore.writeAuthCertificateDer(
+                certDer,
+                RappSigningEvidence.read(health, card::readQualifiedCertificate),
+            )
+        }
         feedback.onCardSuccess()
         publishAsync(
             generation,
@@ -713,6 +726,7 @@ internal class NfcReaderController(
         pin1: Pin1Submission? = null,
     ) {
         checkMainThread()
+        if (pin1 != null) remoteTapEnteredPin = true
         if (can == null && pin1 != null && recognizedKind == NfcCardKind.ORGANIZATION && !isCardReady) {
             connectOrganization(pin1)
             return
@@ -769,7 +783,7 @@ internal class NfcReaderController(
                 val canBytes = inMemoryCanBytes ?: CanSessionStore.canBytes() ?: primedCanStore.read()
                 if (canBytes == null) {
                     isOpeningSession.set(false)
-                    pin1?.let(typedOrganizationPin1::hold)
+                    pin1?.let { typedOrganizationPin1.holdIfCurrent(it) { generation == probeGeneration } }
                     // A card with no access number, or one not read yet, says
                     // what it needs when it answers; a PIN 1 typed for it
                     // opens an organization card.
@@ -1060,10 +1074,8 @@ internal class NfcReaderController(
         recognizedKind = NfcCardKind.PERSONAL
         typedOrganizationPin1.drop()
         val (cardDetails, holderName) = extractCardDetails(opened)
-        if (holderName != null) {
-            rememberedHolderName = holderName
-            rememberedDetails = cardDetails
-        }
+        rememberedHolderName = holderName
+        rememberedDetails = cardDetails
         val certDer = opened.certificate.copyDer()
         val previous = currentAuthCertDer ?: primedCanStore.readAuthCertificateDer()
         if (previous != null && !previous.contentEquals(certDer)) {
@@ -1074,17 +1086,17 @@ internal class NfcReaderController(
                 .clear()
         }
         currentAuthCertDer = certDer.copyOf()
-        if (mintOnSuccess && opened.preflight.referenceScheme != NativePinReferenceScheme.ORGANIZATIONAL) {
+        val registering =
+            mintOnSuccess &&
+                opened.preflight.referenceScheme != NativePinReferenceScheme.ORGANIZATIONAL &&
+                needsRegistration(primedCanStore.hasAccessNumber(), primedCanStore.readAuthCertificateDer(), certDer)
+        if (registering) {
             primedCanStore.write(canBytes.copyOf())
             primedCanStore.writeHolderName(holderName)
-            primedCanStore.writeAuthCertificateDer(certDer)
             primedCardStored = true
             AppTrace.nfcPrimedMinted()
         } else if (primedCardStored) {
-            if (holderName != null) {
-                primedCanStore.writeHolderName(holderName)
-            }
-            primedCanStore.writeAuthCertificateDer(certDer)
+            primedCanStore.writeHolderName(holderName)
         }
         pin1?.close()
         val session =
@@ -1095,13 +1107,13 @@ internal class NfcReaderController(
                 heldSession = true,
             )
         activeSession = session
-        val pin2ChangeRequired =
-            if (opened.preflight.referenceScheme == NativePinReferenceScheme.ESTONIAN) {
-                val health = session.probeCredentialHealth(readPinLengths = false)
-                (health as? CardManagementResult.Success)?.value?.pin2RequiresChangeBeforeSigning == true
-            } else {
-                false
-            }
+        val signing =
+            RappSigningEvidence.read(
+                session.probeCredentialHealth(readPinLengths = false),
+                session::readSetupCertificate,
+            )
+        if (primedCardStored) primedCanStore.writeAuthCertificateDer(certDer, signing)
+        val pin2ChangeRequired = signing.availability == RappSigningAvailability.PIN2_CHANGE_REQUIRED
         feedback.onCardSuccess()
         publishAsync(
             generation,
@@ -1167,7 +1179,7 @@ internal class NfcReaderController(
         if (organizationCard) {
             // The card named itself an organization card: the PIN 1 typed
             // with the access number opens it.
-            pin1?.let(typedOrganizationPin1::hold)
+            pin1?.let { typedOrganizationPin1.holdIfCurrent(it) { generation == probeGeneration } }
         } else {
             pin1?.close()
         }
@@ -1319,6 +1331,22 @@ internal class NfcReaderController(
         return Pair(cardDetails, holderName)
     }
 
+    /** On the NFC worker, retire the lost session before delivering the failed read.
+     * The registered identity can still answer a later tap. */
+    private fun cardLeftField(
+        generation: Int,
+        promptLocally: Boolean,
+    ) {
+        if (generation != probeGeneration) return
+        val sessionWasActive = activeSession != null
+        closeActiveSession()
+        publishAsync(
+            generation,
+            NfcReaderStatus.WAITING_FOR_CARD,
+            awaitingCard = promptLocally && sessionWasActive,
+        )
+    }
+
     private fun closeActiveSession() {
         currentAuthCertDer = null
         activeSession?.close()
@@ -1366,6 +1394,40 @@ internal class NfcReaderController(
     internal val sessionGeneration: Int
         get() = probeGeneration
 
+    // A successful unblock may leave the first-use flag unchanged. Only a
+    // fresh positive read can restore a withdrawn signing offer.
+    private fun refreshSigningAfterPin2Update(generation: Int) {
+        val auth = currentAuthenticationCertificateDer ?: return
+        val registration = primedCanStore.registrationGeneration
+
+        fun current() =
+            generation == probeGeneration &&
+                registration == primedCanStore.registrationGeneration &&
+                auth.contentEquals(currentAuthCertDer)
+        readOnOwnerThread(
+            probeExecutor,
+            mainHandler,
+            ::current,
+            { activeSession },
+            {},
+            { evidence: RappSigningEvidence? ->
+                if (evidence != null && !evidence.interrupted) {
+                    synchronized(primedCanStore) {
+                        if (!current() || !auth.contentEquals(primedCanStore.readAuthCertificateDer())) {
+                            return@readOnOwnerThread
+                        }
+                        primedCanStore.writeAuthCertificateDer(auth, evidence)
+                    }
+                    publish(latestSnapshot)
+                }
+            },
+        ) { card ->
+            card?.let {
+                RappSigningEvidence.read(it.probeCredentialHealth(readPinLengths = false), it::readQualifiedCertificate)
+            }
+        }
+    }
+
     /** Update whether the current EstEID 2025 NFC card still requires changing its initial PIN 2. */
     fun setPin2RequiresChangeBeforeSigning(
         required: Boolean,
@@ -1412,6 +1474,24 @@ internal class NfcReaderController(
                 cardDetails = latestSnapshot.cardDetails,
             ),
         )
+    }
+
+    /** The phone request shows its own prompt until the wait ends. */
+    fun beginRemoteTap(): (() -> Unit)? {
+        checkMainThread()
+        val release = tapPrompts.beginRemote(latestSnapshot.awaitingCard) ?: return null
+        remoteTapEnteredPin = false
+        return {
+            checkMainThread()
+            // Invalidate queued organization-card work before disposing of a pending PIN.
+            if (remoteTapEnteredPin && !isCardReady) cancelAuthenticationPreparation()
+            // An NFC open may finish after cancellation. Drain its posted state first.
+            try {
+                probeExecutor.execute { mainHandler.post { release() } }
+            } catch (_: RejectedExecutionException) {
+                release()
+            }
+        }
     }
 
     fun cancelAwaitingCard() {
@@ -1464,10 +1544,12 @@ internal class NfcReaderController(
         val kind = recognizedKind
         latestSnapshot =
             snapshot.copy(
+                awaitingCard = tapPrompts.showLocal(snapshot.awaitingCard),
                 // A kept organization card opens a citizen card with nothing.
                 isPrimed = primedCardStored && (kind != NfcCardKind.PERSONAL || !primedOrganizationOnly()),
                 holderName = holder,
                 cardDetails = details,
+                registrationGeneration = primedCanStore.registrationGeneration,
                 cardKind = kind,
                 pin1AttemptsLeft = organizationPin1Attempts,
                 pin1Answer = organizationPin1Answer,

@@ -36,9 +36,12 @@ import fi.refineid.android.core.QueuedQualifiedCardService
 import fi.refineid.android.core.WebEidCommandGuard
 import fi.refineid.android.core.readOnOwnerThread
 import fi.refineid.android.diagnostics.AppTrace
+import fi.refineid.android.rapp.RappCardRead
+import fi.refineid.android.rapp.RappSigningEvidence
 import fi.refineid.android.usb.ccid.CcidSessionOpenResult
 import fi.refineid.android.usb.ccid.CcidUsbSession
 import fi.refineid.android.usb.ccid.CcidUsbSessionOpener
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withTimeoutOrNull
 import java.util.concurrent.CompletableFuture
@@ -99,7 +102,10 @@ internal data class UsbReaderSnapshot(
     val cardDetails: PersonCardDetails? = null,
     val pin2RequiresChangeBeforeSigning: Boolean = false,
     val availableReaders: List<UsbReaderInfo> = emptyList(),
-)
+) {
+    val confirmedEmpty: Boolean
+        get() = status == ReaderConnectionStatus.READY && cardPresence == CardPresence.NOT_PRESENT
+}
 
 @Suppress("TooManyFunctions")
 internal class UsbReaderController(
@@ -142,7 +148,7 @@ internal class UsbReaderController(
                         return@Runnable
                     }
                     if (latestSnapshot.cardPresence != CardPresence.PRESENT) {
-                        beginSessionOpen(device, probeGeneration)
+                        beginSessionOpen(device, probeGeneration, backgroundPoll = latestSnapshot.confirmedEmpty)
                     } else if (activeSession?.hasInterruptEndpoint != true) {
                         checkCardPresence(device, probeGeneration)
                     }
@@ -185,6 +191,7 @@ internal class UsbReaderController(
             isCurrentGeneration = { generation ->
                 isStarted && generation == probeGeneration
             },
+            onPin2Updated = { if (isCardReady) publish(latestSnapshot) },
             activeSession = { activeSession },
         )
 
@@ -628,7 +635,7 @@ internal class UsbReaderController(
                             status = ReaderConnectionStatus.READY,
                             cardPresence = CardPresence.PRESENT,
                             holderName = effectiveHolder,
-                            cardDetails = cardDetails ?: previousCardDetails,
+                            cardDetails = cardDetails,
                             pin2RequiresChangeBeforeSigning = pin2ChangeRequired,
                         )
                     }
@@ -675,6 +682,21 @@ internal class UsbReaderController(
         }, { activeSession }, NativeAuthenticationCertificate::close, onResult) {
             it?.copyAuthenticationCertificate()
         }
+    }
+
+    /** The health and qualified leaf belong to one uninterrupted insertion. */
+    internal suspend fun signingEvidence(): RappSigningEvidence {
+        val generation = probeGeneration
+        val result = CompletableDeferred<RappSigningEvidence?>()
+        readOnOwnerThread(ioExecutor, mainHandler, {
+            servesReads(generation)
+        }, { activeSession }, {}, { value: RappSigningEvidence? -> result.complete(value) }) { session ->
+            session?.let {
+                val health = it.probeCredentialHealth(readPinLengths = false)
+                RappSigningEvidence.read(health, it::readQualifiedCertificate)
+            }
+        }
+        return withTimeoutOrNull(RappCardRead.TIMEOUT_MS) { result.await() } ?: RappSigningEvidence.unavailable()
     }
 
     override fun requestPin1AttemptsLeft(onResult: (Int?) -> Unit) {
@@ -807,14 +829,15 @@ internal class UsbReaderController(
     private fun beginSessionOpen(
         device: UsbDevice,
         generation: Int,
+        backgroundPoll: Boolean = false,
     ) {
         mainHandler.removeCallbacks(cardPresencePollRunnable)
         AppTrace.usbSessionOpenStarted()
-        publish(
-            UsbReaderSnapshot(
-                status = ReaderConnectionStatus.CHECKING,
-            ),
-        )
+        // An empty-slot poll does not interrupt an NFC visit. Publish the result
+        // as soon as the reader reports an insertion or a failure.
+        if (!backgroundPoll) {
+            publish(UsbReaderSnapshot(status = ReaderConnectionStatus.CHECKING))
+        }
         ioExecutor.execute {
             closeActiveSession()
             val result = ccidSessionOpener.open(device)
@@ -937,12 +960,7 @@ internal class UsbReaderController(
             if (session == null) {
                 mainHandler.post {
                     if (isStarted && generation == probeGeneration && selectedDevice?.deviceId == device.deviceId) {
-                        publish(
-                            UsbReaderSnapshot(
-                                status = ReaderConnectionStatus.READY,
-                                cardPresence = CardPresence.NOT_PRESENT,
-                            ),
-                        )
+                        publishRemoval()
                     }
                 }
                 return@execute
@@ -952,12 +970,7 @@ internal class UsbReaderController(
                 closeActiveSession()
                 mainHandler.post {
                     if (isStarted && generation == probeGeneration && selectedDevice?.deviceId == device.deviceId) {
-                        publish(
-                            UsbReaderSnapshot(
-                                status = ReaderConnectionStatus.READY,
-                                cardPresence = CardPresence.NOT_PRESENT,
-                            ),
-                        )
+                        publishRemoval()
                     }
                 }
             } else if (session.hasInterruptEndpoint != true) {
@@ -995,14 +1008,15 @@ internal class UsbReaderController(
                 }
                 AppTrace.usbCardRemoved()
                 closeActiveSessionAsync()
-                publish(
-                    UsbReaderSnapshot(
-                        status = ReaderConnectionStatus.READY,
-                        cardPresence = CardPresence.NOT_PRESENT,
-                    ),
-                )
+                publishRemoval()
             }
         }
+    }
+
+    private fun publishRemoval() {
+        // Expire queued work before a poll can reopen even the same card.
+        probeGeneration += 1
+        publish(UsbReaderSnapshot(status = ReaderConnectionStatus.READY, cardPresence = CardPresence.NOT_PRESENT))
     }
 
     private fun closeActiveSessionAsync() {

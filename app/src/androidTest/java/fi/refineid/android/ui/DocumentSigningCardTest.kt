@@ -3,6 +3,7 @@
 
 package fi.refineid.android.ui
 
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
@@ -111,6 +112,43 @@ internal class DocumentSigningCardTest {
     }
 
     @Test
+    fun losingTheSelectedCardClearsBothFieldsBeforeAnotherSubmission() {
+        val available = mutableStateOf(true)
+        composeRule.setContent {
+            RefineIdTheme {
+                DocumentSigningCard(
+                    hasDocument = true,
+                    canRequired = true,
+                    canSign = available.value,
+                    status = DocumentSigningStatus.IDLE,
+                    onChooseDocuments = {},
+                    onAddDocument = {},
+                    onSign = { _, _, _ -> error("no submission expected") },
+                )
+            }
+        }
+        val can = composeRule.onNodeWithTag(UiAutomationIds.DOCUMENT_CAN_FIELD)
+        val pin = composeRule.onNodeWithTag(UiAutomationIds.PIN2_FIELD)
+        val sign = composeRule.onNodeWithTag(UiAutomationIds.DOCUMENT_SIGN_ACTION)
+        can.performTextInput(SYNTHETIC_CAN)
+        pin.performTextInput(SYNTHETIC_PIN2)
+        sign.assertIsEnabled()
+        available.value = false
+        sign.assertIsNotEnabled()
+        available.value = true
+        sign.assertIsNotEnabled()
+        pin.performTextInput(SYNTHETIC_PIN2)
+        sign.assertIsNotEnabled()
+        can.performTextInput(SYNTHETIC_CAN)
+        sign.assertIsEnabled()
+        available.value = false
+        sign.assertIsNotEnabled()
+        available.value = true
+        can.performTextInput(SYNTHETIC_CAN)
+        sign.assertIsNotEnabled()
+    }
+
+    @Test
     fun securePin2SubmitsOnceAndClearsImmediately() {
         var submissionCount = NO_ACTIONS
         var submittedBytes: ByteArray? = null
@@ -151,7 +189,7 @@ internal class DocumentSigningCardTest {
     }
 
     @Test
-    fun unavailableCardKeepsSignDisabledWithCompleteCredentials() {
+    fun unavailableCardRefusesCredentialEntryAndSubmission() {
         var submissionCount = NO_ACTIONS
         show(
             hasDocument = true,
@@ -166,7 +204,7 @@ internal class DocumentSigningCardTest {
         val signAction = composeRule.onNodeWithTag(UiAutomationIds.DOCUMENT_SIGN_ACTION)
         val containerAction = composeRule.onNodeWithTag(UiAutomationIds.DOCUMENT_FORMAT_CONTAINER)
 
-        pinField.performTextInput(SYNTHETIC_PIN2)
+        pinField.assertIsNotEnabled()
         signAction.assertIsNotEnabled()
         containerAction.assertIsNotEnabled()
         composeRule

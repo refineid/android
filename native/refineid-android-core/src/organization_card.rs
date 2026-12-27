@@ -613,6 +613,7 @@ pub(crate) fn organization_credential_health<T: CardTransport>(
     let puk_status =
         counter_from_mse(transport, &card_access, OrganizationCredential::Puk).map_err(answer)?;
     Ok(CredentialHealthAnswer {
+        pin2_change_unknown: false,
         report: CredentialHealthReport {
             pin1_status,
             pin2_status,

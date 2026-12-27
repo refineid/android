@@ -96,10 +96,11 @@ internal fun DocumentSigningCard(
     onAddDocument: () -> Unit,
     onSign: (SignatureFormat, Pin2Submission, CanSubmission?) -> Unit,
 ) {
-    val canState = remember { TextFieldState() }
-    val pinState = remember { TextFieldState() }
-    DisposableEffect(pinState) {
+    val canState = remember(canSign) { TextFieldState() }
+    val pinState = remember(canSign) { TextFieldState() }
+    DisposableEffect(canState, pinState) {
         onDispose {
+            canState.clearText()
             pinState.clearText()
         }
     }
@@ -112,7 +113,7 @@ internal fun DocumentSigningCard(
     val canReady = !canRequired || canEntryReady(canState.text)
     val pinReady = Pin2Submission.isComplete(pinState.text)
     val submit = { targetFormat: SignatureFormat ->
-        if (canReady && pinReady) {
+        if (canSign && !isWorking && canReady && pinReady) {
             fi.refineid.android.core.CanSessionStore
                 .remember(canState.text)
             val can = canEntrySubmission(canState.text)
@@ -194,7 +195,7 @@ internal fun DocumentSigningCard(
                         state = canState,
                         testTag = UiAutomationIds.DOCUMENT_CAN_FIELD,
                         modifier = Modifier.fillMaxWidth(),
-                        enabled = !isWorking,
+                        enabled = canSign && !isWorking,
                         imeAction = ImeAction.Next,
                     )
                 }
@@ -202,7 +203,7 @@ internal fun DocumentSigningCard(
                     state = pinState,
                     testTag = UiAutomationIds.PIN2_FIELD,
                     modifier = Modifier.fillMaxWidth(),
-                    enabled = !isWorking,
+                    enabled = canSign && !isWorking,
                     label = stringResource(R.string.pin2),
                     inputTransformation = Pin2InputTransformation,
                     imeAction = ImeAction.Done,

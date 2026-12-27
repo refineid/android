@@ -18,6 +18,7 @@ import uniffi.refineid_rapp.RappOperationBridge
 import uniffi.refineid_rapp.RappPairRecord
 import uniffi.refineid_rapp.RappSessionBridge
 import uniffi.refineid_rapp.RappSignatureAlgorithm
+import uniffi.refineid_rapp.RappSigningAvailability
 import uniffi.refineid_rapp.rappRandomByteCounts
 import java.security.MessageDigest
 import java.security.SecureRandom
@@ -141,7 +142,10 @@ class RappPeerWithdrawalTest {
             assertSame(RappPairState.Active, stored.pairing().state)
         }
         val (nextRequester, nextCustodian) = establish(pairing)
-        val status = send { nextCustodian.reportCardStatus(null, RappCardReader.ABSENT) }.deliverTo(nextRequester)
+        val status =
+            send {
+                nextCustodian.reportCardStatus(null, RappCardReader.ABSENT, RappSigningAvailability.UNAVAILABLE)
+            }.deliverTo(nextRequester)
         assertTrue(status is RappBridgeOutcome.CardStatus)
     }
 }

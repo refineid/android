@@ -19,6 +19,7 @@ import uniffi.refineid_rapp.RappOperationDescriptor
 import uniffi.refineid_rapp.RappOperationKind
 import uniffi.refineid_rapp.RappRequesterSessionEnd
 import uniffi.refineid_rapp.RappSignatureAlgorithm
+import uniffi.refineid_rapp.RappSigningAvailability
 import java.security.MessageDigest
 import java.security.SecureRandom
 
@@ -68,6 +69,12 @@ class RappBridgeOutcomeTest {
         cardPresent = cardPresent,
         certificateFingerprint = certificateFingerprint,
         cardReader = cardReader,
+        signing =
+            when (cardPresent) {
+                true -> RappSigningAvailability.AVAILABLE
+                false -> RappSigningAvailability.UNAVAILABLE
+                null -> null
+            },
         closeSessionAfterSend = closeSessionAfterSend,
         awaitsCloseEcho = awaitsCloseEcho,
         closeReason = closeReason,

@@ -86,11 +86,23 @@ immediate field clearing, disabled working state, and terse status text. A
 separate device test verifies bounded PDF input ownership and zeroization. No
 automated test enters PIN2 into the real card service.
 
-The signing session survives the transient card-readiness loss that a
-foreground USB refresh causes on activity return: the session, its scope,
-and the picker registrations live for the whole signing visit, signing is
-refused visibly while unavailable, and the visit latches its card transport
-so USB signing is never silently rerouted. Compose tests drive a nonempty
+The identity screen shows one row when the inserted card and saved NFC
+registration have the same authentication certificate. It reuses the
+fingerprint of the certificate already read. Matching names alone leave
+two rows. An inserted card takes priority for new requests. A detached
+reader or a confirmed empty slot allows NFC when the phone supports it.
+
+To check a lost NFC session, leave the USB reader empty, tap the saved
+personal card and take it away once the name appears. Choose a test PDF
+on a paired computer. The phone must keep the tap prompt visible. Cancel
+it and check that the computer stops promptly without producing a file.
+Leave all credential fields empty.
+
+A local signing visit stays with its original USB insertion or NFC
+registration. If that selection becomes unavailable, the form clears its
+credential fields and disables submission. Switching cards requires a
+new visit. Document selection and picker callbacks survive a temporary
+readiness check. Compose tests drive a nonempty
 picker result across READY to CHECKING to READY in both callback orderings
 and cover adding, cancellation, and save-result delivery. With a live card
 and reader present, run the real picker round trip separately:

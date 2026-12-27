@@ -96,7 +96,7 @@ transport.
   their PIN on the phone, and entering it is the holder's consent; every PIN
   prompt on screen reports `consent_shown`. There is no other consent view
   (section 8.2 item 3). The prompt names the paired computer.
-- For Web eID (RAPP v26.12.25 section 9.2) the unlocked phone also shows
+- For Web eID (RAPP v26.12.27 section 9.2) the unlocked phone also shows
   the complete HTTPS origin reported by the computer. The Core engine
   checks the digest against the origin and nonce hash. The phone matches
   the selected certificate again on the live card before sending PIN 1.
@@ -215,7 +215,7 @@ through JNA, so `jna` with the `aar` artifact type is a dependency.
 The Android native crates use the pinned Core submodule. Run
 `git submodule update --init core` in a new checkout. Regenerate the
 RAPP bindings after changing the pin. The phone and requester must
-both speak RAPP v26.12.25 for this Web eID flow.
+both speak RAPP v26.12.27 for this Web eID flow.
 
 ## Measured so far
 
@@ -251,3 +251,38 @@ both speak RAPP v26.12.25 for this Web eID flow.
   ECDSA P-384 hardware signature. Safari verified the signature and completed
   login.
 
+## Signing availability
+
+RAPP v26.12.27 reports signing separately from the authentication leaf.
+The bridge preserves `on_demand` for a peer that checks the qualified
+certificate after document selection. This state grants no permission
+to sign. Android uses its existing verified leaf for an `available`
+offer and requires a separate selection on the same live session.
+The phone reports `pin2_change_required` only for confirmed first use.
+Without a usable PIN 2 and a current qualified certificate, it reports
+`unavailable`. The reader owns its insertion and NFC evidence belongs to
+the authentication certificate of the selected prime. No retry count goes
+to the requester. A signing restriction preserves PIN 1 login and document
+verification. Recheck the offer before a prompt and check the card again
+before sending a credential.
+
+A saved NFC identity remains available when the contact slot is empty.
+If the signing certificate read reports that the card has left the
+field, the NFC worker closes the stale session before delivering that
+result. A new tap must establish a working session with the selected
+card. Cancelling the tap ends both reader waits. An unanswered read
+expires after 20 seconds and ends the request. The late result is
+discarded. The certificate request itself uses no PIN.
+
+A pending local tap takes precedence over a remote request. Cancelling
+a remote tap also ends its pending organization-card setup. The reader
+checks the request generation again after connecting, before starting
+the card operation or holding input for a later tap. A delayed failure
+cannot restore a cancelled prompt or its input.
+
+## Version mismatch
+
+An incompatible RAPP offer never receives a code proof. Keep searching and
+suggest updating both devices if no compatible peer answered. A protocol
+violation that interrupts a user request suggests checking for updates.
+Background discovery, failed handshakes and network loss remain silent.

@@ -14,6 +14,39 @@ import java.util.concurrent.RejectedExecutionException
 
 class QueuedQualifiedCardServiceTest {
     @Test
+    fun withdrawingAfterSubmissionStopsTheQueuedPinAndWipesIt() {
+        val queue = ManualQueue()
+        val session = RecordingQualifiedSession()
+        val service =
+            QueuedQualifiedCardService(
+                worker = queue.worker,
+                postResult = queue.postResult,
+                isReady = { true },
+                currentGeneration = { INITIAL_GENERATION },
+                activeSession = { session },
+            )
+        var allowed = true
+        val pin = TrackedPin2.create()
+        val results = mutableListOf<QualifiedSignResult>()
+        syntheticCertificate().use { certificate ->
+            service.requestQualifiedDigestSignature(
+                algorithm = QualifiedSigningAlgorithm.ECDSA_P384_SHA384,
+                pin2 = pin.submission,
+                digest = ByteArray(QualifiedSigningAlgorithm.ECDSA_P384_SHA384.digestLength),
+                expectedCertificate = certificate,
+                stillAllowed = { allowed },
+                onResult = results::add,
+            )
+        }
+        allowed = false
+        queue.runWorker()
+        queue.runPosted()
+        assertTrue(session.recordedSignInputs.isEmpty())
+        pin.assertWipedAndClosed()
+        assertEquals(QualifiedSignFailure.CERTIFICATE_MISMATCH, (results.single() as QualifiedSignResult.Failure).kind)
+    }
+
+    @Test
     fun executesCertificatePreflightAndSigningOnWorkerWithDefensiveCopies() {
         val queue = ManualQueue()
         val session = RecordingQualifiedSession()
@@ -499,6 +532,44 @@ class QueuedQualifiedCardServiceTest {
             results[PACE_REJECTED_OUTCOME_INDEX],
         )
         (results.last() as NativeCertificateReadResult.Success).certificate.close()
+    }
+
+    @Test
+    fun lostCertificateReadRetiresOnlyTheCurrentSessionBeforeTheResult() {
+        val queue = ManualQueue()
+        val session = RecordingQualifiedSession()
+        var generation = INITIAL_GENERATION
+        val events = mutableListOf<String>()
+        val service =
+            QueuedQualifiedCardService(
+                worker = queue.worker,
+                postResult = queue.postResult,
+                isReady = { true },
+                currentGeneration = { generation },
+                activeSession = { session },
+                onCertificateCardLost = { events += "lost" },
+            )
+
+        fun request(failure: NativeCertificateReadFailure) {
+            session.nextCertificateOutcome = NativeCertificateReadResult.Failure(failure)
+            service.requestQualifiedCertificate { events += "answer" }
+        }
+        val losses = listOf(NativeCertificateReadFailure.CARD_UNAVAILABLE, NativeCertificateReadFailure.TRANSPORT_ERROR)
+        for (failure in losses) {
+            request(failure)
+            queue.runWorker()
+            assertEquals(listOf("lost"), events)
+            queue.runPosted()
+            assertEquals(listOf("lost", "answer"), events)
+            events.clear()
+        }
+        request(NativeCertificateReadFailure.INVALID_CERTIFICATE)
+        queue.drainAll()
+        request(NativeCertificateReadFailure.TRANSPORT_ERROR)
+        generation++
+        queue.drainAll()
+        assertEquals(listOf("answer", "answer"), events)
+        assertTrue(session.recordedSignInputs.isEmpty())
     }
 
     private class ManualQueue {

@@ -15,7 +15,7 @@ class IdentityRowActionTest {
                 hasHolder = true,
                 usbCanRequested = true,
                 hasNfc = true,
-                usbReaderPresent = true,
+                preferUsb = true,
                 activationRequired = true,
             ),
         )
@@ -29,7 +29,7 @@ class IdentityRowActionTest {
                 hasHolder = true,
                 usbCanRequested = true,
                 hasNfc = true,
-                usbReaderPresent = true,
+                preferUsb = true,
             ),
         )
     }
@@ -42,7 +42,7 @@ class IdentityRowActionTest {
                 hasHolder = false,
                 usbCanRequested = true,
                 hasNfc = true,
-                usbReaderPresent = true,
+                preferUsb = true,
             ),
         )
     }
@@ -55,20 +55,20 @@ class IdentityRowActionTest {
                 hasHolder = false,
                 usbCanRequested = false,
                 hasNfc = false,
-                usbReaderPresent = false,
+                preferUsb = false,
             ),
         )
     }
 
     @Test
-    fun identityRowOffersNothingWithReaderButNoCard() {
+    fun identityRowWaitsWhileReaderIsChecking() {
         assertEquals(
             IdentityRowAction.NOTHING,
             identityRowAction(
                 hasHolder = false,
                 usbCanRequested = false,
                 hasNfc = true,
-                usbReaderPresent = true,
+                preferUsb = true,
             ),
         )
     }
@@ -81,7 +81,7 @@ class IdentityRowActionTest {
                 hasHolder = false,
                 usbCanRequested = false,
                 hasNfc = true,
-                usbReaderPresent = false,
+                preferUsb = false,
             ),
         )
     }

@@ -22,6 +22,7 @@ import uniffi.refineid_rapp.RappPairRecord
 import uniffi.refineid_rapp.RappRequesterSessionEnd
 import uniffi.refineid_rapp.RappSessionBridge
 import uniffi.refineid_rapp.RappSignatureAlgorithm
+import uniffi.refineid_rapp.RappSigningAvailability
 import uniffi.refineid_rapp.RappTerminalReason
 import uniffi.refineid_rapp.rappRandomByteCounts
 import java.security.MessageDigest
@@ -135,6 +136,18 @@ class RappSessionFlowTest {
     }
 
     @Test
+    fun anIncompatibleBootstrapIsDifferentFromANetworkOrInputFailure() {
+        val reach = RappPairingSearch.Reach()
+        reach.record(RappPairingSearch.Attempt.NotOpened)
+        assertEquals(RappPairingSearch.Outcome.Unreachable, reach.noneTried())
+        reach.record(RappPairingSearch.Attempt.Refused)
+        assertEquals(RappPairingSearch.Outcome.NoneFound, reach.noneTried())
+        reach.record(RappPairingSearch.Attempt.VersionMismatch)
+        reach.record(RappPairingSearch.Attempt.NotOpened)
+        assertEquals(RappPairingSearch.Outcome.VersionMismatch, reach.noneTried())
+    }
+
+    @Test
     fun cardStatusNamesThePresentCardByItsCertificateFingerprint() {
         val der = RappTestCertificate.der
         assumeTrue("OpenSSL makes the synthetic certificate", der != null)
@@ -142,11 +155,43 @@ class RappSessionFlowTest {
         val (requester, custodian) = establish()
 
         val present =
-            send { custodian.reportCardStatus(certificate.toWire(), RappCardReader.ABSENT) }.deliverTo(requester)
+            send {
+                custodian.reportCardStatus(
+                    certificate.toWire(),
+                    RappCardReader.ABSENT,
+                    RappSigningAvailability.AVAILABLE,
+                )
+            }.deliverTo(requester)
         val status = (present as RappBridgeOutcome.CardStatus).status as RappCardStatus.Present
         assertEquals(RappCertificateFingerprint.of(certificate), status.fingerprint)
+        assertEquals(RappSigningAvailability.AVAILABLE, status.signing)
+        val deferred =
+            send {
+                custodian.reportCardStatus(
+                    certificate.toWire(),
+                    RappCardReader.ABSENT,
+                    RappSigningAvailability.ON_DEMAND,
+                )
+            }.deliverTo(requester)
+        val pending = (deferred as RappBridgeOutcome.CardStatus).status as RappCardStatus.Present
+        assertEquals(status.fingerprint, pending.fingerprint)
+        assertEquals(RappSigningAvailability.ON_DEMAND, pending.signing)
+        val restricted =
+            send {
+                custodian.reportCardStatus(
+                    certificate.toWire(),
+                    RappCardReader.ABSENT,
+                    RappSigningAvailability.PIN2_CHANGE_REQUIRED,
+                )
+            }.deliverTo(requester)
+        val changed = (restricted as RappBridgeOutcome.CardStatus).status as RappCardStatus.Present
+        assertEquals(status.fingerprint, changed.fingerprint)
+        assertEquals(RappSigningAvailability.PIN2_CHANGE_REQUIRED, changed.signing)
 
-        val absent = send { custodian.reportCardStatus(null, RappCardReader.ABSENT) }.deliverTo(requester)
+        val absent =
+            send {
+                custodian.reportCardStatus(null, RappCardReader.ABSENT, RappSigningAvailability.UNAVAILABLE)
+            }.deliverTo(requester)
         assertSame(RappCardStatus.Absent, (absent as RappBridgeOutcome.CardStatus).status)
     }
 
@@ -157,7 +202,7 @@ class RappSessionFlowTest {
         val certificate = checkNotNull(RappCertificate.fromDer(checkNotNull(der)))
         val inReader =
             RappCardReport(
-                RappOfferedCard.Present(certificate),
+                RappOfferedCard.Present(certificate, RappSigningAvailability.AVAILABLE),
                 RappCardReport.readerOf(UsbReaderSnapshot(ReaderConnectionStatus.READY, CardPresence.PRESENT)),
             )
         // Detaching the reader publishes the controller's empty snapshot and
@@ -183,7 +228,8 @@ class RappSessionFlowTest {
         assumeTrue("OpenSSL makes the synthetic certificate", der != null)
         val certificate = checkNotNull(RappCertificate.fromDer(checkNotNull(der)))
         val (requester, custodian) = establish()
-        val added = RappCardReport(RappOfferedCard.Present(certificate), RappCardReport.readerOf(UsbReaderSnapshot()))
+        val offered = RappOfferedCard.Present(certificate, RappSigningAvailability.AVAILABLE)
+        val added = RappCardReport(offered, RappCardReport.readerOf(UsbReaderSnapshot()))
 
         val status = report(custodian, added).deliverTo(requester) as RappBridgeOutcome.CardStatus
         assertEquals(
@@ -197,7 +243,7 @@ class RappSessionFlowTest {
     private fun report(
         custodian: RappOperationBridge,
         report: RappCardReport,
-    ): RappBridgeOutcome = send { custodian.reportCardStatus(report.certificateWire(), report.reader) }
+    ): RappBridgeOutcome = send { custodian.reportCardStatus(report.certificateWire(), report.reader, report.signing) }
 
     @Test
     fun aReadSkipsConsentAndAnswersWithTheCertificate() {

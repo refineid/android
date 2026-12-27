@@ -19,6 +19,7 @@ internal data class PersonCardDetails(
     val expiryDate: String? = null,
     val issuer: String? = null,
     val signatureAlgorithm: String? = null,
+    val authenticationIdentity: AuthenticationCardIdentity? = null,
 ) {
     companion object {
         fun fromDer(der: ByteArray): PersonCardDetails? =
@@ -78,6 +79,7 @@ internal data class PersonCardDetails(
                     expiryDate = expires,
                     issuer = cleanIssuer,
                     signatureAlgorithm = x509.sigAlgName,
+                    authenticationIdentity = AuthenticationCardIdentity.of(der),
                 )
             } catch (_: Exception) {
                 null

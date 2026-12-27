@@ -53,6 +53,26 @@ class TypedOrganizationPin1Test {
         assertNull(typed.take())
     }
 
+    @Test
+    fun aFailedConnectionCannotPutACancelledPinBackForTheNextTap() {
+        val queued = Pin1Submission.from(SYNTHETIC_PIN)
+        var current = true
+        val delayedFailure = { typed.holdIfCurrent(queued) { current } }
+        current = false
+        typed.drop()
+        delayedFailure()
+        assertThrows(IllegalStateException::class.java) { queued.copyBytes() }
+        assertNull(typed.take())
+    }
+
+    @Test
+    fun aFailedConnectionCanKeepThePinWithinItsOwnWait() {
+        typed.holdIfCurrent(Pin1Submission.from(SYNTHETIC_PIN)) { true }
+        val taken = checkNotNull(typed.take())
+        taken.close()
+        assertNull(typed.take())
+    }
+
     private companion object {
         /** Synthetic digit strings of the shortest PIN 1 length. */
         val SYNTHETIC_PIN = CharArray(PIN1_MINIMUM_LENGTH) { '0' }.concatToString()

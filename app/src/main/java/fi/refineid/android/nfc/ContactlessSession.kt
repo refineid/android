@@ -264,6 +264,17 @@ internal class ContactlessSession(
         )
     }
 
+    /** Reuse the setup channel only if the health probe left it open. */
+    fun readSetupCertificate(): NativeCertificateReadResult<NativeQualifiedCertificate> {
+        checkOwnerThread()
+        if (heldSession && tagReachable { isoDep.isConnected }) {
+            return NativeContactlessSession.readQualifiedCertificateOnSession(
+                exchange = NfcNativeBlockExchange(IsoDepCardChannel(isoDep)),
+            )
+        }
+        return readQualifiedCertificate()
+    }
+
     /**
      * Read EF.4332 under a fresh PACE handshake. The one-shot channel
      * needs no auth-context restore: the next operation opens its own.

@@ -52,6 +52,7 @@ internal class QueuedCardManagementService(
     private val isReady: () -> Boolean,
     private val currentGeneration: () -> Int,
     private val isCurrentGeneration: (Int) -> Boolean = { generation -> generation == currentGeneration() },
+    private val onPin2Updated: (Int) -> Unit = {},
     private val activeSession: () -> CardManagementSessionOps?,
 ) : CardManagementService {
     override fun probeCredentialHealth(onResult: (CardManagementResult<CredentialHealth>) -> Unit) =
@@ -83,6 +84,7 @@ internal class QueuedCardManagementService(
             newPin.fill(ZERO_BYTE)
         },
         onResult = onResult,
+        afterPin2Edit = onPin2Updated,
     ) { session ->
         session.changePin2(currentPin, newPin)
     }
@@ -111,6 +113,7 @@ internal class QueuedCardManagementService(
             newPin.fill(ZERO_BYTE)
         },
         onResult = onResult,
+        afterPin2Edit = onPin2Updated,
     ) { session ->
         session.unblockPin2(puk, newPin)
     }
@@ -135,6 +138,7 @@ internal class QueuedCardManagementService(
     private fun <T> enqueue(
         wipeSecrets: () -> Unit = {},
         onResult: (CardManagementResult<T>) -> Unit,
+        afterPin2Edit: ((Int) -> Unit)? = null,
         operation: (CardManagementSessionOps) -> CardManagementResult<T>,
     ) {
         var handedOff = false
@@ -161,6 +165,11 @@ internal class QueuedCardManagementService(
                         wipeSecrets()
                     }
                 postResult {
+                    if (afterPin2Edit != null && result is CardManagementResult.Success &&
+                        result.value is ManageOutcome.Succeeded && isCurrentGeneration(generation)
+                    ) {
+                        afterPin2Edit(generation)
+                    }
                     onResult(result)
                 }
             }
