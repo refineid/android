@@ -6,6 +6,7 @@
 package fi.refineid.android
 
 import android.app.Application
+import android.widget.Toast
 import fi.refineid.android.core.AuthenticationPinCache
 import fi.refineid.android.core.Pin1Retention
 import fi.refineid.android.docsign.CoreDocuments
@@ -204,6 +205,7 @@ class RefineIdApplication : Application() {
                 scope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Default),
                 vault = rappVault,
                 catalog = rappPairCatalog,
+                suggestUpdate = { Toast.makeText(this, R.string.remote_check_updates, Toast.LENGTH_LONG).show() },
             )
         val readerCardPresence = ReaderCardPresenceWatch()
         readerController.addStateListener { snapshot ->

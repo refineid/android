@@ -265,3 +265,10 @@ the authentication certificate of the selected prime. No retry count goes
 to the requester. A signing restriction preserves PIN 1 login and document
 verification. Recheck the offer before a prompt and check the card again
 before sending a credential.
+
+## Version mismatch
+
+An incompatible RAPP offer never receives a code proof. Keep searching and
+suggest updating both devices if no compatible peer answered. A protocol
+violation that interrupts a user request suggests checking for updates.
+Background discovery, failed handshakes and network loss remain silent.

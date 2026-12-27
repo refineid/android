@@ -53,6 +53,7 @@
     <string name="pairing_failed">Sidumine ebaõnnestus</string>
     <string name="pairing_code">Sidumiskood</string>
     <string name="pairing_code_not_accepted">Sidumiskoodi ei võetud vastu.</string>
+    <string name="remote_check_updates">Kontrolli RefineID uuendusi mõlemas seadmes.</string>
     <string name="pairing_version_mismatch">Uuenda RefineID-d mõlemas seadmes.</string>
     <string name="no_phone_in_pairing_mode">Sidumisrežiimis telefoni ei leitud.</string>
     <string name="phone_unreachable">Telefoniga ei saanud ühendust. Kontrolli, et telefon ja see seade oleksid samas võrgus.</string>

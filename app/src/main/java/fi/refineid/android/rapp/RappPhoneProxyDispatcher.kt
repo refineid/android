@@ -2708,7 +2708,8 @@ internal class RappPhoneProxyDispatcher(
         pin: Pin2Submission,
     ): QualifiedSignResult? {
         val service = qualifiedCardService() ?: return null
-        val operation = currentCoroutineContext()[Job] ?: return null
+        val operation = currentCoroutineContext()
+        if (operation[Job] == null) return null
         val notifyPin2ChangeRequired = capturePin2ChangeRequired?.invoke(service)
         val deferred = CompletableDeferred<QualifiedSignResult>()
         service.requestQualifiedDigestSignature(

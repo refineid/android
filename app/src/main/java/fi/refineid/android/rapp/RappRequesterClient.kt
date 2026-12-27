@@ -63,7 +63,10 @@ internal class RappRequesterClient(
         fun onCardStatus(status: RappCardStatus)
 
         /** The session ended; how to treat it (section 4.5 item 6). */
-        fun onSessionEnd(end: RappRequesterSessionEnd)
+        fun onSessionEnd(
+            end: RappRequesterSessionEnd,
+            interruptedRequest: Boolean,
+        )
 
         /** The custodian named itself; the pair record holds it now. */
         fun onCustodianNamed(name: RappDisplayName)
@@ -157,6 +160,7 @@ internal class RappRequesterClient(
 
     private inner class LiveOperation<T>(
         val id: RappOperationId,
+        val userRequest: Boolean,
         val accept: (RappAnswer, RappCardStatus?) -> Acceptance<T>,
         val result: CompletableDeferred<T?> = CompletableDeferred(),
     ) {
@@ -227,9 +231,13 @@ internal class RappRequesterClient(
      * (section 8.4 item 2); null when the session is not open or the
      * operation did not complete.
      */
-    suspend fun readAuthenticationCertificate(timeoutMs: Long = CERTIFICATE_READ_TIMEOUT_MS): RappCertificate? =
+    suspend fun readAuthenticationCertificate(
+        timeoutMs: Long = CERTIFICATE_READ_TIMEOUT_MS,
+        userRequest: Boolean = true,
+    ): RappCertificate? =
         run(
             timeoutMs,
+            userRequest = userRequest,
             begin = { bridge, operationId ->
                 bridge.beginReadCertificate(
                     operationId = operationId.toWire(),
@@ -271,6 +279,7 @@ internal class RappRequesterClient(
     ): ByteArray? =
         run(
             timeoutMs,
+            userRequest = true,
             begin = { bridge, operationId ->
                 bridge.beginBrowserAuthentication(
                     operationId.toWire(),
@@ -296,6 +305,7 @@ internal class RappRequesterClient(
      */
     private suspend fun <T> run(
         timeoutMs: Long,
+        userRequest: Boolean,
         begin: (RappOperationBridge, RappOperationId) -> RappBridgeAction,
         accept: (RappAnswer, RappCardStatus?) -> Acceptance<T>,
     ): T? {
@@ -304,7 +314,7 @@ internal class RappRequesterClient(
             return operationMutex.withLock {
                 val bridge = operation
                 if (bridge == null || !isOpen) return null
-                val live = LiveOperation(RappOperationId.random(SecureRandom()), accept)
+                val live = LiveOperation(RappOperationId.random(SecureRandom()), userRequest, accept)
                 liveOperation = live
                 try {
                     outcome(act(bridge) { begin(it, live.id) })
@@ -613,12 +623,12 @@ internal class RappRequesterClient(
             }
 
             is RappBridgeOutcome.Closed -> {
-                liveOperation?.result?.complete(null)
                 if (phase == Phase.ESTABLISHED) {
                     reportEnd(outcome.end ?: RappRequesterSessionEnd.LOSS)
                 } else {
                     failOpen(outcome.end)
                 }
+                liveOperation?.result?.complete(null)
                 closeResult?.complete(null)
                 tearDown()
             }
@@ -648,7 +658,8 @@ internal class RappRequesterClient(
         if (endReported.compareAndSet(false, true)) {
             trace(RappSessionFailureLog.sessionEnd(end), null)
             try {
-                listener.onSessionEnd(end)
+                val live = liveOperation
+                listener.onSessionEnd(end, live?.userRequest == true && !live.result.isCompleted)
             } catch (e: Exception) {
                 trace("end listener failed", e)
             }
