@@ -267,6 +267,15 @@ verification. Recheck the offer before a prompt and check the card again
 before sending a credential.
 
 A saved NFC identity remains available when the contact slot is empty.
+When switching between NFC and a ready USB card, check the new route's
+authentication certificate first. An exact match keeps the identity
+present in `card.status` while signing becomes `unavailable`. Check the
+new route's signing evidence before offering signing again. The previous
+selection ends even if the same card and signing certificate return.
+A missing or different identity and a remove/reinsert on one reader
+still end the previous presence. Discard read results after another
+route change or a session change (RAPP v26.12.27 §8.4).
+
 If the signing certificate read reports that the card has left the
 field, the NFC worker closes the stale session before delivering that
 result. A new tap must establish a working session with the selected

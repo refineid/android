@@ -13,9 +13,11 @@ import fi.refineid.android.core.NativePin1State
 import fi.refineid.android.core.NativePin2State
 import fi.refineid.android.core.NativePinReferenceScheme
 import fi.refineid.android.prime.needsRegistration
+import fi.refineid.android.testutil.TestCertificates
 import fi.refineid.android.usb.CardPresence
 import fi.refineid.android.usb.ReaderConnectionStatus
 import fi.refineid.android.usb.UsbReaderSnapshot
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
@@ -111,6 +113,92 @@ class RappCardReportTest {
         assertNotEquals(first, routes.observe(usb))
         assertNotEquals(registration, routes.observe(RappCardRoute.Nfc(1L)))
         assertNotEquals(routes.current, routes.observe(RappCardRoute.Nfc(2L)))
+    }
+
+    @Test
+    fun sameCardKeepsOnlyItsAuthenticationIdentityAcrossReaders() =
+        runBlocking {
+            val nfc = RappCardRoute.Nfc(1L)
+            val usb = RappCardRoute.Usb(1, ready = true)
+            val auth = certificate()
+            val same = checkNotNull(RappCertificate.fromDer(auth.toWire()))
+            val full = RappOfferedCard.Present(same, RappSigningAvailability.AVAILABLE, certificate())
+            for ((from, to) in listOf(nfc to usb, usb to nfc)) {
+                val interim = RappReaderChange(from, to, auth).beforeSigningCheck { full }
+                assertEquals(RappOfferedCard.Present(auth, RappSigningAvailability.UNAVAILABLE), interim)
+                assertNull((interim as RappOfferedCard.Present).qualified)
+            }
+        }
+
+    @Test
+    fun aDifferentCertificateWithTheSameNameOrNoCertificateEndsPresence() =
+        runBlocking {
+            val change = RappReaderChange(RappCardRoute.Nfc(1L), RappCardRoute.Usb(1, ready = true), certificate())
+            val other = RappOfferedCard.Present(certificate(), RappSigningAvailability.UNAVAILABLE)
+            assertEquals(RappOfferedCard.Absent, change.beforeSigningCheck { other })
+            assertEquals(RappOfferedCard.Absent, change.beforeSigningCheck { RappOfferedCard.Absent })
+        }
+
+    @Test
+    fun reinsertionRegistrationAndUnreadyReadersCannotInheritPresence() =
+        runBlocking {
+            val auth = certificate()
+            val usb = RappCardRoute.Usb(1, ready = true)
+            val nfc = RappCardRoute.Nfc(1L)
+            val changes =
+                listOf(
+                    usb to usb.copy(generation = 2),
+                    nfc to nfc.copy(registration = 2L),
+                    nfc to usb.copy(ready = false),
+                    usb.copy(ready = false) to nfc,
+                )
+            for ((from, to) in changes) {
+                val change = RappReaderChange(from, to, auth)
+                assertEquals(RappOfferedCard.Absent, change.beforeSigningCheck { error("unexpected read") })
+            }
+        }
+
+    @Test
+    fun returningToNfcBeforeUsbSigningIsReadyKeepsTheConfirmedIdentity() =
+        runBlocking {
+            val routes = RappCardLifetime()
+            val auth = certificate()
+            val card = RappOfferedCard.Present(auth, RappSigningAvailability.AVAILABLE, certificate())
+            val ready = RappCardReport(card, RappCardReader.ATTACHED)
+            val nfc = RappCardRoute.Nfc(1L)
+            val first = routes.observe(nfc)
+            assertEquals(true, routes.publish(first, ready) { true })
+            val usb = routes.observe(RappCardRoute.Usb(1, ready = true))
+            val interim = checkNotNull(routes.changeTo(usb)).beforeSigningCheck { card }
+            val checking = RappCardReport(interim, ready.reader)
+            assertEquals(true, routes.publish(usb, checking) { true })
+            val back = routes.observe(nfc)
+            val returned = checkNotNull(routes.changeTo(back)).beforeSigningCheck { card }
+            assertEquals(RappOfferedCard.Present(auth, RappSigningAvailability.UNAVAILABLE), returned)
+            assertEquals(false, routes.publish(usb, ready) { error("stale USB signing update") })
+            assertEquals(true, routes.publish(back, checking) { error("duplicate frame") })
+            assertEquals(true, routes.reportedOn(back))
+            assertEquals(false, routes.reportedOn(first))
+            assertEquals(true, routes.publish(back, ready) { true })
+            routes.endSession()
+            assertNull(routes.report)
+            assertEquals(false, routes.reportedOn(back))
+        }
+
+    private fun certificate(): RappCertificate {
+        val key = TestCertificates.keyPair()
+        val der =
+            TestCertificates.certificate(
+                subjectCommonName = "Test Holder",
+                subjectKey = key,
+                issuerCommonName = "Test Holder",
+                issuerKey = key,
+                serialNumber = 1,
+                notBefore = "20260101000000Z",
+                notAfter = "20280101000000Z",
+                certificateAuthority = false,
+            )
+        return checkNotNull(RappCertificate.fromDer(der))
     }
 
     @Test

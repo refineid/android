@@ -6,6 +6,7 @@ package fi.refineid.android.rapp
 import fi.refineid.android.usb.CardPresence
 import fi.refineid.android.usb.ReaderConnectionStatus
 import fi.refineid.android.usb.UsbReaderSnapshot
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
@@ -194,6 +195,35 @@ class RappSessionFlowTest {
             }.deliverTo(requester)
         assertSame(RappCardStatus.Absent, (absent as RappBridgeOutcome.CardStatus).status)
     }
+
+    @Test
+    fun movingTheSameCardToUsbKeepsTheIdentityWhileSigningIsRechecked() =
+        runBlocking {
+            val der = RappTestCertificate.der
+            assumeTrue("OpenSSL makes the synthetic certificate", der != null)
+            val certificate = checkNotNull(RappCertificate.fromDer(checkNotNull(der)))
+            val (requester, custodian) = establish()
+            val change = RappReaderChange(RappCardRoute.Nfc(1L), RappCardRoute.Usb(1, ready = true), certificate)
+            val offered = RappOfferedCard.Present(certificate, RappSigningAvailability.AVAILABLE)
+            val checking = change.beforeSigningCheck { offered }
+            val states =
+                listOf(offered, checking, offered).map { card ->
+                    val frame = report(custodian, RappCardReport(card, RappCardReader.ATTACHED))
+                    val update = frame.deliverTo(requester) as RappBridgeOutcome.CardStatus
+                    val status = update.status as RappCardStatus.Present
+                    assertEquals(RappCardReader.ATTACHED, update.reader)
+                    assertEquals(RappCertificateFingerprint.of(certificate), status.fingerprint)
+                    status.signing
+                }
+            assertEquals(
+                listOf(
+                    RappSigningAvailability.AVAILABLE,
+                    RappSigningAvailability.UNAVAILABLE,
+                    RappSigningAvailability.AVAILABLE,
+                ),
+                states,
+            )
+        }
 
     @Test
     fun aDetachedReaderIsReportedOnEverySessionWithItsCardGone() {

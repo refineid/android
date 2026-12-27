@@ -185,17 +185,12 @@ internal class RappPhoneProxyDispatcher(
     /** One lane for card reports: the two readers' listeners call in on their own threads. */
     private val cardStatusLane = Executors.newSingleThreadExecutor().asCoroutineDispatcher()
 
-    /** The card and reader last reported on the open session; null before the first report. */
-    @Volatile
-    private var reportedCard: RappCardReport? = null
-
     /** Cleared on every change of card or signing eligibility, including a return to the same card. */
     @Volatile
     private var selectedLeaf: RappSigningSelection? = null
 
     private val statusUpdates = Mutex()
     private val routes = RappCardLifetime()
-    private var published: RappCardLifetime.Insertion? = null
     private var restriction: RappSigningEvidence? = null
 
     @Volatile
@@ -459,14 +454,18 @@ internal class RappPhoneProxyDispatcher(
         insertion: RappCardLifetime.Insertion,
         reader: RappCardReader,
     ) {
-        // Even a remove/reinsert between two turns of the lane retires the
-        // old selection on the requester before we publish another card.
-        val before =
+        val change =
             synchronized(sessionLock) {
                 if (bridge !== operationBridge || routes.current !== insertion) return
-                if (published !== insertion && reportedCard?.card is RappOfferedCard.Present) {
-                    publish(bridge, RappCardReport(RappOfferedCard.Absent, reader))
-                }
+                routes.changeTo(insertion)
+            }
+        // Confirm the identity outside the lock. A new route cannot sign
+        // until its own evidence is published and a new leaf is selected.
+        val interim = change?.beforeSigningCheck { currentCard() }
+        val before =
+            synchronized(sessionLock) {
+                if (bridge !== operationBridge || routes.current !== insertion || insertion.route != cardRoute()) return
+                if (interim != null && !publish(bridge, insertion, RappCardReport(interim, reader))) return
                 restriction
             }
         val card = currentCard(includeSigning = true)
@@ -486,9 +485,7 @@ internal class RappPhoneProxyDispatcher(
                     card
                 }
             val report = RappCardReport(actual, reader)
-            if (report != reportedCard) publish(bridge, report)
-            if (operationBridge === bridge && reportedCard == report) {
-                published = insertion
+            if (publish(bridge, insertion, report)) {
                 cardReported?.complete(Unit)
             }
         }
@@ -496,20 +493,21 @@ internal class RappPhoneProxyDispatcher(
 
     private fun publish(
         bridge: RappOperationBridge,
+        insertion: RappCardLifetime.Insertion,
         report: RappCardReport,
-    ) {
-        val sent = act(bridge) { it.reportCardStatus(report.certificateWire(), report.reader, report.signing) }
-        if (sent != null && operationBridge === bridge) {
-            if (reportedCard?.card != report.card) selectedLeaf = null
-            reportedCard = report
+    ): Boolean =
+        routes.publish(insertion, report) {
+            val sent = act(bridge) { it.reportCardStatus(report.certificateWire(), report.reader, report.signing) }
+            val sentHere = sent != null && operationBridge === bridge
+            if (sentHere && routes.report?.card != report.card) selectedLeaf = null
+            sentHere
         }
-    }
 
     private fun currentOffer(): RappOfferedCard.Present? =
         synchronized(sessionLock) {
             val current = routes.current ?: return null
-            if (published !== current || current.route != cardRoute() || restriction != null) return null
-            (reportedCard?.card as? RappOfferedCard.Present)?.takeIf {
+            if (!routes.reportedOn(current) || current.route != cardRoute() || restriction != null) return null
+            (routes.report?.card as? RappOfferedCard.Present)?.takeIf {
                 it.signing == RappSigningAvailability.AVAILABLE && it.qualified != null
             }
         }
@@ -988,7 +986,7 @@ internal class RappPhoneProxyDispatcher(
         val bridge = RappOperationBridge.beginProxy(session, MAXIMUM_OPERATION_LIFETIME_MS, RappClock.monotonicMs())
         cardReported = CompletableDeferred()
         selectedLeaf = null
-        reportedCard = null
+        routes.endSession()
         operationBridge = bridge
         startLivenessLoop(bridge)
         cardChanged()
@@ -1268,7 +1266,7 @@ internal class RappPhoneProxyDispatcher(
             pair?.record?.close()
             cardReported = null
             selectedLeaf = null
-            reportedCard = null
+            routes.endSession()
             lastReadAuthCertDer = null
             _connectedPeer.value = null
             dismissInbox()
@@ -2539,7 +2537,7 @@ internal class RappPhoneProxyDispatcher(
             }
             val bridge = operationBridge ?: return
             val card = RappOfferedCard.Present(expected.offer.certificate, limited.availability)
-            publish(bridge, RappCardReport(card, cardReader()))
+            publish(bridge, expected.insertion, RappCardReport(card, cardReader()))
         }
     }
 
