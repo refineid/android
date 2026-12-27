@@ -3,31 +3,30 @@
 
 package fi.refineid.android.ui
 
-/**
- * Which card transport a signing visit uses. Latched on entry so a
- * transient readiness loss never reroutes the holder's signing; only
- * a genuinely gone transport releases the latch.
- */
-internal enum class SigningTransport {
-    USB,
-    NFC,
+import fi.refineid.android.core.AuthenticationCardIdentity
+import fi.refineid.android.nfc.NfcReaderSnapshot
+import fi.refineid.android.usb.UsbReaderSnapshot
+
+/** A signing visit belongs to one insertion or NFC registration, even for the same certificate. */
+internal sealed interface SigningTransport {
+    data class Usb(
+        val insertion: Int,
+        val card: AuthenticationCardIdentity?,
+    ) : SigningTransport
+
+    data class Nfc(
+        val registration: Long,
+        val card: AuthenticationCardIdentity?,
+    ) : SigningTransport
 }
 
-/**
- * Next latch state. An empty latch takes the first present transport,
- * preferring USB; a held latch survives transient unreadiness and is
- * released only when its transport is gone, falling back to the other
- * transport when present.
- */
-internal fun nextSigningTransport(
-    current: SigningTransport?,
-    usbPresent: Boolean,
-    nfcPresent: Boolean,
+internal fun signingTransport(
+    reader: UsbReaderSnapshot,
+    nfc: NfcReaderSnapshot,
+    usbGeneration: Int,
 ): SigningTransport? =
     when {
-        current == SigningTransport.USB && usbPresent -> SigningTransport.USB
-        current == SigningTransport.NFC && nfcPresent -> SigningTransport.NFC
-        usbPresent -> SigningTransport.USB
-        nfcPresent -> SigningTransport.NFC
-        else -> null
+        reader.readyWithCard -> SigningTransport.Usb(usbGeneration, reader.cardDetails?.authenticationIdentity)
+        reader.preferUsb(nfc.availableForTap) || !nfc.availableForTap || nfc.holderName == null -> null
+        else -> SigningTransport.Nfc(nfc.registrationGeneration, nfc.cardDetails?.authenticationIdentity)
     }

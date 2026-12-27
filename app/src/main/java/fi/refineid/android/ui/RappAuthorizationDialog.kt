@@ -246,7 +246,7 @@ private fun RappDocumentNames(names: List<String>) {
 @Composable
 internal fun RappCardTapDialog(
     prompt: fi.refineid.android.rapp.RappCardTapPrompt,
-    usbReaderPresent: Boolean,
+    preferUsb: Boolean,
     nfcStatus: NfcReaderStatus = NfcReaderStatus.WAITING_FOR_CARD,
     accessNumberKnown: Boolean = true,
     cardKind: NfcCardKind? = null,
@@ -263,7 +263,7 @@ internal fun RappCardTapDialog(
     }
     val cardOnPhone = reading || nfcStatus in CARD_ON_PHONE
     val needsAccessNumber =
-        (!usbReaderPresent || cardOnPhone) && NfcCardWait.asksForAccessNumber(nfcStatus, accessNumberKnown, cardKind)
+        (!preferUsb || cardOnPhone) && NfcCardWait.asksForAccessNumber(nfcStatus, accessNumberKnown, cardKind)
     val needsOrganizationPin1 = NfcCardWait.asksForOrganizationPin1(nfcStatus, cardKind)
     val message =
         when {
@@ -273,7 +273,7 @@ internal fun RappCardTapDialog(
             nfcStatus == NfcReaderStatus.CARD_RECOGNIZED && needsAccessNumber -> R.string.card_found_enter_can
             needsOrganizationPin1 -> R.string.hold_card_against_back
             wasReading && nfcStatus == NfcReaderStatus.WAITING_FOR_CARD -> R.string.card_contact_lost
-            usbReaderPresent -> R.string.insert_card_into_reader
+            preferUsb -> R.string.insert_card_into_reader
             else -> R.string.hold_card_against_back
         }
     val accessNumber = remember(prompt.requestId) { TextFieldState() }

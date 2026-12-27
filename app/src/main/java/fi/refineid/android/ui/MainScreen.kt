@@ -207,18 +207,17 @@ internal fun MainScreen(
         remoteCardModel?.refresh()
     }
 
-    val usbCardReady =
-        snapshot.status == ReaderConnectionStatus.READY &&
-            snapshot.cardPresence == CardPresence.PRESENT
-    val usbReaderPresent = snapshot.status != ReaderConnectionStatus.NOT_CONNECTED
+    val usbCardReady = snapshot.readyWithCard
+    val nfcAvailable = nfcSnapshot.availableForTap
+    val preferUsb = snapshot.preferUsb(nfcAvailable)
     if (authenticationPreparation != null && preparationState != null) {
         AuthenticationPreparationDialog(
             authenticationPreparation,
             preparationState,
-            nfcProblem = if (usbReaderPresent) null else nfcSnapshot.cardProblem,
-            nfcCardKind = if (usbReaderPresent) null else nfcSnapshot.cardKind,
+            nfcProblem = if (preferUsb) null else nfcSnapshot.cardProblem,
+            nfcCardKind = if (preferUsb) null else nfcSnapshot.cardKind,
             nfcStatus =
-                if (usbReaderPresent || nfcSnapshot.status == NfcReaderStatus.NOT_AVAILABLE) {
+                if (preferUsb || nfcSnapshot.status == NfcReaderStatus.NOT_AVAILABLE) {
                     null
                 } else {
                     nfcSnapshot.status
@@ -228,7 +227,7 @@ internal fun MainScreen(
 
     val usbActivationRequired = snapshot.status == ReaderConnectionStatus.ACTIVATION_REQUIRED
     val nfcActivationRequired = nfcSnapshot.status == NfcReaderStatus.ACTIVATION_REQUIRED
-    val isActivationRequired = usbActivationRequired || nfcActivationRequired
+    val isActivationRequired = usbActivationRequired || (!preferUsb && nfcActivationRequired)
 
     var destination by rememberSaveable { mutableStateOf(MainDestination.HOME) }
 
@@ -263,10 +262,7 @@ internal fun MainScreen(
     // Signing follows the one-transport rule: a wired reader signs on
     // its open session, while a contactless card is never assumed
     // present — the holder taps it when prompted.
-    val nfcSigningAvailable =
-        !usbReaderPresent &&
-            nfcSnapshot.status != NfcReaderStatus.NOT_AVAILABLE &&
-            nfcSnapshot.status != NfcReaderStatus.TURNED_OFF
+    val nfcSigningAvailable = !preferUsb && nfcAvailable
     val remoteSigningAvailable = !hasNfc && remoteHolderName != null
     // Signing needs an identity this phone has read from an activated card,
     // as on the iPhone, where the drop area appears with the identity: a
@@ -349,7 +345,7 @@ internal fun MainScreen(
     rappInbox?.currentTapPrompt?.let { prompt ->
         RappCardTapDialog(
             prompt = prompt,
-            usbReaderPresent = usbReaderPresent,
+            preferUsb = preferUsb,
             nfcStatus = nfcSnapshot.status,
             accessNumberKnown = nfcSnapshot.isPrimed || CanSessionStore.hasCan,
             cardKind = nfcSnapshot.cardKind,
@@ -451,11 +447,7 @@ internal fun MainScreen(
                 )
             }
 
-            if (nfcSnapshot.holderName != null ||
-                nfcSnapshot.status == NfcReaderStatus.CARD_READY ||
-                nfcSnapshot.status == NfcReaderStatus.ACTIVATION_REQUIRED ||
-                nfcSnapshot.isPrimed
-            ) {
+            if (snapshot.showNfcIdentity(nfcSnapshot)) {
                 val title = nfcSnapshot.holderName ?: stringResource(R.string.card_transport_nfc)
                 add(
                     CardIdentityItem(
@@ -463,7 +455,7 @@ internal fun MainScreen(
                         title = title,
                         transportLabel = stringResource(R.string.card_transport_nfc),
                         isActivationRequired = nfcSnapshot.status == NfcReaderStatus.ACTIVATION_REQUIRED,
-                        isSelected = !usbCardReady,
+                        isSelected = !preferUsb,
                         details = nfcSnapshot.cardDetails,
                         onForget = forgetIdentity,
                     ),
@@ -533,7 +525,7 @@ internal fun MainScreen(
                 holderName = effectiveHolderName,
                 hasNfc = hasNfc,
                 servesRemoteAccess = rappRole == RappDeviceRole.CUSTODIAN,
-                usbReaderPresent = usbReaderPresent,
+                preferUsb = preferUsb,
                 isActivationRequired = isActivationRequired,
                 cards = cardItems,
                 onForgetIdentity = forgetIdentity,
@@ -592,31 +584,25 @@ internal fun MainScreen(
         }
 
         MainDestination.SIGN -> {
-            var latchedTransport by remember { mutableStateOf<SigningTransport?>(null) }
-            val usbTransportPresent = snapshot.status != ReaderConnectionStatus.NOT_CONNECTED
-            val nfcTransportPresent =
-                nfcSnapshot.status != NfcReaderStatus.NOT_AVAILABLE &&
-                    nfcSnapshot.status != NfcReaderStatus.TURNED_OFF
-            val effectiveTransport =
-                nextSigningTransport(latchedTransport, usbTransportPresent, nfcTransportPresent)
-            LaunchedEffect(effectiveTransport) {
-                latchedTransport = effectiveTransport
-            }
+            val current = signingTransport(snapshot, nfcSnapshot, usbSessionGeneration())
+            val selected = remember { current }
+            val selectionReady =
+                selected != null && selected == current && signingAvailable && !signingBlockedByInitialPin2
             SubScreen(
                 title = stringResource(R.string.sign),
                 tag = UiAutomationIds.SIGN_SCREEN,
                 onBack = { destination = MainDestination.HOME },
             ) {
                 DocumentSigningHarness(
-                    signingAvailable = signingAvailable && !signingBlockedByInitialPin2,
+                    signingAvailable = selectionReady,
                     cardService =
-                        when (effectiveTransport) {
-                            SigningTransport.USB -> qualifiedCardService
-                            SigningTransport.NFC -> nfcQualifiedCardService
+                        when (selected) {
+                            is SigningTransport.Usb -> qualifiedCardService
+                            is SigningTransport.Nfc -> nfcQualifiedCardService
                             null -> null
                         },
                     tap =
-                        if (effectiveTransport == SigningTransport.NFC) {
+                        if (selected is SigningTransport.Nfc) {
                             DocumentSignTap(
                                 begin = onSignBeginTap,
                                 end = onSignEndTap,
@@ -858,7 +844,7 @@ private fun HomeScreen(
     holderName: String?,
     hasNfc: Boolean = true,
     servesRemoteAccess: Boolean = true,
-    usbReaderPresent: Boolean,
+    preferUsb: Boolean,
     isActivationRequired: Boolean = false,
     cards: List<CardIdentityItem> = emptyList(),
     onForgetIdentity: (() -> Unit)?,
@@ -1035,7 +1021,7 @@ private fun HomeScreen(
             IdentitySection(
                 holderName = holderName,
                 hasNfc = hasNfc,
-                usbReaderPresent = usbReaderPresent,
+                preferUsb = preferUsb,
                 isActivationRequired = isActivationRequired,
                 onForget = onForgetIdentity,
                 onReadCard = onReadCard,
@@ -1097,7 +1083,7 @@ private fun DiagnosticsFooter(onOpenDiagnostics: () -> Unit) {
 private fun IdentitySection(
     holderName: String?,
     hasNfc: Boolean = true,
-    usbReaderPresent: Boolean,
+    preferUsb: Boolean,
     isActivationRequired: Boolean = false,
     onForget: (() -> Unit)?,
     onReadCard: (CanSubmission) -> Unit,
@@ -1114,7 +1100,7 @@ private fun IdentitySection(
             hasHolder = holderName != null,
             usbCanRequested = onRequestUsbCan != null,
             hasNfc = hasNfc,
-            usbReaderPresent = usbReaderPresent,
+            preferUsb = preferUsb,
             activationRequired = isActivationRequired,
         )
 
@@ -1128,9 +1114,10 @@ private fun IdentitySection(
                     CardItemRow(
                         card = card,
                         onClick = {
-                            card.onSelect?.invoke()
-                            if (card.isSelected && onRequestUsbCan != null && card.details == null) {
-                                onRequestUsbCan()
+                            when {
+                                card.isSelected && card.isActivationRequired -> onOpenActivation()
+                                card.isSelected && onRequestUsbCan != null && card.details == null -> onRequestUsbCan()
+                                else -> card.onSelect?.invoke()
                             }
                         },
                     )

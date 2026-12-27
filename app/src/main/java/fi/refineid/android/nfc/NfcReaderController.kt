@@ -89,17 +89,16 @@ internal class NfcReaderController(
     private var primedCardStored = primedCanStore.isPrimed()
 
     @Volatile
-    private var rememberedHolderName: String? =
+    private var rememberedDetails: PersonCardDetails? =
         if (primedCardStored) {
-            primedCanStore.readAuthCertificateDer()?.let(CertificateHolderName::lineFromDer)
-                ?: primedCanStore.readHolderName()
+            primedCanStore.readAuthCertificateDer()?.let(PersonCardDetails::fromDer)
+                ?: primedCanStore.readHolderName()?.let(PersonCardDetails::fromHolderName)
         } else {
             null
         }
 
     @Volatile
-    private var rememberedDetails: PersonCardDetails? =
-        rememberedHolderName?.let { PersonCardDetails.fromHolderName(it) }
+    private var rememberedHolderName: String? = rememberedDetails?.holderName
 
     @Volatile
     private var latestSnapshot =
@@ -107,6 +106,7 @@ internal class NfcReaderController(
             isPrimed = primedCardStored,
             holderName = rememberedHolderName,
             cardDetails = rememberedDetails,
+            registrationGeneration = primedCanStore.registrationGeneration,
         )
 
     @Volatile
@@ -1072,10 +1072,8 @@ internal class NfcReaderController(
         recognizedKind = NfcCardKind.PERSONAL
         typedOrganizationPin1.drop()
         val (cardDetails, holderName) = extractCardDetails(opened)
-        if (holderName != null) {
-            rememberedHolderName = holderName
-            rememberedDetails = cardDetails
-        }
+        rememberedHolderName = holderName
+        rememberedDetails = cardDetails
         val certDer = opened.certificate.copyDer()
         val previous = currentAuthCertDer ?: primedCanStore.readAuthCertificateDer()
         if (previous != null && !previous.contentEquals(certDer)) {
@@ -1096,9 +1094,7 @@ internal class NfcReaderController(
             primedCardStored = true
             AppTrace.nfcPrimedMinted()
         } else if (primedCardStored) {
-            if (holderName != null) {
-                primedCanStore.writeHolderName(holderName)
-            }
+            primedCanStore.writeHolderName(holderName)
         }
         pin1?.close()
         val session =
@@ -1516,6 +1512,7 @@ internal class NfcReaderController(
                 isPrimed = primedCardStored && (kind != NfcCardKind.PERSONAL || !primedOrganizationOnly()),
                 holderName = holder,
                 cardDetails = details,
+                registrationGeneration = primedCanStore.registrationGeneration,
                 cardKind = kind,
                 pin1AttemptsLeft = organizationPin1Attempts,
                 pin1Answer = organizationPin1Answer,

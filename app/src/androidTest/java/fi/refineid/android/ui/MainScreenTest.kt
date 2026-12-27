@@ -20,6 +20,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import fi.refineid.android.R
 import fi.refineid.android.core.ActivationReport
+import fi.refineid.android.core.AuthenticationCardIdentity
 import fi.refineid.android.core.AuthenticationCardService
 import fi.refineid.android.core.AuthenticationSignFailure
 import fi.refineid.android.core.AuthenticationSignResult
@@ -115,15 +116,18 @@ internal class MainScreenTest {
             cardManagementService = management,
         )
 
-        composeRule
-            .onNodeWithTag("CardManagementScreen")
-            .assertDoesNotExist()
+        composeRule.onNodeWithTag("CardManagementScreen").assertIsDisplayed()
+        composeRule.onNodeWithTag(UiAutomationIds.BROWSER_ACTION).assertDoesNotExist()
+        composeRule.onNodeWithTag(UiAutomationIds.SIGN_ROW).assertDoesNotExist()
+        composeRule.onNodeWithTag(UiAutomationIds.ACTIVATION_CODE_FIELD).assertDoesNotExist()
+        composeRule.onNodeWithTag(UiAutomationIds.ACTIVATION_SUBMIT_ACTION).assertDoesNotExist()
 
         composeRule.runOnIdle { management.answer(ORGANIZATION_CARD_AWAITING_ACTIVATION) }
 
-        composeRule
-            .onNodeWithTag("CardManagementScreen")
-            .assertIsDisplayed()
+        composeRule.onNodeWithTag(UiAutomationIds.ACTIVATION_CODE_FIELD).assertIsDisplayed()
+        composeRule.onNodeWithTag(UiAutomationIds.ACTIVATION_NEW_PIN1_FIELD).assertExists()
+        composeRule.onNodeWithTag(UiAutomationIds.ACTIVATION_NEW_PIN2_FIELD).assertExists()
+        composeRule.onNodeWithTag(UiAutomationIds.ACTIVATION_SUBMIT_ACTION).assertIsNotEnabled()
         composeRule
             .onNodeWithText(
                 InstrumentationRegistry
@@ -139,6 +143,40 @@ internal class MainScreenTest {
         composeRule
             .onNodeWithTag(UiAutomationIds.SIGN_ROW)
             .assertDoesNotExist()
+    }
+
+    @Test
+    fun activationRemainsReachableBesideAnotherRememberedIdentity() {
+        val management = HeldCardManagementService()
+        composeRule.setContent {
+            RefineIdTheme {
+                MainScreen(
+                    snapshot =
+                        UsbReaderSnapshot(
+                            status = ReaderConnectionStatus.ACTIVATION_REQUIRED,
+                            cardPresence = CardPresence.PRESENT,
+                            holderName = SYNTHETIC_HOLDER_NAME,
+                        ),
+                    nfcSnapshot =
+                        NfcReaderSnapshot(
+                            status = NfcReaderStatus.WAITING_FOR_CARD,
+                            holderName = "Other holder",
+                            isPrimed = true,
+                        ),
+                    onRequestPermission = {},
+                    cardManagementService = management,
+                )
+            }
+        }
+        composeRule.runOnIdle { management.answer(ORGANIZATION_CARD_AWAITING_ACTIVATION) }
+        composeRule.onNodeWithTag(UiAutomationIds.ACTIVATION_CODE_FIELD).assertIsDisplayed()
+        composeRule.onNodeWithTag(UiAutomationIds.BACK_ACTION).performClick()
+        composeRule.onNodeWithTag(UiAutomationIds.BROWSER_ACTION).assertDoesNotExist()
+        composeRule.onNodeWithTag(UiAutomationIds.SIGN_ROW).assertDoesNotExist()
+        composeRule.onNodeWithText("Other holder").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText(SYNTHETIC_HOLDER_NAME).performScrollTo().performClick()
+        composeRule.runOnIdle { management.answer(ORGANIZATION_CARD_AWAITING_ACTIVATION) }
+        composeRule.onNodeWithTag(UiAutomationIds.ACTIVATION_CODE_FIELD).assertIsDisplayed()
     }
 
     @Test
@@ -291,6 +329,43 @@ internal class MainScreenTest {
             .performClick()
 
         assertEquals(true, forgotten)
+    }
+
+    @Test
+    fun oneIdentityFollowsTheInsertedCardAndReturnsToNfcWhenTheSlotEmpties() {
+        val details =
+            PersonCardDetails(
+                holderName = SYNTHETIC_HOLDER_NAME,
+                fullName = SYNTHETIC_HOLDER_NAME,
+                authenticationIdentity = AuthenticationCardIdentity.of("synthetic leaf".encodeToByteArray()),
+            )
+        val wired = READY_WITH_CARD.copy(holderName = SYNTHETIC_HOLDER_NAME, cardDetails = details)
+        val reader = mutableStateOf(wired)
+        composeRule.setContent {
+            RefineIdTheme {
+                MainScreen(
+                    snapshot = reader.value,
+                    onRequestPermission = {},
+                    hasNfc = true,
+                    nfcSnapshot =
+                        NfcReaderSnapshot(
+                            status = NfcReaderStatus.WAITING_FOR_CARD,
+                            holderName = SYNTHETIC_HOLDER_NAME,
+                            isPrimed = true,
+                            cardDetails = details,
+                        ),
+                )
+            }
+        }
+        composeRule.onNodeWithTag(UiAutomationIds.IDENTITY_ROW).performScrollTo().assertHasNoClickAction()
+        composeRule.onNodeWithText(SYNTHETIC_HOLDER_NAME).assertIsDisplayed()
+        composeRule.onNodeWithTag(UiAutomationIds.FORGET_IDENTITY_ACTION).assertDoesNotExist()
+        reader.value = UsbReaderSnapshot(status = ReaderConnectionStatus.READY, cardPresence = CardPresence.NOT_PRESENT)
+        composeRule.onNodeWithTag(UiAutomationIds.IDENTITY_ROW).performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag(UiAutomationIds.FORGET_IDENTITY_ACTION).assertIsDisplayed()
+        reader.value = wired
+        composeRule.onNodeWithTag(UiAutomationIds.IDENTITY_ROW).performScrollTo().assertHasNoClickAction()
+        composeRule.onNodeWithTag(UiAutomationIds.FORGET_IDENTITY_ACTION).assertDoesNotExist()
     }
 
     @Test

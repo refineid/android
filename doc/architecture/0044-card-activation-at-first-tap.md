@@ -65,11 +65,12 @@ PIN is changed. The rules are recorded in refineid-core's
   open: management, the qualified-certificate read, the PIN 2 preflight
   and both signatures.
 - **Straight to the form.** A reading that says the card awaits activation
-  shows the activation form in place of the home screen, from the first
-  frame. The form is titled "Organisation card activation" for an
+  opens the management screen immediately. Activation fields appear only
+  once credential health identifies the scheme. Login and signing stay
+  hidden while the selected card needs activation. The form is titled "Organisation card activation" for an
   organization card and "Identity card activation" otherwise. A holder who leaves
-  the form finds the identity row reading "Activate Card" and leading back
-  to it; the home screen carries no banner. The identity row shows a
+  the form can reopen it from "Activate Card" or the selected card row
+  beside a different saved identity. The identity row shows a
   chevron only where a tap opens a page, so the card-reading prompt has
   none.
 - **The access number stays.** PACE proved the card access number against
@@ -110,6 +111,11 @@ the per-PIN probes.
   and certificate read send nothing.
 
 ## Verification
+
+A physical Android phone with a USB contact reader opened the
+organization card activation form for a factory-state Finnish organization
+card on 2026-12-27. The read-only check ended before any code entry.
+It verifies detection and routing only.
 
 Scripted: the validity start read from synthetic certificates in both time
 forms, unreadable times, and malformed or truncated DER; the scheme

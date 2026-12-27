@@ -3,6 +3,31 @@
 
 package fi.refineid.android.ui
 
+import fi.refineid.android.nfc.NfcReaderSnapshot
+import fi.refineid.android.nfc.NfcReaderStatus
+import fi.refineid.android.usb.CardPresence
+import fi.refineid.android.usb.ReaderConnectionStatus
+import fi.refineid.android.usb.UsbReaderSnapshot
+
+internal val NfcReaderSnapshot.availableForTap: Boolean
+    get() = status != NfcReaderStatus.NOT_AVAILABLE && status != NfcReaderStatus.TURNED_OFF
+
+internal val UsbReaderSnapshot.readyWithCard: Boolean
+    get() = status == ReaderConnectionStatus.READY && cardPresence == CardPresence.PRESENT
+
+/** An empty slot can yield to NFC. Pending probes and errors cannot establish absence. */
+internal fun UsbReaderSnapshot.preferUsb(nfcAvailable: Boolean): Boolean =
+    status != ReaderConnectionStatus.NOT_CONNECTED &&
+        !(nfcAvailable && confirmedEmpty)
+
+/** A matching authentication leaf collapses the display only. Each session retains its own lifetime. */
+internal fun UsbReaderSnapshot.showNfcIdentity(nfc: NfcReaderSnapshot): Boolean {
+    if (nfc.status == NfcReaderStatus.ACTIVATION_REQUIRED) return true
+    if (nfc.holderName == null && nfc.status != NfcReaderStatus.CARD_READY && !nfc.isPrimed) return false
+    val wiredIdentity = cardDetails?.authenticationIdentity
+    return !readyWithCard || wiredIdentity == null || wiredIdentity != nfc.cardDetails?.authenticationIdentity
+}
+
 internal enum class IdentityRowAction {
     REQUEST_USB_CAN,
 
@@ -21,16 +46,14 @@ internal enum class IdentityRowAction {
 
 /**
  * What tapping the identity row does. A card awaiting activation opens the
- * activation form whoever holds it. A known holder offers no tap: the
- * row only shows the identity. An NFC read is only offered when no USB
- * reader is attached: with a reader present but no card, there is nothing
- * to ask for.
+ * activation form whoever holds it. A known holder offers no tap. An empty
+ * reader leaves NFC available for a new read.
  */
 internal fun identityRowAction(
     hasHolder: Boolean,
     usbCanRequested: Boolean,
     hasNfc: Boolean,
-    usbReaderPresent: Boolean,
+    preferUsb: Boolean,
     activationRequired: Boolean = false,
 ): IdentityRowAction =
     when {
@@ -38,6 +61,6 @@ internal fun identityRowAction(
         hasHolder -> IdentityRowAction.NOTHING
         usbCanRequested -> IdentityRowAction.REQUEST_USB_CAN
         !hasNfc -> IdentityRowAction.CONNECT_CARD
-        usbReaderPresent -> IdentityRowAction.NOTHING
+        preferUsb -> IdentityRowAction.NOTHING
         else -> IdentityRowAction.ASK_NFC_READ
     }

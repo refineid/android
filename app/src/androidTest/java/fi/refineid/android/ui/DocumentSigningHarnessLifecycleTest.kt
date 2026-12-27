@@ -100,9 +100,10 @@ internal class DocumentSigningHarnessLifecycleTest {
                 UiAutomationIds.DOCUMENT_SELECTED_STATUS,
                 useUnmergedTree = true,
             ).assertIsDisplayed()
-        composeRule
-            .onNodeWithTag(UiAutomationIds.DOCUMENT_SIGN_ACTION)
-            .assertIsEnabled()
+        // The document stays selected. A lost card cannot carry its PIN into another attempt.
+        composeRule.onNodeWithTag(UiAutomationIds.DOCUMENT_SIGN_ACTION).assertIsNotEnabled()
+        composeRule.onNodeWithTag(UiAutomationIds.PIN2_FIELD).performTextInput(SYNTHETIC_PIN2)
+        composeRule.onNodeWithTag(UiAutomationIds.DOCUMENT_SIGN_ACTION).assertIsEnabled()
     }
 
     @Test

@@ -530,8 +530,7 @@ internal fun CardManagementScreen(
         modifier =
             Modifier
                 .fillMaxWidth()
-                .imePadding()
-                .testTag("CardManagementScreen"),
+                .imePadding(),
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
         // NFC Connection section if card is not ready

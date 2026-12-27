@@ -3,113 +3,91 @@
 
 package fi.refineid.android.ui
 
+import fi.refineid.android.core.AuthenticationCardIdentity
+import fi.refineid.android.core.PersonCardDetails
+import fi.refineid.android.nfc.NfcReaderSnapshot
+import fi.refineid.android.nfc.NfcReaderStatus
+import fi.refineid.android.usb.CardPresence
+import fi.refineid.android.usb.ReaderConnectionStatus
+import fi.refineid.android.usb.UsbReaderSnapshot
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
 
 class SigningTransportLatchTest {
-    @Test
-    fun emptyLatchPrefersUsb() {
-        assertEquals(
-            SigningTransport.USB,
-            nextSigningTransport(
-                current = null,
-                usbPresent = true,
-                nfcPresent = true,
-            ),
+    private val leaf = AuthenticationCardIdentity.of("first leaf".encodeToByteArray())
+    private val details = PersonCardDetails("Test", "Test", authenticationIdentity = leaf)
+    private val reader =
+        UsbReaderSnapshot(
+            status = ReaderConnectionStatus.READY,
+            cardPresence = CardPresence.PRESENT,
+            cardDetails = details,
         )
+    private val nfc =
+        NfcReaderSnapshot(
+            status = NfcReaderStatus.WAITING_FOR_CARD,
+            isPrimed = true,
+            holderName = details.holderName,
+            cardDetails = details,
+        )
+    private val empty = reader.copy(cardPresence = CardPresence.NOT_PRESENT, cardDetails = null)
+
+    @Test
+    fun newVisitPrefersTheInsertedCard() {
+        assertEquals(SigningTransport.Usb(1, leaf), signingTransport(reader, nfc, 1))
     }
 
     @Test
-    fun emptyLatchTakesNfcWhenUsbIsGone() {
-        assertEquals(
-            SigningTransport.NFC,
-            nextSigningTransport(
-                current = null,
-                usbPresent = false,
-                nfcPresent = true,
-            ),
-        )
+    fun newVisitAcceptsNfcWithEmptyOrDetachedReader() {
+        assertEquals(SigningTransport.Nfc(0L, leaf), signingTransport(empty, nfc, 1))
+        assertEquals(SigningTransport.Nfc(0L, leaf), signingTransport(UsbReaderSnapshot(), nfc, 1))
     }
 
     @Test
-    fun emptyLatchStaysEmptyWithoutTransports() {
-        assertNull(
-            nextSigningTransport(
-                current = null,
-                usbPresent = false,
-                nfcPresent = false,
-            ),
-        )
+    fun noRouteWithoutAnAvailableCard() {
+        assertNull(signingTransport(empty, NfcReaderSnapshot(), 1))
+        assertNull(signingTransport(empty, nfc.copy(status = NfcReaderStatus.TURNED_OFF), 1))
+        assertNull(signingTransport(empty, nfc.copy(holderName = null), 1))
     }
 
     @Test
-    fun heldUsbLatchSurvivesTransientUnreadiness() {
-        assertEquals(
-            SigningTransport.USB,
-            nextSigningTransport(
-                current = SigningTransport.USB,
-                usbPresent = true,
-                nfcPresent = true,
-            ),
-        )
+    fun readerProbeDoesNotSwitchToNfc() {
+        assertNull(signingTransport(reader.copy(status = ReaderConnectionStatus.CHECKING), nfc, 1))
+        assertNull(signingTransport(reader.copy(status = ReaderConnectionStatus.ACTIVATION_REQUIRED), nfc, 1))
     }
 
     @Test
-    fun heldNfcLatchIsNotYankedBackToUsb() {
-        assertEquals(
-            SigningTransport.NFC,
-            nextSigningTransport(
-                current = SigningTransport.NFC,
-                usbPresent = true,
-                nfcPresent = true,
-            ),
-        )
+    fun removalNeverCarriesTheSigningVisitToNfc() {
+        val selected = signingTransport(reader, nfc, 1)
+        assertNotEquals(selected, signingTransport(empty, nfc, 1))
+        assertNotEquals(selected, signingTransport(UsbReaderSnapshot(), nfc, 1))
     }
 
     @Test
-    fun goneUsbFallsBackToNfc() {
-        assertEquals(
-            SigningTransport.NFC,
-            nextSigningTransport(
-                current = SigningTransport.USB,
-                usbPresent = false,
-                nfcPresent = true,
-            ),
-        )
+    fun sameCardReinsertedIsANewVisit() {
+        assertNotEquals(signingTransport(reader, nfc, 1), signingTransport(reader, nfc, 2))
     }
 
     @Test
-    fun goneUsbWithoutFallbackReleasesTheLatch() {
-        assertNull(
-            nextSigningTransport(
-                current = SigningTransport.USB,
-                usbPresent = false,
-                nfcPresent = false,
-            ),
-        )
+    fun changedCertificateBreaksTheSelectionEvenIfNamesAreIdentical() {
+        val next =
+            details.copy(
+                authenticationIdentity = AuthenticationCardIdentity.of("other leaf".encodeToByteArray()),
+            )
+        assertNotEquals(signingTransport(reader, nfc, 1), signingTransport(reader.copy(cardDetails = next), nfc, 1))
+        assertNotEquals(signingTransport(empty, nfc, 1), signingTransport(empty, nfc.copy(cardDetails = next), 1))
     }
 
     @Test
-    fun goneNfcFallsBackToUsb() {
-        assertEquals(
-            SigningTransport.USB,
-            nextSigningTransport(
-                current = SigningTransport.NFC,
-                usbPresent = true,
-                nfcPresent = false,
-            ),
-        )
+    fun nfcVisitSurvivesATapButNotARegistrationChange() {
+        val selected = signingTransport(empty, nfc, 1)
+        assertEquals(selected, signingTransport(empty, nfc.copy(tagGeneration = 1), 1))
+        assertNotEquals(selected, signingTransport(empty, nfc.copy(registrationGeneration = 1L), 1))
     }
 
     @Test
-    fun goneNfcWithoutFallbackReleasesTheLatch() {
-        assertNull(
-            nextSigningTransport(
-                current = SigningTransport.NFC,
-                usbPresent = false,
-                nfcPresent = false,
-            ),
-        )
+    fun insertingUsbDoesNotInheritAnNfcVisit() {
+        assertNotEquals(signingTransport(empty, nfc, 1), signingTransport(reader, nfc, 1))
     }
 }
