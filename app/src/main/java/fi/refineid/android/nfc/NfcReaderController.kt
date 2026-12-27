@@ -204,7 +204,7 @@ internal class NfcReaderController(
                     awaitCardReady()
                 }
             },
-            onCardLost = ::cardLeftField,
+            onCardLost = { generation -> cardLeftField(generation, promptLocally = true) },
         )
 
     internal val qualifiedCardService: QualifiedCardService =
@@ -217,7 +217,8 @@ internal class NfcReaderController(
             currentGeneration = { probeGeneration },
             activeSession = { activeSession },
             onCertificatePaceRejected = CanSessionStore::drop,
-            onCertificateCardLost = ::cardLeftField,
+            // The signing request owns its tap prompt.
+            onCertificateCardLost = { generation -> cardLeftField(generation, promptLocally = false) },
         )
 
     internal val cardManagementService: CardManagementService =
@@ -1324,14 +1325,17 @@ internal class NfcReaderController(
 
     /** On the NFC worker, retire the lost session before delivering the failed read.
      * The registered identity can still answer a later tap. */
-    private fun cardLeftField(generation: Int) {
+    private fun cardLeftField(
+        generation: Int,
+        promptLocally: Boolean,
+    ) {
         if (generation != probeGeneration) return
         val sessionWasActive = activeSession != null
         closeActiveSession()
         publishAsync(
             generation,
             NfcReaderStatus.WAITING_FOR_CARD,
-            awaitingCard = sessionWasActive,
+            awaitingCard = promptLocally && sessionWasActive,
         )
     }
 

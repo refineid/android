@@ -9,6 +9,7 @@ import androidx.compose.ui.test.assertHasNoClickAction
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -51,6 +52,8 @@ import fi.refineid.android.core.QualifiedSignResult
 import fi.refineid.android.core.QualifiedSigningAlgorithm
 import fi.refineid.android.nfc.NfcReaderSnapshot
 import fi.refineid.android.nfc.NfcReaderStatus
+import fi.refineid.android.rapp.RappAuthAction
+import fi.refineid.android.rapp.RappAuthorizationInbox
 import fi.refineid.android.settings.TimestampAuthorityConfiguration
 import fi.refineid.android.settings.TimestampAuthorityRepository
 import fi.refineid.android.usb.CardPresence
@@ -390,6 +393,49 @@ internal class MainScreenTest {
         composeRule
             .onNodeWithTag(UiAutomationIds.FORGET_IDENTITY_ACTION)
             .assertDoesNotExist()
+    }
+
+    @Test
+    fun emptyReaderOffersOneRemoteTapAndOneCancellationClearsBothWaits() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val inbox = RappAuthorizationInbox(context)
+        var cancelled = false
+        val waiting = mutableStateOf(false)
+        val empty = UsbReaderSnapshot(status = ReaderConnectionStatus.READY, cardPresence = CardPresence.NOT_PRESENT)
+        composeRule.setContent {
+            RefineIdTheme {
+                MainScreen(
+                    snapshot = empty,
+                    onRequestPermission = {},
+                    hasNfc = true,
+                    nfcSnapshot =
+                        NfcReaderSnapshot(
+                            status = NfcReaderStatus.WAITING_FOR_CARD,
+                            isPrimed = true,
+                            holderName = SYNTHETIC_HOLDER_NAME,
+                            awaitingCard = waiting.value,
+                        ),
+                    onCancelAwaitingCard = { waiting.value = false },
+                    rappInbox = inbox,
+                )
+            }
+        }
+        composeRule.runOnIdle {
+            inbox.updateForeground(true)
+            inbox.showTapPrompt("request", "Computer", RappAuthAction.DOCUMENT_SIGN) { cancelled = true }
+        }
+        val prompt = composeRule.onNodeWithTag("RappCardTapMessage")
+        prompt.assertIsDisplayed().assertTextEquals(context.getString(R.string.hold_card_against_back))
+        composeRule.runOnIdle { waiting.value = true }
+        prompt.assertIsDisplayed()
+        composeRule.onNodeWithTag(UiAutomationIds.NFC_CARD_TAP_DIALOG).assertDoesNotExist()
+        composeRule.onNodeWithText(context.getString(R.string.cancel)).performClick()
+        prompt.assertDoesNotExist()
+        composeRule.onNodeWithTag(UiAutomationIds.NFC_CARD_TAP_DIALOG).assertDoesNotExist()
+        composeRule.runOnIdle {
+            assertEquals(true, cancelled)
+            assertEquals(false, waiting.value)
+        }
     }
 
     @Test

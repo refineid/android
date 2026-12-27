@@ -344,7 +344,14 @@ internal fun MainScreen(
 
     rappInbox?.currentTapPrompt?.let { prompt ->
         RappCardTapDialog(
-            prompt = prompt,
+            prompt =
+                prompt.copy(
+                    onCancel = {
+                        // A failed tap may have raised the reader's own prompt during this wait.
+                        if (nfcSnapshot.awaitingCard) onCancelAwaitingCard()
+                        prompt.onCancel()
+                    },
+                ),
             preferUsb = preferUsb,
             nfcStatus = nfcSnapshot.status,
             accessNumberKnown = nfcSnapshot.isPrimed || CanSessionStore.hasCan,
