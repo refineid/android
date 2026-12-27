@@ -71,6 +71,38 @@ class QueuedCardManagementServiceTest {
     }
 
     @Test
+    fun onlySuccessfulPin2ChangesAndResetsRefreshTheCurrentInsertion() {
+        val queue = ManualQueue()
+        val updates = mutableListOf<Int>()
+        var generation = INITIAL_GENERATION
+        val session = RecordingManagementSession()
+        val service =
+            QueuedCardManagementService(
+                worker = queue.worker,
+                postResult = queue.postResult,
+                isReady = { true },
+                currentGeneration = { generation },
+                onPin2Updated = { updates.add(it) },
+                activeSession = { session },
+            )
+        exerciseSecretOperations(service)
+        queue.drainAll()
+        assertEquals(listOf(generation, generation), updates)
+
+        updates.clear()
+        exerciseSecretOperations(service)
+        queue.runWorker()
+        generation++
+        queue.runPosted()
+        assertTrue(updates.isEmpty())
+
+        session.pin2Outcome = ManageOutcome.Locked
+        exerciseSecretOperations(service)
+        queue.drainAll()
+        assertTrue(updates.isEmpty())
+    }
+
+    @Test
     fun wipesSecretsAndReturnsUnavailableImmediatelyWhenNotReady() {
         val queue = ManualQueue()
         val session = RecordingManagementSession()
@@ -301,6 +333,7 @@ class QueuedCardManagementServiceTest {
     ) : CardManagementSessionOps {
         val calls = mutableListOf<String>()
         var lastReadPinLengths: Boolean? = null
+        var pin2Outcome: ManageOutcome = ManageOutcome.Succeeded
         var allObservedSecretsWereNonZero = true
 
         override fun probeCredentialHealth(readPinLengths: Boolean): CardManagementResult<CredentialHealth> {
@@ -327,7 +360,7 @@ class QueuedCardManagementServiceTest {
             calls += OP_CHANGE_PIN2
             observeSecrets(currentPin, newPin)
             failureToThrow?.let { throw it }
-            return CardManagementResult.Success(ManageOutcome.Succeeded)
+            return CardManagementResult.Success(pin2Outcome)
         }
 
         override fun unblockPin1(
@@ -347,7 +380,7 @@ class QueuedCardManagementServiceTest {
             calls += OP_UNBLOCK_PIN2
             observeSecrets(puk, newPin)
             failureToThrow?.let { throw it }
-            return CardManagementResult.Success(ManageOutcome.Succeeded)
+            return CardManagementResult.Success(pin2Outcome)
         }
 
         override fun activateCard(

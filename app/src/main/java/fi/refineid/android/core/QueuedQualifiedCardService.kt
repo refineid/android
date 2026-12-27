@@ -120,6 +120,7 @@ internal class QueuedQualifiedCardService(
         inputMode = QualifiedSigningInputMode.MESSAGE,
         pin2 = pin2,
         input = content,
+        stillAllowed = { true },
         expectedCertificate = expectedCertificate,
         onResult = onResult,
     )
@@ -129,12 +130,14 @@ internal class QueuedQualifiedCardService(
         pin2: Pin2Submission,
         digest: ByteArray,
         expectedCertificate: NativeQualifiedCertificate,
+        stillAllowed: () -> Boolean,
         onResult: (QualifiedSignResult) -> Unit,
     ) = requestQualifiedInput(
         algorithm = algorithm,
         inputMode = QualifiedSigningInputMode.PREHASHED,
         pin2 = pin2,
         input = digest,
+        stillAllowed = stillAllowed,
         expectedCertificate = expectedCertificate,
         onResult = onResult,
     )
@@ -144,6 +147,7 @@ internal class QueuedQualifiedCardService(
         inputMode: QualifiedSigningInputMode,
         pin2: Pin2Submission,
         input: ByteArray,
+        stillAllowed: () -> Boolean,
         expectedCertificate: NativeQualifiedCertificate,
         onResult: (QualifiedSignResult) -> Unit,
     ) {
@@ -173,7 +177,9 @@ internal class QueuedQualifiedCardService(
             worker.execute {
                 val result =
                     try {
-                        if (isCurrentGeneration(generation)) {
+                        if (!stillAllowed()) {
+                            QualifiedSignResult.Failure(QualifiedSignFailure.CERTIFICATE_MISMATCH)
+                        } else if (isCurrentGeneration(generation)) {
                             activeSession()?.qualifiedSignInput(
                                 algorithm = algorithm,
                                 inputMode = inputMode,

@@ -136,6 +136,18 @@ class RappSessionFlowTest {
     }
 
     @Test
+    fun anIncompatibleBootstrapIsDifferentFromANetworkOrInputFailure() {
+        val reach = RappPairingSearch.Reach()
+        reach.record(RappPairingSearch.Attempt.NotOpened)
+        assertEquals(RappPairingSearch.Outcome.Unreachable, reach.noneTried())
+        reach.record(RappPairingSearch.Attempt.Refused)
+        assertEquals(RappPairingSearch.Outcome.NoneFound, reach.noneTried())
+        reach.record(RappPairingSearch.Attempt.VersionMismatch)
+        reach.record(RappPairingSearch.Attempt.NotOpened)
+        assertEquals(RappPairingSearch.Outcome.VersionMismatch, reach.noneTried())
+    }
+
+    @Test
     fun cardStatusNamesThePresentCardByItsCertificateFingerprint() {
         val der = RappTestCertificate.der
         assumeTrue("OpenSSL makes the synthetic certificate", der != null)
@@ -153,6 +165,17 @@ class RappSessionFlowTest {
         val status = (present as RappBridgeOutcome.CardStatus).status as RappCardStatus.Present
         assertEquals(RappCertificateFingerprint.of(certificate), status.fingerprint)
         assertEquals(RappSigningAvailability.AVAILABLE, status.signing)
+        val deferred =
+            send {
+                custodian.reportCardStatus(
+                    certificate.toWire(),
+                    RappCardReader.ABSENT,
+                    RappSigningAvailability.ON_DEMAND,
+                )
+            }.deliverTo(requester)
+        val pending = (deferred as RappBridgeOutcome.CardStatus).status as RappCardStatus.Present
+        assertEquals(status.fingerprint, pending.fingerprint)
+        assertEquals(RappSigningAvailability.ON_DEMAND, pending.signing)
         val restricted =
             send {
                 custodian.reportCardStatus(

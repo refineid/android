@@ -112,7 +112,7 @@ internal class CardDigestSigner(
             val attempt = Pin2Submission.fromOwnedBytes(pin.current.copyBytes())
             val result =
                 await<QualifiedSignResult> {
-                    card.requestQualifiedDigestSignature(algorithm, attempt, digest, certificate, it)
+                    card.requestQualifiedDigestSignature(algorithm, attempt, digest, certificate, onResult = it)
                 } ?: throw CardSignRefusal.Expired()
             when (result) {
                 is QualifiedSignResult.Success -> {

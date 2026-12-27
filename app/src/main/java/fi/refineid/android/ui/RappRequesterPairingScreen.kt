@@ -125,6 +125,7 @@ internal fun RappRequesterPairingScreen(
 private fun searchFailureReason(outcome: RappPairingSearch.Outcome): String =
     when (outcome) {
         RappPairingSearch.Outcome.NotAccepted -> stringResource(R.string.pairing_code_not_accepted)
+        RappPairingSearch.Outcome.VersionMismatch -> stringResource(R.string.pairing_version_mismatch)
         RappPairingSearch.Outcome.NoneFound -> stringResource(R.string.no_phone_in_pairing_mode)
         RappPairingSearch.Outcome.Unreachable -> stringResource(R.string.phone_unreachable)
         RappPairingSearch.Outcome.CeremonyEnded -> stringResource(R.string.pairing_ended_incomplete)

@@ -8,8 +8,20 @@ import fi.refineid.android.usb.UsbReaderSnapshot
 import uniffi.refineid_rapp.RappCardReader
 import uniffi.refineid_rapp.RappSigningAvailability
 
+/** USB insertion or NFC registration. Lifting a registered NFC card is not a new registration. */
+internal sealed interface RappCardRoute {
+    data class Usb(
+        val generation: Int,
+        val ready: Boolean,
+    ) : RappCardRoute
+
+    data class Nfc(
+        val registration: Long,
+    ) : RappCardRoute
+}
+
 /**
- * What `card.status` says on a session (RAPP v26.12.26 section 8.4 item 1):
+ * What `card.status` says on a session (RAPP v26.12.27 section 8.4 item 1):
  * the card this phone holds, and whether a card reader is connected to it.
  * A session is sent one right after `session.ready` and another whenever
  * either part changes.
@@ -35,3 +47,24 @@ internal data class RappCardReport(
             if (usb.status == ReaderConnectionStatus.NOT_CONNECTED) RappCardReader.ABSENT else RappCardReader.ATTACHED
     }
 }
+
+/** A return of the same card cannot revive a previous selection. */
+internal class RappCardLifetime {
+    class Insertion(
+        val route: RappCardRoute,
+    )
+
+    @Volatile
+    var current: Insertion? = null
+        private set
+
+    /** Called under the session lock, before a suspending status read. */
+    fun observe(route: RappCardRoute): Insertion =
+        current?.takeIf { it.route == route } ?: Insertion(route).also { current = it }
+}
+
+internal class RappSigningSelection(
+    val insertion: RappCardLifetime.Insertion,
+    val offer: RappOfferedCard.Present,
+    val leaf: RappCertificate,
+)

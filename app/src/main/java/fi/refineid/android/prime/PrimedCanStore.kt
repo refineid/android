@@ -33,6 +33,11 @@ internal class PrimedCanStore(
     private val preferenceName: String = DEFAULT_PREFERENCE_NAME,
     private val keyAlias: String = DEFAULT_KEY_ALIAS,
 ) {
+    /** Local lifetime of a registration, including replacement with the same card. */
+    @Volatile
+    var registrationGeneration: Long = 0
+        private set
+
     private val preferences =
         context.applicationContext.getSharedPreferences(preferenceName, Context.MODE_PRIVATE)
 
@@ -60,6 +65,7 @@ internal class PrimedCanStore(
         qualifiedCertificate: ByteArray?,
         holderName: String?,
     ) {
+        registrationGeneration++
         val encoder = Base64.getEncoder()
         preferences.edit {
             clear()
@@ -145,6 +151,7 @@ internal class PrimedCanStore(
             cipher.updateAAD(ENTRY_NAME.encodeToByteArray())
             ciphertext = cipher.doFinal(can)
             iv = cipher.iv
+            registrationGeneration++
             val committed =
                 preferences
                     .edit()
@@ -202,6 +209,8 @@ internal class PrimedCanStore(
         signing: RappSigningEvidence? = null,
     ) {
         val changed = der == null || !der.contentEquals(readAuthCertificateDer())
+        if (!changed && signing?.interrupted == true) return
+        if (changed) registrationGeneration++
         preferences.edit {
             if (changed) {
                 remove(ENTRY_QUALIFIED_CERT)
@@ -241,6 +250,7 @@ internal class PrimedCanStore(
 
     @Synchronized
     fun clear() {
+        registrationGeneration++
         val cleared = preferences.edit().clear().commit()
         if (!cleared) {
             // Stale ciphertext without a matching key self-heals on read.
@@ -303,3 +313,10 @@ internal class PrimedCanStore(
         const val CLEARED_BYTE: Byte = 0
     }
 }
+
+/** A cold tap with a stored CAN and the same authentication leaf is a read. */
+internal fun needsRegistration(
+    hasAccessNumber: Boolean,
+    registered: ByteArray?,
+    live: ByteArray,
+): Boolean = !hasAccessNumber || !live.contentEquals(registered)

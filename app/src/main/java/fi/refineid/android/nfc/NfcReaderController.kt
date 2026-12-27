@@ -47,8 +47,10 @@ import fi.refineid.android.core.attemptsLeft
 import fi.refineid.android.core.organizationPin1Refused
 import fi.refineid.android.core.primedAuthenticationCertificate
 import fi.refineid.android.core.primedQualifiedCertificate
+import fi.refineid.android.core.readOnOwnerThread
 import fi.refineid.android.diagnostics.AppTrace
 import fi.refineid.android.prime.PrimedCanStore
+import fi.refineid.android.prime.needsRegistration
 import fi.refineid.android.rapp.RappSigningEvidence
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -234,6 +236,7 @@ internal class NfcReaderController(
                     latestSnapshot.status == NfcReaderStatus.ACTIVATION_REQUIRED
             },
             currentGeneration = { probeGeneration },
+            onPin2Updated = ::refreshSigningAfterPin2Update,
             activeSession = { activeSession },
         )
 
@@ -1083,7 +1086,11 @@ internal class NfcReaderController(
                 .clear()
         }
         currentAuthCertDer = certDer.copyOf()
-        if (mintOnSuccess && opened.preflight.referenceScheme != NativePinReferenceScheme.ORGANIZATIONAL) {
+        val registering =
+            mintOnSuccess &&
+                opened.preflight.referenceScheme != NativePinReferenceScheme.ORGANIZATIONAL &&
+                needsRegistration(primedCanStore.hasAccessNumber(), primedCanStore.readAuthCertificateDer(), certDer)
+        if (registering) {
             primedCanStore.write(canBytes.copyOf())
             primedCanStore.writeHolderName(holderName)
             primedCardStored = true
@@ -1103,11 +1110,10 @@ internal class NfcReaderController(
             )
         activeSession = session
         val signing =
-            RappSigningEvidence.read(session.probeCredentialHealth(readPinLengths = false)) {
-                NativeContactlessSession.readQualifiedCertificateOnSession(
-                    exchange = NfcNativeBlockExchange(IsoDepCardChannel(isoDep)),
-                )
-            }
+            RappSigningEvidence.read(
+                session.probeCredentialHealth(readPinLengths = false),
+                session::readSetupCertificate,
+            )
         if (primedCardStored) primedCanStore.writeAuthCertificateDer(certDer, signing)
         val pin2ChangeRequired = signing.availability == RappSigningAvailability.PIN2_CHANGE_REQUIRED
         feedback.onCardSuccess()
@@ -1373,6 +1379,40 @@ internal class NfcReaderController(
 
     internal val sessionGeneration: Int
         get() = probeGeneration
+
+    // A successful unblock may leave the first-use flag unchanged. Only a
+    // fresh positive read can restore a withdrawn signing offer.
+    private fun refreshSigningAfterPin2Update(generation: Int) {
+        val auth = currentAuthenticationCertificateDer ?: return
+        val registration = primedCanStore.registrationGeneration
+
+        fun current() =
+            generation == probeGeneration &&
+                registration == primedCanStore.registrationGeneration &&
+                auth.contentEquals(currentAuthCertDer)
+        readOnOwnerThread(
+            probeExecutor,
+            mainHandler,
+            ::current,
+            { activeSession },
+            {},
+            { evidence: RappSigningEvidence? ->
+                if (evidence != null && !evidence.interrupted) {
+                    synchronized(primedCanStore) {
+                        if (!current() || !auth.contentEquals(primedCanStore.readAuthCertificateDer())) {
+                            return@readOnOwnerThread
+                        }
+                        primedCanStore.writeAuthCertificateDer(auth, evidence)
+                    }
+                    publish(latestSnapshot)
+                }
+            },
+        ) { card ->
+            card?.let {
+                RappSigningEvidence.read(it.probeCredentialHealth(readPinLengths = false), it::readQualifiedCertificate)
+            }
+        }
+    }
 
     /** Update whether the current EstEID 2025 NFC card still requires changing its initial PIN 2. */
     fun setPin2RequiresChangeBeforeSigning(

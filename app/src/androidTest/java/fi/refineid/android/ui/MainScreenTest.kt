@@ -580,6 +580,7 @@ internal class MainScreenTest {
                     pin2: Pin2Submission,
                     digest: ByteArray,
                     expectedCertificate: NativeQualifiedCertificate,
+                    stillAllowed: () -> Boolean,
                     onResult: (QualifiedSignResult) -> Unit,
                 ): Unit = error("card service must not be touched")
             }

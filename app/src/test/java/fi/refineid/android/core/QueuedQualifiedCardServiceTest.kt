@@ -14,6 +14,39 @@ import java.util.concurrent.RejectedExecutionException
 
 class QueuedQualifiedCardServiceTest {
     @Test
+    fun withdrawingAfterSubmissionStopsTheQueuedPinAndWipesIt() {
+        val queue = ManualQueue()
+        val session = RecordingQualifiedSession()
+        val service =
+            QueuedQualifiedCardService(
+                worker = queue.worker,
+                postResult = queue.postResult,
+                isReady = { true },
+                currentGeneration = { INITIAL_GENERATION },
+                activeSession = { session },
+            )
+        var allowed = true
+        val pin = TrackedPin2.create()
+        val results = mutableListOf<QualifiedSignResult>()
+        syntheticCertificate().use { certificate ->
+            service.requestQualifiedDigestSignature(
+                algorithm = QualifiedSigningAlgorithm.ECDSA_P384_SHA384,
+                pin2 = pin.submission,
+                digest = ByteArray(QualifiedSigningAlgorithm.ECDSA_P384_SHA384.digestLength),
+                expectedCertificate = certificate,
+                stillAllowed = { allowed },
+                onResult = results::add,
+            )
+        }
+        allowed = false
+        queue.runWorker()
+        queue.runPosted()
+        assertTrue(session.recordedSignInputs.isEmpty())
+        pin.assertWipedAndClosed()
+        assertEquals(QualifiedSignFailure.CERTIFICATE_MISMATCH, (results.single() as QualifiedSignResult.Failure).kind)
+    }
+
+    @Test
     fun executesCertificatePreflightAndSigningOnWorkerWithDefensiveCopies() {
         val queue = ManualQueue()
         val session = RecordingQualifiedSession()

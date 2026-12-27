@@ -53,6 +53,7 @@
     <string name="pairing_failed">Yhdistäminen epäonnistui</string>
     <string name="pairing_code">Yhdistämiskoodi</string>
     <string name="pairing_code_not_accepted">Yhdistämiskoodia ei hyväksytty.</string>
+    <string name="pairing_version_mismatch">Päivitä RefineID molemmissa laitteissa.</string>
     <string name="no_phone_in_pairing_mode">Yhdistämistilassa olevaa puhelinta ei löytynyt.</string>
     <string name="phone_unreachable">Puhelimeen ei saatu yhteyttä. Tarkista, että puhelin ja tämä laite ovat samassa verkossa.</string>
     <string name="pairing_ended_incomplete">Yhdistäminen päättyi kesken.</string>

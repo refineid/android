@@ -12,6 +12,7 @@ import fi.refineid.android.core.NativeCertificateReadResult
 import fi.refineid.android.core.NativePin1State
 import fi.refineid.android.core.NativePin2State
 import fi.refineid.android.core.NativePinReferenceScheme
+import fi.refineid.android.prime.needsRegistration
 import fi.refineid.android.usb.CardPresence
 import fi.refineid.android.usb.ReaderConnectionStatus
 import fi.refineid.android.usb.UsbReaderSnapshot
@@ -72,6 +73,44 @@ class RappCardReportTest {
         assertEquals(true, read)
         assertEquals(RappSigningAvailability.UNAVAILABLE, evidence.availability)
         assertNull(evidence.qualified)
+    }
+
+    @Test
+    fun fieldLossGivesNoRestrictionButKnownRestrictionsWithdrawSigning() {
+        val interrupted =
+            RappSigningEvidence.read(CardManagementResult.Success(ready)) {
+                NativeCertificateReadResult.Failure(NativeCertificateReadFailure.TRANSPORT_ERROR)
+            }
+        assertEquals(true, interrupted.interrupted)
+        assertNull(RappSigningEvidence.restriction(RappCardFailure.CARD_ERROR))
+        for (failure in listOf(RappCardFailure.RETRY_FLOOR, RappCardFailure.PIN2_BLOCKED)) {
+            assertEquals(RappSigningAvailability.UNAVAILABLE, RappSigningEvidence.restriction(failure)?.availability)
+        }
+        assertEquals(
+            RappSigningAvailability.PIN2_CHANGE_REQUIRED,
+            RappSigningEvidence.restriction(RappCardFailure.PIN2_CHANGE_REQUIRED)?.availability,
+        )
+    }
+
+    @Test
+    fun aColdTapOfTheRegisteredCardDoesNotReplaceSigningEvidence() {
+        val auth = "synthetic authentication certificate".encodeToByteArray()
+        assertEquals(false, needsRegistration(true, auth, auth.copyOf()))
+        assertEquals(true, needsRegistration(false, auth, auth.copyOf()))
+        assertEquals(true, needsRegistration(true, null, auth))
+        assertEquals(true, needsRegistration(true, auth, "replacement".encodeToByteArray()))
+    }
+
+    @Test
+    fun aFastReturnOfTheSamePhoneCardInvalidatesTheEarlierRead() {
+        val routes = RappCardLifetime()
+        val usb = RappCardRoute.Usb(1, ready = true)
+        val first = routes.observe(usb)
+        assertEquals(first, routes.observe(usb))
+        val registration = routes.observe(RappCardRoute.Nfc(1L))
+        assertNotEquals(first, routes.observe(usb))
+        assertNotEquals(registration, routes.observe(RappCardRoute.Nfc(1L)))
+        assertNotEquals(routes.current, routes.observe(RappCardRoute.Nfc(2L)))
     }
 
     @Test

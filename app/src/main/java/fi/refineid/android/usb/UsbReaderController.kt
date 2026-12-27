@@ -44,7 +44,6 @@ import fi.refineid.android.usb.ccid.CcidUsbSessionOpener
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withTimeoutOrNull
-import uniffi.refineid_rapp.RappSigningAvailability
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
@@ -189,6 +188,7 @@ internal class UsbReaderController(
             isCurrentGeneration = { generation ->
                 isStarted && generation == probeGeneration
             },
+            onPin2Updated = { if (isCardReady) publish(latestSnapshot) },
             activeSession = { activeSession },
         )
 
@@ -682,18 +682,18 @@ internal class UsbReaderController(
     }
 
     /** The health and qualified leaf belong to one uninterrupted insertion. */
-    internal suspend fun signingAvailability(): RappSigningAvailability {
+    internal suspend fun signingEvidence(): RappSigningEvidence {
         val generation = probeGeneration
-        val result = CompletableDeferred<RappSigningAvailability?>()
+        val result = CompletableDeferred<RappSigningEvidence?>()
         readOnOwnerThread(ioExecutor, mainHandler, {
             servesReads(generation)
-        }, { activeSession }, {}, { value: RappSigningAvailability? -> result.complete(value) }) { session ->
+        }, { activeSession }, {}, { value: RappSigningEvidence? -> result.complete(value) }) { session ->
             session?.let {
                 val health = it.probeCredentialHealth(readPinLengths = false)
-                RappSigningEvidence.read(health, it::readQualifiedCertificate).availability
+                RappSigningEvidence.read(health, it::readQualifiedCertificate)
             }
         }
-        return withTimeoutOrNull(RappCardRead.TIMEOUT_MS) { result.await() } ?: RappSigningAvailability.UNAVAILABLE
+        return withTimeoutOrNull(RappCardRead.TIMEOUT_MS) { result.await() } ?: RappSigningEvidence.unavailable()
     }
 
     override fun requestPin1AttemptsLeft(onResult: (Int?) -> Unit) {
