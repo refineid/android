@@ -68,7 +68,7 @@ fn load_anchors(
 ) -> Result<(TrustAnchors, bool), ListsFailure> {
     let _fetch_guard = match refresh {
         Refresh::CacheOnly => None,
-        Refresh::WhenDue | Refresh::Now => {
+        Refresh::WhenDue | Refresh::MissingChain | Refresh::Now => {
             Some(CACHE_FETCH.lock().unwrap_or_else(PoisonError::into_inner))
         }
     };
