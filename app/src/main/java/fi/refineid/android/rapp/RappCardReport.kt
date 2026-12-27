@@ -48,6 +48,29 @@ internal data class RappCardReport(
     }
 }
 
+/**
+ * RAPP section 8.4: a reader change ends the signing selection immediately.
+ * The phone can still confirm the same authentication certificate through
+ * the other reader while it checks that reader's signing eligibility.
+ */
+internal class RappReaderChange(
+    private val from: RappCardRoute,
+    private val to: RappCardRoute,
+    private val previous: RappCertificate,
+) {
+    suspend fun beforeSigningCheck(readIdentity: suspend () -> RappOfferedCard): RappOfferedCard {
+        val switching =
+            when (to) {
+                is RappCardRoute.Usb -> to.ready && from is RappCardRoute.Nfc
+                is RappCardRoute.Nfc -> from is RappCardRoute.Usb && from.ready
+            }
+        if (!switching) return RappOfferedCard.Absent
+        val current = readIdentity() as? RappOfferedCard.Present
+        if (current?.certificate != previous) return RappOfferedCard.Absent
+        return RappOfferedCard.Present(current.certificate, RappSigningAvailability.UNAVAILABLE)
+    }
+}
+
 /** A return of the same card cannot revive a previous selection. */
 internal class RappCardLifetime {
     class Insertion(
@@ -58,9 +81,42 @@ internal class RappCardLifetime {
     var current: Insertion? = null
         private set
 
+    private var published: Insertion? = null
+    var report: RappCardReport? = null
+        private set
+
     /** Called under the session lock, before a suspending status read. */
     fun observe(route: RappCardRoute): Insertion =
         current?.takeIf { it.route == route } ?: Insertion(route).also { current = it }
+
+    fun changeTo(insertion: Insertion): RappReaderChange? {
+        val previous = published ?: return null
+        val held = report?.card as? RappOfferedCard.Present ?: return null
+        if (previous === insertion) return null
+        return RappReaderChange(previous.route, insertion.route, held.certificate)
+    }
+
+    /** A matching interim report belongs to the new insertion even if no frame changed. */
+    fun publish(
+        insertion: Insertion,
+        update: RappCardReport,
+        send: () -> Boolean,
+    ): Boolean {
+        if (current !== insertion) return false
+        if (report != update) {
+            if (!send() || current !== insertion) return false
+            report = update
+        }
+        published = insertion
+        return true
+    }
+
+    fun reportedOn(insertion: Insertion): Boolean = published === insertion
+
+    fun endSession() {
+        published = null
+        report = null
+    }
 }
 
 internal class RappSigningSelection(
