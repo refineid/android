@@ -28,6 +28,15 @@ internal class TypedOrganizationPin1(
         held.getAndSet(Held(pin1, now()))?.pin1?.close()
     }
 
+    /** Serialize the final permission check with cancellation of a pending tap. */
+    @Synchronized
+    fun holdIfCurrent(
+        pin1: Pin1Submission,
+        current: () -> Boolean,
+    ) {
+        if (current()) hold(pin1) else pin1.close()
+    }
+
     /** The PIN that waits, handed over to the caller; null when none waits or its wait ended. */
     fun take(): Pin1Submission? {
         val taken = held.getAndSet(null) ?: return null
@@ -39,6 +48,7 @@ internal class TypedOrganizationPin1(
     }
 
     /** Zeroes the PIN that waits, if any. */
+    @Synchronized
     fun drop() {
         held.getAndSet(null)?.pin1?.close()
     }

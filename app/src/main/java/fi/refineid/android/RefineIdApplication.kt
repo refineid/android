@@ -322,6 +322,7 @@ class RefineIdApplication : Application() {
                 }
             },
             isCardReady = ::isAnyCardReady,
+            beginRemoteTap = nfcReaderController::beginRemoteTap,
             awaitCardReady = {
                 if (readerController.snapshot.cardPresence == CardPresence.PRESENT) {
                     readerController.awaitCardReady()

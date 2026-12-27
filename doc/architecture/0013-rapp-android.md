@@ -272,7 +272,13 @@ field, the NFC worker closes the stale session before delivering that
 result. A new tap must establish a working session with the selected
 card. Cancelling the tap ends both reader waits. An unanswered read
 expires after 20 seconds and ends the request. The late result is
-discarded. This step uses no PIN.
+discarded. The certificate request itself uses no PIN.
+
+A pending local tap takes precedence over a remote request. Cancelling
+a remote tap also ends its pending organization-card setup. The reader
+checks the request generation again after connecting, before starting
+the card operation or holding input for a later tap. A delayed failure
+cannot restore a cancelled prompt or its input.
 
 ## Version mismatch
 

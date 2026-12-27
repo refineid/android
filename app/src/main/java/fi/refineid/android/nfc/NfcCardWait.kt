@@ -100,3 +100,18 @@ internal object NfcCardWait {
             accessNumberKnown &&
             !opening
 }
+
+/** Main-thread ownership of the local prompt while a paired device waits for a tap. */
+internal class NfcTapPrompts {
+    private var owner: Any? = null
+
+    fun showLocal(requested: Boolean): Boolean = requested && owner == null
+
+    /** Leave an existing local wait alone. Otherwise release after queued reader callbacks. */
+    fun beginRemote(localWaiting: Boolean): (() -> Unit)? {
+        if (localWaiting) return null
+        val request = Any()
+        owner = request
+        return { if (owner === request) owner = null }
+    }
+}

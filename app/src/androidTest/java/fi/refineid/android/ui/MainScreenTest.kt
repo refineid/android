@@ -52,6 +52,7 @@ import fi.refineid.android.core.QualifiedSignResult
 import fi.refineid.android.core.QualifiedSigningAlgorithm
 import fi.refineid.android.nfc.NfcReaderSnapshot
 import fi.refineid.android.nfc.NfcReaderStatus
+import fi.refineid.android.nfc.NfcTapPrompts
 import fi.refineid.android.rapp.RappAuthAction
 import fi.refineid.android.rapp.RappAuthorizationInbox
 import fi.refineid.android.settings.TimestampAuthorityConfiguration
@@ -400,6 +401,7 @@ internal class MainScreenTest {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val inbox = RappAuthorizationInbox(context)
         var cancelled = false
+        val prompts = NfcTapPrompts()
         val waiting = mutableStateOf(false)
         val empty = UsbReaderSnapshot(status = ReaderConnectionStatus.READY, cardPresence = CardPresence.NOT_PRESENT)
         composeRule.setContent {
@@ -415,18 +417,21 @@ internal class MainScreenTest {
                             holderName = SYNTHETIC_HOLDER_NAME,
                             awaitingCard = waiting.value,
                         ),
-                    onCancelAwaitingCard = { waiting.value = false },
+                    onCancelAwaitingCard = { error("A remote request cancelled a local wait") },
                     rappInbox = inbox,
                 )
             }
         }
-        composeRule.runOnIdle {
-            inbox.updateForeground(true)
-            inbox.showTapPrompt("request", "Computer", RappAuthAction.DOCUMENT_SIGN) { cancelled = true }
-        }
+        val release =
+            composeRule.runOnIdle {
+                inbox.updateForeground(true)
+                val finishTap = checkNotNull(prompts.beginRemote(waiting.value))
+                inbox.showTapPrompt("request", "Computer", RappAuthAction.DOCUMENT_SIGN) { cancelled = true }
+                finishTap
+            }
         val prompt = composeRule.onNodeWithTag("RappCardTapMessage")
         prompt.assertIsDisplayed().assertTextEquals(context.getString(R.string.hold_card_against_back))
-        composeRule.runOnIdle { waiting.value = true }
+        composeRule.runOnIdle { waiting.value = prompts.showLocal(true) }
         prompt.assertIsDisplayed()
         composeRule.onNodeWithTag(UiAutomationIds.NFC_CARD_TAP_DIALOG).assertDoesNotExist()
         composeRule.onNodeWithText(context.getString(R.string.cancel)).performClick()
@@ -434,8 +439,16 @@ internal class MainScreenTest {
         composeRule.onNodeWithTag(UiAutomationIds.NFC_CARD_TAP_DIALOG).assertDoesNotExist()
         composeRule.runOnIdle {
             assertEquals(true, cancelled)
-            assertEquals(false, waiting.value)
+            waiting.value = prompts.showLocal(true)
+            release()
         }
+        composeRule.onNodeWithTag(UiAutomationIds.NFC_CARD_TAP_DIALOG).assertDoesNotExist()
+        composeRule.runOnIdle {
+            waiting.value = prompts.showLocal(true)
+            assertEquals(null, prompts.beginRemote(waiting.value))
+        }
+        prompt.assertDoesNotExist()
+        composeRule.onNodeWithTag(UiAutomationIds.NFC_CARD_TAP_DIALOG).assertIsDisplayed()
     }
 
     @Test

@@ -11,6 +11,26 @@ import org.junit.Test
 
 class NfcCardWaitTest {
     @Test
+    fun anExistingLocalWaitIsIndependentOfThePairedPhoneRequest() {
+        val prompts = NfcTapPrompts()
+        assertEquals(null, prompts.beginRemote(localWaiting = true))
+        assertTrue(prompts.showLocal(true))
+    }
+
+    @Test
+    fun aLateReaderCallbackCannotReopenThePromptOrReleaseANewerWait() {
+        val prompts = NfcTapPrompts()
+        val firstDrained = checkNotNull(prompts.beginRemote(localWaiting = false))
+        assertFalse(prompts.showLocal(true))
+        val nextDrained = checkNotNull(prompts.beginRemote(localWaiting = false))
+        firstDrained()
+        assertFalse(prompts.showLocal(true))
+        nextDrained()
+        assertTrue(prompts.showLocal(true))
+        assertFalse(prompts.showLocal(false))
+    }
+
+    @Test
     fun aQuietWaitEndsAfterTheIdleAllowance() {
         assertEquals(
             STARTED + NfcCardWait.IDLE_MILLISECONDS,

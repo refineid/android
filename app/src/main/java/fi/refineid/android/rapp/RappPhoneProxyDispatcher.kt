@@ -99,6 +99,7 @@ internal class RappPhoneProxyDispatcher(
     private val qualifiedCardService: () -> QualifiedCardService?,
     private val isCardReady: () -> Boolean = { false },
     private val awaitCardReady: suspend () -> Boolean = { false },
+    private val beginRemoteTap: () -> (() -> Unit)?,
     private val offeredCard: suspend (Boolean) -> RappOfferedCard = { RappOfferedCard.Absent },
     private val cardRoute: () -> RappCardRoute = { RappCardRoute.Nfc(0L) },
     private val cardReader: () -> RappCardReader = { RappCardReader.ABSENT },
@@ -1606,22 +1607,35 @@ internal class RappPhoneProxyDispatcher(
     ): RappCardFailure? {
         if (!forcePrompt && isCardReady()) return null
         val cancelled = CompletableDeferred<Unit>()
-        AppTrace.rappCardPromptShown(action.name)
+        var finishTap: (() -> Unit)? = null
         act(bridge) { it.reportProgress(operationId.toWire(), RappProgressEvent.WAITING_FOR_CARD) }
         val ready =
             try {
-                withContext(Dispatchers.Main) {
-                    inbox.showTapPrompt(
-                        requestId = operationId.key,
-                        requester = requesterName(),
-                        action = action,
-                        onCancel = { cancelled.complete(Unit) },
-                    )
-                }
+                val shown =
+                    withContext(Dispatchers.Main) {
+                        // A pending local tap and its credential belong to the local operation.
+                        finishTap = beginRemoteTap() ?: return@withContext false
+                        AppTrace.rappCardPromptShown(action.name)
+                        inbox.showTapPrompt(
+                            requestId = operationId.key,
+                            requester = requesterName(),
+                            action = action,
+                            onCancel = {
+                                finishTap?.invoke()
+                                finishTap = null
+                                cancelled.complete(Unit)
+                            },
+                        )
+                        true
+                    }
+                if (!shown) return RappCardFailure.OPERATION_FAILED
                 RappCardRetry.awaitReady(cancelled, awaitCardReady)
             } finally {
                 AppTrace.rappCardPromptDismissed()
-                withContext(NonCancellable + Dispatchers.Main) { inbox.dismissTapPrompt(operationId.key) }
+                withContext(NonCancellable + Dispatchers.Main) {
+                    finishTap?.invoke()
+                    inbox.dismissTapPrompt(operationId.key)
+                }
                 act(bridge) { it.reportProgress(operationId.toWire(), RappProgressEvent.CARD_WAIT_ENDED) }
             }
         return when {

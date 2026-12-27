@@ -155,6 +155,8 @@ internal class NfcReaderController(
 
     /** Remote or local operations currently waiting on the card. */
     private val activeWaits = AtomicInteger(0)
+    private val tapPrompts = NfcTapPrompts()
+    private var remoteTapEnteredPin = false
 
     @Volatile
     private var currentAuthCertDer: ByteArray? = null
@@ -432,7 +434,7 @@ internal class NfcReaderController(
             }
             if (!ensureIsoDepConnected(isoDep)) {
                 // The card left before the PIN reached it: the PIN waits for its next tap.
-                typedOrganizationPin1.hold(pin1)
+                typedOrganizationPin1.holdIfCurrent(pin1) { generation == probeGeneration }
                 AppTrace.nfcSessionOpenFailed()
                 publishAsync(generation, NfcReaderStatus.WAITING_FOR_CARD, awaitingCard = true)
                 return
@@ -440,6 +442,11 @@ internal class NfcReaderController(
             val candidate = pin1.copyBytes()
             try {
                 val exchange = NfcNativeBlockExchange(IsoDepCardChannel(isoDep))
+                // Connecting can outlive the wait. Do not start a PIN operation after cancellation.
+                if (generation != probeGeneration) {
+                    pin1.close()
+                    return
+                }
                 when (val opened = NativeOrganizationCard.open(pin1, exchange)) {
                     is NativeOrganizationOpenResult.Opened -> {
                         handleOrganizationOpened(generation, opened, candidate, isoDep)
@@ -719,6 +726,7 @@ internal class NfcReaderController(
         pin1: Pin1Submission? = null,
     ) {
         checkMainThread()
+        if (pin1 != null) remoteTapEnteredPin = true
         if (can == null && pin1 != null && recognizedKind == NfcCardKind.ORGANIZATION && !isCardReady) {
             connectOrganization(pin1)
             return
@@ -775,7 +783,7 @@ internal class NfcReaderController(
                 val canBytes = inMemoryCanBytes ?: CanSessionStore.canBytes() ?: primedCanStore.read()
                 if (canBytes == null) {
                     isOpeningSession.set(false)
-                    pin1?.let(typedOrganizationPin1::hold)
+                    pin1?.let { typedOrganizationPin1.holdIfCurrent(it) { generation == probeGeneration } }
                     // A card with no access number, or one not read yet, says
                     // what it needs when it answers; a PIN 1 typed for it
                     // opens an organization card.
@@ -1171,7 +1179,7 @@ internal class NfcReaderController(
         if (organizationCard) {
             // The card named itself an organization card: the PIN 1 typed
             // with the access number opens it.
-            pin1?.let(typedOrganizationPin1::hold)
+            pin1?.let { typedOrganizationPin1.holdIfCurrent(it) { generation == probeGeneration } }
         } else {
             pin1?.close()
         }
@@ -1468,6 +1476,24 @@ internal class NfcReaderController(
         )
     }
 
+    /** The phone request shows its own prompt until the wait ends. */
+    fun beginRemoteTap(): (() -> Unit)? {
+        checkMainThread()
+        val release = tapPrompts.beginRemote(latestSnapshot.awaitingCard) ?: return null
+        remoteTapEnteredPin = false
+        return {
+            checkMainThread()
+            // Invalidate queued organization-card work before disposing of a pending PIN.
+            if (remoteTapEnteredPin && !isCardReady) cancelAuthenticationPreparation()
+            // An NFC open may finish after cancellation. Drain its posted state first.
+            try {
+                probeExecutor.execute { mainHandler.post { release() } }
+            } catch (_: RejectedExecutionException) {
+                release()
+            }
+        }
+    }
+
     fun cancelAwaitingCard() {
         checkMainThread()
         typedOrganizationPin1.drop()
@@ -1518,6 +1544,7 @@ internal class NfcReaderController(
         val kind = recognizedKind
         latestSnapshot =
             snapshot.copy(
+                awaitingCard = tapPrompts.showLocal(snapshot.awaitingCard),
                 // A kept organization card opens a citizen card with nothing.
                 isPrimed = primedCardStored && (kind != NfcCardKind.PERSONAL || !primedOrganizationOnly()),
                 holderName = holder,
