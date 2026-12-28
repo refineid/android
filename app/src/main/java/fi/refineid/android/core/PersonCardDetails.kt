@@ -20,6 +20,7 @@ internal data class PersonCardDetails(
     val issuer: String? = null,
     val signatureAlgorithm: String? = null,
     val authenticationIdentity: AuthenticationCardIdentity? = null,
+    val finnishCertificate: Boolean = false,
 ) {
     companion object {
         fun fromDer(der: ByteArray): PersonCardDetails? =
@@ -80,6 +81,11 @@ internal data class PersonCardDetails(
                     issuer = cleanIssuer,
                     signatureAlgorithm = x509.sigAlgName,
                     authenticationIdentity = AuthenticationCardIdentity.of(der),
+                    finnishCertificate =
+                        x509.issuerX500Principal
+                            .getName("RFC2253")
+                            .split(",")
+                            .contains("C=FI"),
                 )
             } catch (_: Exception) {
                 null

@@ -54,6 +54,7 @@ internal data class NfcReaderSnapshot(
     /** Increments when a live NFC session adopts a freshly discovered tag. */
     val tagGeneration: Int = 0,
     val registrationGeneration: Long = 0,
+    val canTravel: Boolean = false,
 )
 
 /** Why a card that answered cannot be used; the holder is told which. */

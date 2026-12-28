@@ -79,6 +79,8 @@ internal class UsbContactlessChannel(
         return result
     }
 
+    fun travelCan(): ByteArray? = can?.copyOf()
+
     fun releaseHeld() {
         if (heldSessionActive) {
             ops.closeHeldSession()

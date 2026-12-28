@@ -155,4 +155,17 @@ Myöntäjältä saatua koodia voi silti yrittää: kortti päättää eikä kulu
     <string name="browser_forward">Eteenpäin</string>
     <string name="browser_reload">Lataa uudelleen</string>
     <string name="browser_secure">Suojattu</string>
+    <string name="travel_read">Lue matkustusasiakirja</string>
+    <string name="travel_portrait">Kasvokuva</string>
+    <string name="travel_signature">Nimikirjoitus</string>
+    <string name="travel_name">Nimi</string>
+    <string name="travel_number">Asiakirjan numero</string>
+    <string name="travel_place">Aseta asiakirja puhelimen takaosaa vasten.</string>
+    <string name="travel_hold">Pidä paikallaan</string>
+    <string name="travel_meter">%1$d %%</string>
+    <string name="travel_request">%1$s pyytää seuraavia tietoja</string>
+    <string name="travel_share">Lue ja jaa kerran</string>
+    <string name="travel_save">Tallenna latauksiin</string>
+    <string name="travel_saved">Tallennettu Lataukset-kansioon</string>
+    <string name="travel_unavailable">Ei näytettäviä kuvia</string>
 </resources>

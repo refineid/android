@@ -25,6 +25,7 @@ import fi.refineid.android.core.QualifiedCardService
 import fi.refineid.android.core.QualifiedSignFailure
 import fi.refineid.android.core.QualifiedSignResult
 import fi.refineid.android.core.QualifiedSigningAlgorithm
+import fi.refineid.android.core.TravelResult
 import fi.refineid.android.core.authenticationFailure
 import fi.refineid.android.diagnostics.AppTrace
 import fi.refineid.android.prime.PrimedCanStore
@@ -35,6 +36,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.asCoroutineDispatcher
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -59,6 +61,7 @@ import uniffi.refineid_rapp.RappProgressEvent
 import uniffi.refineid_rapp.RappSessionBridge
 import uniffi.refineid_rapp.RappSignatureAlgorithm
 import uniffi.refineid_rapp.RappSigningAvailability
+import uniffi.refineid_rapp.RappTravelDocument
 import uniffi.refineid_rapp.rappFreshInstanceName
 import uniffi.refineid_rapp.rappQuitWithdrawalBoundMs
 import uniffi.refineid_rapp.rappRandomByteCounts
@@ -98,6 +101,7 @@ internal class RappPhoneProxyDispatcher(
     private val authCardService: () -> AuthenticationCardService?,
     private val qualifiedCardService: () -> QualifiedCardService?,
     private val isCardReady: () -> Boolean = { false },
+    private val travelAvailable: () -> Boolean = { false },
     private val awaitCardReady: suspend () -> Boolean = { false },
     private val beginRemoteTap: () -> (() -> Unit)?,
     private val offeredCard: suspend (Boolean) -> RappOfferedCard = { RappOfferedCard.Absent },
@@ -171,6 +175,8 @@ internal class RappPhoneProxyDispatcher(
 
     private var livenessJob: Job? = null
     private var operationJob: Job? = null
+    private var travelDeadline = 0UL
+    private var runningOperation: RappOperationId? = null
 
     /** Guards the session's state and its transport; frames are queued in the order their bridge sealed them. */
     private val sessionLock = Any()
@@ -191,6 +197,7 @@ internal class RappPhoneProxyDispatcher(
 
     private val statusUpdates = Mutex()
     private val routes = RappCardLifetime()
+    private var activeTravel: TravelApproval? = null
     private var restriction: RappSigningEvidence? = null
 
     @Volatile
@@ -426,7 +433,7 @@ internal class RappPhoneProxyDispatcher(
 
     /**
      * The card this phone holds, or its card reader, may have changed:
-     * reports both on the open session (RAPP v26.12.27 section 8.4 item 1).
+     * reports both on the open session (RAPP v26.12.28 section 8.4 item 1).
      * Present is a card in the reader, from insertion until removal or the
      * reader's detachment, or an NFC card the holder added to the phone,
      * until the holder removes it; a card busy with an operation, or one
@@ -438,10 +445,12 @@ internal class RappPhoneProxyDispatcher(
             val previous = routes.current
             val insertion = routes.observe(cardRoute())
             if (previous !== insertion) {
+                activeTravel?.withdraw()
                 selectedLeaf = null
                 restriction = null
             }
             val bridge = operationBridge ?: return
+            if (!travelAvailable()) activeTravel?.withdraw()
             val reader = cardReader()
             scope.launch(cardStatusLane) {
                 statusUpdates.withLock { reportCard(bridge, insertion, reader) }
@@ -465,7 +474,11 @@ internal class RappPhoneProxyDispatcher(
         val before =
             synchronized(sessionLock) {
                 if (bridge !== operationBridge || routes.current !== insertion || insertion.route != cardRoute()) return
-                if (interim != null && !publish(bridge, insertion, RappCardReport(interim, reader))) return
+                if (interim != null &&
+                    !publish(bridge, insertion, RappCardReport(interim, reader, travelAvailable()))
+                ) {
+                    return
+                }
                 restriction
             }
         val card = currentCard(includeSigning = true)
@@ -484,9 +497,12 @@ internal class RappPhoneProxyDispatcher(
                 } else {
                     card
                 }
-            val report = RappCardReport(actual, reader)
+            val report = RappCardReport(actual, reader, travelAvailable())
             if (publish(bridge, insertion, report)) {
                 cardReported?.complete(Unit)
+                activeTravel?.reported()
+            } else if (bridge === operationBridge) {
+                dropConnection(RappSessionFailureLog.TRANSPORT_CLOSED)
             }
         }
     }
@@ -497,7 +513,17 @@ internal class RappPhoneProxyDispatcher(
         report: RappCardReport,
     ): Boolean =
         routes.publish(insertion, report) {
-            val sent = act(bridge) { it.reportCardStatus(report.certificateWire(), report.reader, report.signing) }
+            val sent =
+                act(
+                    bridge,
+                ) {
+                    it.reportCardStatus(
+                        report.certificateWire(),
+                        report.reader,
+                        report.signing,
+                        travel = report.travel,
+                    )
+                }
             val sentHere = sent != null && operationBridge === bridge
             if (sentHere && routes.report?.card != report.card) selectedLeaf = null
             sentHere
@@ -1001,15 +1027,18 @@ internal class RappPhoneProxyDispatcher(
     }
 
     /** Queues [frame] on the transport that carries the session. */
-    private fun transportSend(frame: ByteArray) {
+    private fun transportSend(
+        frame: ByteArray,
+        delivery: TravelDelivery? = null,
+    ) {
         when (val transport = served) {
             RappServedTransport.Stream -> {
-                (activeListener ?: throw IOException("listener closed")).send(frame)
+                (activeListener ?: throw IOException("listener closed")).send(frame, delivery)
             }
 
             is RappServedTransport.Bluetooth -> {
                 val server = bleServer ?: throw IOException("server closed")
-                server.send(transport.link, frame)
+                server.send(transport.link, frame, delivery)
             }
 
             null -> {
@@ -1045,6 +1074,7 @@ internal class RappPhoneProxyDispatcher(
      */
     private fun act(
         bridge: RappOperationBridge,
+        delivery: TravelDelivery? = null,
         call: (RappOperationBridge) -> RappBridgeAction,
     ): RappBridgeOutcome? {
         synchronized(sessionLock) {
@@ -1056,9 +1086,12 @@ internal class RappPhoneProxyDispatcher(
                     return null
                 }
             if (outcome is RappBridgeOutcome.Send) {
+                outcome.interrupted?.let { interruptReportedOperation(it.operationId) }
                 try {
-                    transportSend(outcome.frame)
+                    outcome.transmit { transportSend(it, delivery) }
                 } catch (_: IOException) {
+                    delivery?.finish(false)
+                    if (outcome.interrupted != null) dropConnection(RappSessionFailureLog.TRANSPORT_CLOSED)
                 }
             }
             when (outcome) {
@@ -1170,12 +1203,14 @@ internal class RappPhoneProxyDispatcher(
         bridge: RappOperationBridge,
         data: ByteArray,
     ) {
-        when (val outcome = act(bridge) { it.receiveFrame(data, RappClock.monotonicMs()) }) {
+        val received = RappClock.monotonicMs()
+        when (val outcome = act(bridge) { it.receiveFrame(data, received) }) {
             null -> {
                 if (bridge === operationBridge) dropConnection(RappSessionFailureLog.PROTOCOL_VIOLATION)
             }
 
             is RappBridgeOutcome.Admitted -> {
+                travelDeadline = received + MAXIMUM_OPERATION_LIFETIME_MS
                 startOperation(bridge, outcome.operationId)
             }
 
@@ -1234,6 +1269,16 @@ internal class RappPhoneProxyDispatcher(
         operationJob?.cancel()
         operationJob = null
         dismissInbox()
+    }
+
+    /** The engine already sealed the terminal. Withdraw only that operation's prompt and worker. */
+    private fun interruptReportedOperation(id: RappOperationId) {
+        if (runningOperation != id) return
+        operationJob?.cancel()
+        operationJob = null
+        runningOperation = null
+        activeTravel?.takeIf { it.requestId == id.key }?.revoke()
+        scope.launch(Dispatchers.Main) { inbox.dismiss(id.key) }
     }
 
     /**
@@ -1320,6 +1365,7 @@ internal class RappPhoneProxyDispatcher(
         bridge: RappOperationBridge,
         operationId: RappOperationId,
     ) {
+        runningOperation = operationId
         val reported = cardReported
         operationJob =
             scope.launch(Dispatchers.IO) {
@@ -1384,6 +1430,10 @@ internal class RappPhoneProxyDispatcher(
     ) {
         AppTrace.rappOperationReceived(request.javaClass.simpleName)
         when (request) {
+            is RappRequest.ReadTravel -> {
+                readTravel(bridge, operationId, request)
+            }
+
             is RappRequest.WebEidAuthenticate -> {
                 webEidAuthenticate(bridge, operationId, request)
             }
@@ -1426,6 +1476,141 @@ internal class RappPhoneProxyDispatcher(
                 fail(bridge, operationId, RappCardFailure.OPERATION_FAILED)
             }
         }
+    }
+
+    private suspend fun readTravel(
+        bridge: RappOperationBridge,
+        operationId: RappOperationId,
+        request: RappRequest.ReadTravel,
+    ) {
+        awaitUnlock(bridge, operationId, RappAuthAction.TRAVEL)
+        val operation = currentCoroutineContext()
+        val wire = operationId.toWire()
+        val shown = CompletableDeferred<Boolean>()
+        val answer = Channel<TravelResult?>(capacity = 1, onUndeliveredElement = { it?.close() })
+
+        val deadline = travelDeadline
+        val source = checkNotNull(routes.current)
+        val requester = RappDisplayText.inert(requesterName())
+        check(requester.isNotBlank())
+        lateinit var prompt: TravelApproval
+
+        fun live() =
+            operation.isActive && bridge === operationBridge && !keyguard.isLocked &&
+                prompt.active && routes.current === source && source.route == cardRoute() &&
+                travelAvailable() && RappClock.monotonicMs() < deadline
+        prompt =
+            TravelApproval(
+                operationId.key,
+                requester,
+                request.identity,
+                request.fields,
+                shown = {
+                    if (!live()) {
+                        prompt.revoke()
+                    } else if (!shown.isCompleted) {
+                        val sent = act(bridge) { it.reportProgress(wire, RappProgressEvent.CONSENT_SHOWN) }
+                        shown.complete(sent is RappBridgeOutcome.Send)
+                    }
+                },
+                approve = {
+                    if (!live() || !shown.await()) {
+                        false
+                    } else {
+                        val command = approve(bridge, operationId) as? RappRequest.ReadTravel
+                        command?.fields?.mask == request.fields.mask && command.identity == request.identity
+                    }
+                },
+                authorized = ::live,
+                waiting = { waiting ->
+                    val event = if (waiting) RappProgressEvent.WAITING_FOR_CARD else RappProgressEvent.CARD_WAIT_ENDED
+                    live() && act(bridge) { it.reportProgress(wire, event) } is RappBridgeOutcome.Send
+                },
+                progress = { accepted, total ->
+                    live() &&
+                        act(bridge) {
+                            it.reportTravelProgress(wire, accepted.toULong(), total.toULong(), RappClock.monotonicMs())
+                        } is RappBridgeOutcome.Send
+                },
+                complete = { result ->
+                    if (answer.trySend(result).isFailure) result?.close()
+                },
+            )
+        try {
+            synchronized(sessionLock) {
+                check(live())
+                activeTravel = prompt
+            }
+            withContext(Dispatchers.Main) { if (prompt.active) inbox.askTravel(prompt) }
+            val result = answer.receive()
+            if (result == null || !live()) {
+                result?.close()
+                return failTravel(bridge, operationId, prompt)
+            }
+            result.use { read ->
+                val document = RappTravelDocument(read.portrait, read.signature, read.name, read.number)
+                sendTravel(bridge, operationId, document, prompt)
+            }
+        } finally {
+            synchronized(sessionLock) {
+                if (activeTravel === prompt) activeTravel = null
+            }
+            prompt.revoke()
+            answer.cancel()
+            shown.cancel()
+            withContext(NonCancellable + Dispatchers.Main) {
+                if (inbox.travel === prompt) inbox.dismiss(operationId.key)
+            }
+        }
+    }
+
+    private suspend fun failTravel(
+        bridge: RappOperationBridge,
+        operationId: RappOperationId,
+        prompt: TravelApproval,
+    ) {
+        val failure = prompt.failure()
+        val operation = currentCoroutineContext()
+        synchronized(sessionLock) {
+            if (operation.isActive && runningOperation == operationId &&
+                act(bridge) { it.expireDue(RappClock.monotonicMs()) } is RappBridgeOutcome.Idle
+            ) {
+                fail(bridge, operationId, failure)
+            }
+        }
+    }
+
+    /** At most one sealed response frame may wait on the transport at a time. */
+    private suspend fun sendTravel(
+        bridge: RappOperationBridge,
+        operationId: RappOperationId,
+        document: RappTravelDocument,
+        prompt: TravelApproval,
+    ) {
+        val live = prompt.authorized
+        val wire = operationId.toWire()
+        var first = true
+        do {
+            val delivery = TravelDelivery(live)
+            val action =
+                act(bridge, delivery) {
+                    check(live())
+                    val now = RappClock.monotonicMs()
+                    if (first) it.completeTravel(wire, document, now) else it.nextTravelFrame(wire, now)
+                } as? RappBridgeOutcome.Send
+            if (action == null) {
+                if (live()) prompt.validationFailed()
+                return failTravel(bridge, operationId, prompt)
+            }
+            if (!prompt.deliver(delivery)) {
+                // A sealed but undelivered sequence number cannot be skipped.
+                synchronized(sessionLock) {
+                    if (operationBridge === bridge) dropConnection(RappSessionFailureLog.TRANSPORT_CLOSED)
+                }
+                return
+            }
+            first = false
+        } while (action.moreTravelFrames)
     }
 
     /** Ends the operation with [failure], telling the holder when the retry floor refused (section 10.2). */
@@ -1740,6 +1925,7 @@ internal class RappPhoneProxyDispatcher(
                     }
                 }
 
+                is RappRequest.ReadTravel,
                 is RappRequest.BrowserAuthenticate,
                 is RappRequest.WebEidAuthenticate,
                 is RappRequest.SignDocument,
@@ -2537,7 +2723,7 @@ internal class RappPhoneProxyDispatcher(
             }
             val bridge = operationBridge ?: return
             val card = RappOfferedCard.Present(expected.offer.certificate, limited.availability)
-            publish(bridge, expected.insertion, RappCardReport(card, cardReader()))
+            publish(bridge, expected.insertion, RappCardReport(card, cardReader(), travelAvailable()))
         }
     }
 

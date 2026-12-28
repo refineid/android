@@ -157,4 +157,17 @@ A code from the issuer can still be tried: the card decides and spends nothing.<
     <string name="browser_forward">Forward</string>
     <string name="browser_reload">Reload</string>
     <string name="browser_secure">Secure</string>
+    <string name="travel_read">Read travel document</string>
+    <string name="travel_portrait">Portrait</string>
+    <string name="travel_signature">Handwritten signature</string>
+    <string name="travel_name">Name</string>
+    <string name="travel_number">Document number</string>
+    <string name="travel_place">Hold the document against the back of your phone.</string>
+    <string name="travel_hold">Keep still</string>
+    <string name="travel_meter">%1$d %%</string>
+    <string name="travel_request">%1$s requests the following</string>
+    <string name="travel_share">Read and share once</string>
+    <string name="travel_save">Save to Downloads</string>
+    <string name="travel_saved">Saved to Downloads</string>
+    <string name="travel_unavailable">No displayable images</string>
 </resources>

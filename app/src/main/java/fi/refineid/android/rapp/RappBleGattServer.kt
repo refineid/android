@@ -254,8 +254,10 @@ internal class RappBleGattServer(
     fun send(
         link: RappBleLink,
         frame: ByteArray,
+        delivery: TravelDelivery? = null,
     ) {
-        post { links.send(link, frame) }
+        delivery?.onAbort { post { links.abort(link) } }
+        post { links.send(link, frame, delivery) }
     }
 
     /** Ends [link] once what it already queued is indicated. */

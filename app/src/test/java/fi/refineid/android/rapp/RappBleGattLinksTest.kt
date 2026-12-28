@@ -3,6 +3,7 @@
 
 package fi.refineid.android.rapp
 
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -147,6 +148,39 @@ class RappBleGattLinksTest {
     private fun indicated(): ByteArray? =
         RappBleSarReassembler().use { central ->
             port.indications.map { central.receive(it.second, capacity(), port.now) }.lastOrNull()
+        }
+
+    @Test
+    fun travelFrameCompletesOnlyWithTheLastAcknowledgement() =
+        runBlocking {
+            val link = routedLink()
+            val frame = LONG_FRAME.encodeToByteArray()
+            val fragments = rappBleSarSegment(frame, capacity()).size
+            val delivery = TravelDelivery { true }
+            links.send(link, frame, delivery)
+            repeat(fragments) {
+                assertTrue(delivery.live())
+                links.notificationSent(CENTRAL, true)
+            }
+            assertFalse(delivery.live())
+            assertTrue(delivery.await())
+            assertArrayEquals(frame, indicated())
+        }
+
+    @Test
+    fun travelWithdrawalStopsPendingFragments() =
+        runBlocking {
+            val link = routedLink()
+            var live = true
+            val delivery = TravelDelivery { live }
+            links.send(link, LONG_FRAME.encodeToByteArray(), delivery)
+            assertEquals(1, port.indications.size)
+            live = false
+            links.notificationSent(CENTRAL, true)
+            assertEquals(1, port.indications.size)
+            assertFalse(delivery.await())
+            assertNull(indicated())
+            assertTrue(closes().isNotEmpty())
         }
 
     @Test

@@ -89,7 +89,12 @@ internal class RappLoopbackPeer(
         val bridge = checkNotNull(operation)
         val reported =
             RappBridgeOutcome.from(
-                bridge.reportCardStatus(certificate.toWire(), RappCardReader.ABSENT, RappSigningAvailability.AVAILABLE),
+                bridge.reportCardStatus(
+                    certificate.toWire(),
+                    RappCardReader.ABSENT,
+                    RappSigningAvailability.AVAILABLE,
+                    travel = false,
+                ),
             ) as RappBridgeOutcome.Send
         writeFrame(reported.frame)
     }

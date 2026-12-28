@@ -16,7 +16,7 @@ import kotlinx.coroutines.selects.select
  * it, or after the card counted it. The request waits for the card as any
  * other request does and reads the PIN's attempts again; it runs the command
  * once more only when the count it read before the first run shows the card
- * did not count it (credential custody, RAPP v26.12.27 section 10.2). A
+ * did not count it (credential custody, RAPP v26.12.28 section 10.2). A
  * second miss is the answer.
  */
 internal object RappCardRetry {

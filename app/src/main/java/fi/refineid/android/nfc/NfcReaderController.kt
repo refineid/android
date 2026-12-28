@@ -81,6 +81,7 @@ internal class NfcReaderController(
     private val applicationContext = context.applicationContext
     private val adapter: NfcAdapter? = NfcAdapter.getDefaultAdapter(applicationContext)
     internal val hasNfc: Boolean get() = adapter != null
+    internal val scannerEnabled: Boolean get() = adapter?.isEnabled == true
     private val mainHandler = Handler(Looper.getMainLooper())
     private val probeExecutor: ExecutorService = Executors.newSingleThreadExecutor()
     private val stateListeners = linkedSetOf<(NfcReaderSnapshot) -> Unit>()
@@ -107,6 +108,7 @@ internal class NfcReaderController(
             holderName = rememberedHolderName,
             cardDetails = rememberedDetails,
             registrationGeneration = primedCanStore.registrationGeneration,
+            canTravel = primedCanStore.hasAccessNumber() && rememberedDetails?.finnishCertificate == true,
         )
 
     @Volatile
@@ -244,10 +246,25 @@ internal class NfcReaderController(
             ) {
                 if (intent?.action == NfcAdapter.ACTION_ADAPTER_STATE_CHANGED) {
                     AppTrace.nfcAdapterStateChanged()
-                    refreshReaderMode()
+                    if (attachedActivity != null) {
+                        refreshReaderMode()
+                    } else {
+                        // Paired scanners advertise even without an activity.
+                        stateListeners.toList().forEach { it(latestSnapshot) }
+                    }
                 }
             }
         }
+
+    init {
+        if (hasNfc) {
+            applicationContext.registerReceiver(
+                adapterStateReceiver,
+                IntentFilter(NfcAdapter.ACTION_ADAPTER_STATE_CHANGED),
+                Context.RECEIVER_EXPORTED,
+            )
+        }
+    }
 
     private val readerCallback =
         NfcAdapter.ReaderCallback { tag -> onTagDiscovered(tag) }
@@ -260,11 +277,6 @@ internal class NfcReaderController(
             publish(NfcReaderSnapshot(status = NfcReaderStatus.NOT_AVAILABLE))
             return
         }
-        applicationContext.registerReceiver(
-            adapterStateReceiver,
-            IntentFilter(NfcAdapter.ACTION_ADAPTER_STATE_CHANGED),
-            Context.RECEIVER_EXPORTED,
-        )
         refreshReaderMode()
     }
 
@@ -276,15 +288,16 @@ internal class NfcReaderController(
         if (attachedActivity !== activity) {
             return
         }
+        travel(null)
         attachedActivity = null
         if (adapter != null) {
-            applicationContext.unregisterReceiver(adapterStateReceiver)
             adapter.disableReaderMode(activity)
             AppTrace.nfcReaderModeChanged(isEnabled = false)
         }
     }
 
     fun stop() {
+        if (hasNfc) applicationContext.unregisterReceiver(adapterStateReceiver)
         probeGeneration += 1
         typedOrganizationPin1.drop()
         latestIsoDep = null
@@ -317,6 +330,8 @@ internal class NfcReaderController(
      * access number is known, for as long as [NfcCardWait] allows.
      */
     suspend fun awaitCardReady(): Boolean {
+        if (travelReserved) return false
+        suppressAutomaticLogin = false
         if (isCardReady) {
             return true
         }
@@ -726,6 +741,12 @@ internal class NfcReaderController(
         pin1: Pin1Submission? = null,
     ) {
         checkMainThread()
+        if (travelReserved) {
+            can?.close()
+            pin1?.close()
+            return
+        }
+        suppressAutomaticLogin = false
         if (pin1 != null) remoteTapEnteredPin = true
         if (can == null && pin1 != null && recognizedKind == NfcCardKind.ORGANIZATION && !isCardReady) {
             connectOrganization(pin1)
@@ -853,6 +874,82 @@ internal class NfcReaderController(
                 // The executor only stops when the process is terminating.
             }
             publish(NfcReaderSnapshot(status = NfcReaderStatus.TURNED_OFF))
+            travelScan?.finish(null)
+        }
+    }
+
+    @Volatile
+    private var travelScan: fi.refineid.android.core.TravelScan? = null
+
+    @Volatile
+    private var localTravelReserved = false
+
+    @Volatile
+    private var remoteTravelReserved = false
+
+    private val travelReserved get() = localTravelReserved || remoteTravelReserved
+
+    /** Reserve before the UI attaches, including a request opened through a notification. */
+    fun reserveForRemoteTravel(reserved: Boolean) {
+        checkMainThread()
+        remoteTravelReserved = reserved
+        if (reserved) suppressLogin()
+    }
+
+    @Volatile
+    private var suppressAutomaticLogin = false
+
+    /** Do not let a document presented during consent or entry mint a login registration. */
+    fun reserveTravel() {
+        checkMainThread()
+        localTravelReserved = true
+        suppressLogin()
+    }
+
+    private fun suppressLogin() {
+        if (latestIsoDep != null || isOpeningSession.get()) suppressAutomaticLogin = true
+        probeGeneration += 1
+    }
+
+    fun travel(scan: fi.refineid.android.core.TravelScan?) {
+        checkMainThread()
+        travelScan?.close()
+        travelScan = scan
+        if (scan == null) {
+            localTravelReserved = false
+            return
+        }
+        if (attachedActivity == null || adapter?.isEnabled != true || tapToSign.inProgress || isOpeningSession.get()) {
+            scan.finish(null)
+            return
+        }
+        probeGeneration += 1
+        latestIsoDep = null
+        probeExecutor.execute(::closeActiveSession)
+        publish(NfcReaderSnapshot(status = NfcReaderStatus.WAITING_FOR_CARD))
+        refreshReaderMode(forceCycle = true, publishWaiting = false)
+    }
+
+    private fun readTravel(
+        scan: fi.refineid.android.core.TravelScan,
+        isoDep: IsoDep,
+    ) {
+        probeExecutor.execute {
+            if (travelScan !== scan || attachedActivity == null || scan.consumed) return@execute
+            scan.onDetected()
+            feedback.onCardDiscovered()
+            if (!ensureIsoDepConnected(isoDep)) {
+                scan.finish(null)
+                return@execute
+            }
+            try {
+                scan.run(
+                    NfcNativeBlockExchange(IsoDepCardChannel(isoDep)),
+                    { primedCanStore.read() },
+                ) { travelScan === scan && attachedActivity != null && scannerEnabled }
+            } finally {
+                dropConnection(isoDep)
+            }
         }
     }
 
@@ -876,6 +973,14 @@ internal class NfcReaderController(
             }
             return
         }
+        if (travelReserved) suppressAutomaticLogin = true
+        travelScan?.let { scan ->
+            readTravel(scan, isoDep)
+            return
+        }
+        // A resting travel document is re-polled after disconnect. Only a
+        // new explicit login, card wait or signing action may claim it.
+        if (travelReserved || (suppressAutomaticLogin && !tapToSign.inProgress)) return
         latestIsoDep = isoDep
         // A tap-to-sign in progress claims the tag before recognition, so
         // signing never depends on a card already resting in the field.
@@ -1550,6 +1655,7 @@ internal class NfcReaderController(
                 holderName = holder,
                 cardDetails = details,
                 registrationGeneration = primedCanStore.registrationGeneration,
+                canTravel = primedCanStore.hasAccessNumber() && rememberedDetails?.finnishCertificate == true,
                 cardKind = kind,
                 pin1AttemptsLeft = organizationPin1Attempts,
                 pin1Answer = organizationPin1Answer,

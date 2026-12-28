@@ -21,7 +21,7 @@ internal sealed interface RappCardRoute {
 }
 
 /**
- * What `card.status` says on a session (RAPP v26.12.27 section 8.4 item 1):
+ * What `card.status` says on a session (RAPP v26.12.28 section 8.4 item 1):
  * the card this phone holds, and whether a card reader is connected to it.
  * A session is sent one right after `session.ready` and another whenever
  * either part changes.
@@ -29,6 +29,7 @@ internal sealed interface RappCardRoute {
 internal data class RappCardReport(
     val card: RappOfferedCard,
     val reader: RappCardReader,
+    val travel: Boolean = false,
 ) {
     val signing: RappSigningAvailability
         get() = (card as? RappOfferedCard.Present)?.signing ?: RappSigningAvailability.UNAVAILABLE

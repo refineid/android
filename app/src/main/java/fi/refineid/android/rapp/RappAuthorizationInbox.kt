@@ -16,6 +16,7 @@ import fi.refineid.android.core.Pin2Submission
 internal enum class RappAuthAction {
     BROWSER_AUTH,
     DOCUMENT_SIGN,
+    TRAVEL,
 }
 
 internal sealed interface RappAuthRequest {
@@ -79,11 +80,33 @@ internal data class RappUnlockWait(
  */
 internal class RappAuthorizationInbox(
     private val context: Context,
+    private val reserveTravel: (Boolean) -> Unit = {},
 ) {
     private val notificationManager = RappNotificationManager(context)
 
-    var isForeground: Boolean = false
+    var isForeground by mutableStateOf(false)
         private set
+
+    var travel by mutableStateOf<TravelApproval?>(null)
+        private set
+
+    fun askTravel(request: TravelApproval) {
+        reserveTravel(true)
+        travel = request
+        if (!isForeground) {
+            notificationManager.postAuthorizationNotification(
+                request.requestId,
+                context.getString(R.string.travel_request, request.requester),
+            )
+        }
+    }
+
+    private fun cancelTravel() {
+        travel?.revoke()
+        travel = null
+        reserveTravel(false)
+        notificationManager.dismissNotification()
+    }
 
     var currentRequest by mutableStateOf<RappAuthRequest?>(null)
         private set
@@ -105,7 +128,7 @@ internal class RappAuthorizationInbox(
             notificationManager.dismissNotification()
         } else {
             currentRequest?.let {
-                notificationManager.postAuthorizationNotification(it.requestId, requestText(it))
+                notificationManager.postAuthorizationNotification(it.requestId, rappRequestText(context.resources, it))
             } ?: currentTapPrompt?.let {
                 notificationManager.postAuthorizationNotification(it.requestId, tapPromptText(it), waitsOnCard = true)
             } ?: currentUnlockWait?.let {
@@ -144,7 +167,7 @@ internal class RappAuthorizationInbox(
                 ).forDisplay()
         currentRequest = req
         if (!isForeground) {
-            notificationManager.postAuthorizationNotification(requestId, requestText(req))
+            notificationManager.postAuthorizationNotification(requestId, rappRequestText(context.resources, req))
         }
     }
 
@@ -180,7 +203,7 @@ internal class RappAuthorizationInbox(
                 ).forDisplay()
         currentRequest = req
         if (!isForeground) {
-            notificationManager.postAuthorizationNotification(requestId, requestText(req))
+            notificationManager.postAuthorizationNotification(requestId, rappRequestText(context.resources, req))
         }
     }
 
@@ -245,6 +268,7 @@ internal class RappAuthorizationInbox(
     }
 
     fun dismiss(requestId: String) {
+        if (travel?.requestId == requestId) cancelTravel()
         if (currentRequest?.requestId == requestId) {
             currentRequest = null
             notificationManager.dismissNotification()
@@ -260,6 +284,7 @@ internal class RappAuthorizationInbox(
     }
 
     fun cancel(requestId: String) {
+        if (travel?.requestId == requestId) cancelTravel()
         if (currentRequest?.requestId == requestId) {
             currentRequest?.onDenied?.invoke()
             currentRequest = null
@@ -276,18 +301,18 @@ internal class RappAuthorizationInbox(
         }
     }
 
-    private fun requestText(request: RappAuthRequest): String = rappRequestText(context.resources, request)
-
     private fun tapPromptText(prompt: RappCardTapPrompt): String =
         context.getString(R.string.remote_card_needed, prompt.requester)
 
     private fun unlockWaitText(wait: RappUnlockWait): String =
         when (wait.action) {
             RappAuthAction.BROWSER_AUTH -> context.getString(R.string.remote_authentication_request, wait.requester)
+            RappAuthAction.TRAVEL -> context.getString(R.string.travel_request, wait.requester)
             RappAuthAction.DOCUMENT_SIGN -> context.getString(R.string.remote_signature_request, wait.requester)
         }
 
     fun dismissAll() {
+        cancelTravel()
         currentRequest?.onDenied?.invoke()
         currentRequest = null
         currentTapPrompt?.onCancel?.invoke()

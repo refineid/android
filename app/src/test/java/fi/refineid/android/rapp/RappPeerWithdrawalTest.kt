@@ -144,7 +144,12 @@ class RappPeerWithdrawalTest {
         val (nextRequester, nextCustodian) = establish(pairing)
         val status =
             send {
-                nextCustodian.reportCardStatus(null, RappCardReader.ABSENT, RappSigningAvailability.UNAVAILABLE)
+                nextCustodian.reportCardStatus(
+                    null,
+                    RappCardReader.ABSENT,
+                    RappSigningAvailability.UNAVAILABLE,
+                    travel = false,
+                )
             }.deliverTo(nextRequester)
         assertTrue(status is RappBridgeOutcome.CardStatus)
     }

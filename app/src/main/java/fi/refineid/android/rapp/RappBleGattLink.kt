@@ -116,7 +116,15 @@ internal class RappBleLinkState(
     var routed: Boolean = false
 
     private val reassembler = RappBleSarReassembler()
-    private val outbound = ArrayDeque<ByteArray>()
+
+    private class Fragment(
+        val bytes: ByteArray,
+        val delivery: TravelDelivery?,
+        val last: Boolean,
+    )
+
+    private var inFlight: Fragment? = null
+    private val outbound = ArrayDeque<Fragment>()
 
     /** Whether no fragment waits to be indicated. */
     val drained: Boolean
@@ -146,7 +154,10 @@ internal class RappBleLinkState(
         }
 
     /** Queues the fragments that carry [frame]; false when the engine cannot segment it. */
-    fun enqueue(frame: ByteArray): Boolean {
+    fun enqueue(
+        frame: ByteArray,
+        delivery: TravelDelivery? = null,
+    ): Boolean {
         val capacity = capacity ?: return false
         val fragments =
             try {
@@ -154,12 +165,25 @@ internal class RappBleLinkState(
             } catch (_: RappBindingException) {
                 return false
             }
-        outbound.addAll(fragments)
+        fragments.forEachIndexed { index, bytes ->
+            outbound.addLast(Fragment(bytes, delivery, index == fragments.lastIndex))
+        }
         return true
     }
 
     /** The next fragment to indicate, if any. */
-    fun nextFragment(): ByteArray? = outbound.removeFirstOrNull()
+    fun nextFragment(): ByteArray? {
+        inFlight = outbound.removeFirstOrNull()
+        return inFlight?.bytes
+    }
+
+    fun authorized(): Boolean = inFlight?.delivery?.live() != false
+
+    fun confirmed() {
+        val fragment = inFlight ?: return
+        inFlight = null
+        if (fragment.last) fragment.delivery?.finish(true)
+    }
 
     /** Indicates what is queued, then ends. */
     fun beginClosing() {
@@ -170,6 +194,9 @@ internal class RappBleLinkState(
     fun end() {
         phase = Phase.CLOSED
         routed = false
+        inFlight?.delivery?.finish(false)
+        inFlight = null
+        outbound.forEach { it.delivery?.finish(false) }
         outbound.clear()
         try {
             reassembler.reset()

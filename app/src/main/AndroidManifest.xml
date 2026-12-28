@@ -50,6 +50,11 @@
         android:theme="@style/Theme.RefineID"
         android:networkSecurityConfig="@xml/network_security_config"
         android:usesCleartextTraffic="false">
+        <provider
+            android:name=".ui.TravelImageProvider"
+            android:authorities="${applicationId}.travel"
+            android:exported="false"
+            android:grantUriPermissions="true" />
         <!-- MainActivity is the system launcher entrypoint and must be exported for the OS launcher -->
         <!-- The main screen stays in portrait on phones; large screens running
              Android 16 or later ignore the request and lay the screen out as the

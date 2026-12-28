@@ -132,6 +132,7 @@ private enum class RequesterPermissionPending {
 @Composable
 internal fun MainScreen(
     snapshot: UsbReaderSnapshot,
+    travel: TravelController? = null,
     authenticationPreparation: fi.refineid.android.core.AuthenticationPreparation? = null,
     onAuthenticationRejected: (() -> Unit)? = null,
     onRequestPermission: () -> Unit,
@@ -469,7 +470,7 @@ internal fun MainScreen(
         val purpose =
             remoteAccessPreparation(
                 action = action,
-                cardReachable = hasNfc || snapshot.cardPresence == CardPresence.PRESENT,
+                cardReachable = !isActivationRequired && (usbCardReady || nfcSnapshot.holderName != null),
             )
         val preparation = authenticationPreparation
         if (purpose != null && preparation != null) {
@@ -485,9 +486,8 @@ internal fun MainScreen(
                 (hasNfc && nfcSnapshot.status != NfcReaderStatus.TURNED_OFF)
         ) &&
             !isActivationRequired
-    // The Card rows act on a known card, as on the iPhone, where Remote
-    // Access and PINs appear once a card has been read or sits in a reader;
-    // before that the home offers Verify and Read card alone.
+    // PIN management and browser actions need a selected login card.
+    // Scanner pairing and standalone travel reads have no such requirement.
     val cardAvailable =
         !isActivationRequired &&
             (usbCardReady || effectiveHolderName != null || remoteSigningAvailable)
@@ -528,6 +528,7 @@ internal fun MainScreen(
                 preferUsb = preferUsb,
                 isActivationRequired = isActivationRequired,
                 cards = cardItems,
+                travel = travel,
                 onForgetIdentity = forgetIdentity,
                 onWrongPin = onAuthenticationRejected ?: performFullIdentityReset,
                 onOpenDiagnostics = { destination = MainDestination.DIAGNOSTICS },
@@ -812,9 +813,11 @@ internal fun MainScreen(
         )
     }
 
-    if (showsUsbCanDialog) {
+    travel?.let { TravelDialog(it, rappInbox?.takeIf { inbox -> inbox.isForeground }?.travel) }
+    if (showsUsbCanDialog && travel?.view == null) {
         ReaderCanDialog(
             status = snapshot.status,
+            travel = travel,
             onDismiss = {
                 userDismissedUsbCanDialog = true
             },
@@ -847,6 +850,7 @@ private fun HomeScreen(
     preferUsb: Boolean,
     isActivationRequired: Boolean = false,
     cards: List<CardIdentityItem> = emptyList(),
+    travel: TravelController? = null,
     onForgetIdentity: (() -> Unit)?,
     onWrongPin: (() -> Unit)? = null,
     onOpenDiagnostics: () -> Unit = {},
@@ -939,9 +943,9 @@ private fun HomeScreen(
                 }
             }
 
-            // A tablet pairs from its Remote Access row, which shows
-            // without a card; the PINs and browser rows need one.
-            if (cardAvailable || showsRequesterPairingRow) {
+            // Pairing can precede the document, including a standalone passport.
+            val scannerAvailable = servesRemoteAccess && hasNfc && travel != null
+            if (cardAvailable || showsRequesterPairingRow || scannerAvailable) {
                 Section(stringResource(R.string.card)) {
                     NavigationGroup {
                         // Only a phone with NFC serves Remote Access; a tablet is a computer.
@@ -961,7 +965,9 @@ private fun HomeScreen(
                                     stringResource(if (isRemoteEnabled) R.string.on else R.string.off),
                                 onClick = onOpenRemoteAccess,
                             )
-                            HorizontalDivider(modifier = Modifier.padding(start = GROUP_DIVIDER_INSET))
+                            if (cardAvailable) {
+                                HorizontalDivider(modifier = Modifier.padding(start = GROUP_DIVIDER_INSET))
+                            }
                         } else if (showsRequesterPairingRow) {
                             NavigationRow(
                                 icon = painterResource(R.drawable.ic_satellite_alt),
@@ -1030,6 +1036,7 @@ private fun HomeScreen(
                 onOpenActivation = onOpenCardManagement,
                 pinCache = pinCache,
                 cards = cards,
+                travel = travel,
                 onRequestUsbCan = onRequestUsbCan,
             )
 
@@ -1092,6 +1099,7 @@ private fun IdentitySection(
     onOpenActivation: () -> Unit = {},
     pinCache: AuthenticationPinCache? = null,
     cards: List<CardIdentityItem> = emptyList(),
+    travel: TravelController? = null,
     onRequestUsbCan: (() -> Unit)? = null,
 ) {
     var showsNfcReadDialog by remember { mutableStateOf(false) }
@@ -1117,6 +1125,7 @@ private fun IdentitySection(
                             when {
                                 card.isSelected && card.isActivationRequired -> onOpenActivation()
                                 card.isSelected && onRequestUsbCan != null && card.details == null -> onRequestUsbCan()
+                                card.details != null && travel != null -> travel.open(card)
                                 else -> card.onSelect?.invoke()
                             }
                         },
@@ -1126,6 +1135,11 @@ private fun IdentitySection(
                 SingleIdentityRow(
                     holderName = holderName,
                     rowAction = rowAction,
+                    onDetails = {
+                        holderName?.let { name ->
+                            travel?.open(cards.singleOrNull() ?: CardIdentityItem("selected", name, ""))
+                        }
+                    },
                     pinCache = pinCache,
                     onForget = onForget,
                     onOpenActivation = onOpenActivation,
@@ -1139,6 +1153,15 @@ private fun IdentitySection(
                         }
                     },
                     onRequestUsbCan = onRequestUsbCan,
+                )
+            }
+            if (travel != null && (hasNfc || preferUsb)) {
+                HorizontalDivider(modifier = Modifier.padding(start = GROUP_DIVIDER_INSET))
+                NavigationRow(
+                    icon = painterResource(R.drawable.ic_contactless),
+                    label = stringResource(R.string.travel_read),
+                    tag = "TravelDocument",
+                    onClick = { travel.open(null) },
                 )
             }
         }
@@ -1161,6 +1184,7 @@ private fun IdentitySection(
 private fun SingleIdentityRow(
     holderName: String?,
     rowAction: IdentityRowAction,
+    onDetails: () -> Unit,
     pinCache: AuthenticationPinCache?,
     onForget: (() -> Unit)?,
     onOpenActivation: () -> Unit,
@@ -1173,10 +1197,28 @@ private fun SingleIdentityRow(
                 .fillMaxWidth()
                 .then(
                     when (rowAction) {
-                        IdentityRowAction.REQUEST_USB_CAN -> Modifier.clickable { onRequestUsbCan?.invoke() }
-                        IdentityRowAction.ASK_NFC_READ -> Modifier.clickable(onClick = onShowNfcRead)
-                        IdentityRowAction.ACTIVATE_CARD -> Modifier.clickable(onClick = onOpenActivation)
-                        IdentityRowAction.CONNECT_CARD, IdentityRowAction.NOTHING -> Modifier
+                        IdentityRowAction.REQUEST_USB_CAN -> {
+                            Modifier.clickable { onRequestUsbCan?.invoke() }
+                        }
+
+                        IdentityRowAction.ASK_NFC_READ -> {
+                            Modifier.clickable(onClick = onShowNfcRead)
+                        }
+
+                        IdentityRowAction.ACTIVATE_CARD -> {
+                            Modifier.clickable(onClick = onOpenActivation)
+                        }
+
+                        IdentityRowAction.NOTHING -> {
+                            Modifier.clickable(
+                                enabled = holderName != null,
+                                onClick = onDetails,
+                            )
+                        }
+
+                        IdentityRowAction.CONNECT_CARD -> {
+                            Modifier
+                        }
                     },
                 ).padding(horizontal = ROW_HORIZONTAL_PADDING, vertical = ROW_VERTICAL_PADDING)
                 .testTag(UiAutomationIds.IDENTITY_ROW),
@@ -1384,6 +1426,7 @@ private fun NfcCardTapDialog(
 @Composable
 private fun ReaderCanDialog(
     status: ReaderConnectionStatus,
+    travel: TravelController?,
     onDismiss: () -> Unit,
     onConnect: (CanSubmission) -> Unit,
 ) {
@@ -1431,6 +1474,15 @@ private fun ReaderCanDialog(
                     modifier = Modifier.fillMaxWidth(),
                     onKeyboardAction = { submit() },
                 )
+                if (travel != null && !isChecking) {
+                    TextButton(onClick = {
+                        canState.clearText()
+                        onDismiss()
+                        travel.open(null)
+                    }) {
+                        Text(stringResource(R.string.travel_read))
+                    }
+                }
             }
         },
         confirmButton = {
@@ -1688,8 +1740,7 @@ private fun NfcCredentialEntry(
                 if (isPrimed) {
                     null
                 } else {
-                    fi.refineid.android.core.CanSessionStore
-                        .remember(canState.text)
+                    CanSessionStore.remember(canState.text)
                     canEntrySubmission(canState.text)
                 }
             val pin1 = Pin1Submission.from(pinState.text)

@@ -152,7 +152,8 @@ internal class RappBleGattLinks<D : Any>(
         when {
             state == null -> {}
 
-            delivered -> {
+            delivered && state.authorized() -> {
+                state.confirmed()
                 drain(device, state)
             }
 
@@ -167,14 +168,24 @@ internal class RappBleGattLinks<D : Any>(
     fun send(
         link: RappBleLink,
         frame: ByteArray,
+        delivery: TravelDelivery? = null,
     ) {
-        val (device, state) = find(link) ?: return
-        if (state.phase != RappBleLinkState.Phase.OPEN || !state.routed) return
-        if (!state.enqueue(frame)) {
+        val active = find(link)
+        if (active == null || active.second.phase != RappBleLinkState.Phase.OPEN || !active.second.routed) {
+            delivery?.finish(false)
+            return
+        }
+        val (device, state) = active
+        if (!state.enqueue(frame, delivery)) {
+            delivery?.finish(false)
             end(state, RappBleLinkFailure.PROTOCOL_VIOLATION)
             return
         }
         drain(device, state)
+    }
+
+    fun abort(link: RappBleLink) {
+        find(link)?.let { end(it.second, RappBleLinkFailure.CANCELLED) }
     }
 
     /** Ends [link] once the frames already queued on it are indicated, or the drain limit passes. */
@@ -301,7 +312,7 @@ internal class RappBleGattLinks<D : Any>(
                 }
             }
 
-            port.indicate(device, fragment) -> {
+            state.authorized() && port.indicate(device, fragment) -> {
                 indicating += device
             }
 
