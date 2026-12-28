@@ -89,3 +89,8 @@
 -keep class fi.refineid.android.core.WebEidCommandGuard {
     public static boolean isLive();
 }
+
+-keepclassmembers class fi.refineid.android.core.TravelObserver {
+    public boolean isLive();
+    public boolean progress(int, int);
+}

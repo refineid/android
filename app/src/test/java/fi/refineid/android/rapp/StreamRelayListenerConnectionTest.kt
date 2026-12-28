@@ -238,6 +238,30 @@ class StreamRelayListenerConnectionTest {
     }
 
     @Test
+    fun aRevokedTravelFrameClosesTheStreamWithoutSendingItsPayload() {
+        val connected = CountDownLatch(1)
+        val listener = listener { if (it == StreamRelayEvent.Connected) connected.countDown() }
+        try {
+            peer(listener).use { socket ->
+                assertTrue(connected.await(EVENT_WAIT_SECONDS, TimeUnit.SECONDS))
+                val accepted = TravelDelivery { true }
+                listener.send(FROM_A.encodeToByteArray(), accepted)
+                assertTrue(runBlocking { withTimeout(SETTLE_LIMIT_MS) { accepted.await() } })
+                val input = DataInputStream(socket.getInputStream())
+                assertArrayEquals(FROM_A.encodeToByteArray(), StreamRelayFraming.read(input))
+                val withdrawn = TravelDelivery { false }
+                listener.send(FROM_A_LATE.encodeToByteArray(), withdrawn)
+                assertFalse(runBlocking { withdrawn.await() })
+                assertEquals(END_OF_STREAM, input.read())
+            }
+        } finally {
+            listener.close()
+        }
+        settle()
+        assertTrue(uncaught.isEmpty())
+    }
+
+    @Test
     fun aConnectionItsConnectedHandlerDropsEndsQuietly() {
         lateinit var listener: StreamRelayListener
         listener = listener { if (it == StreamRelayEvent.Connected) listener.disconnectClient() }

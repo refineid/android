@@ -101,6 +101,8 @@ internal data class UsbReaderSnapshot(
     val holderName: String? = null,
     val cardDetails: PersonCardDetails? = null,
     val pin2RequiresChangeBeforeSigning: Boolean = false,
+    val citizen: Boolean = false,
+    val accessKnown: Boolean = false,
     val availableReaders: List<UsbReaderInfo> = emptyList(),
 ) {
     val confirmedEmpty: Boolean
@@ -567,7 +569,7 @@ internal class UsbReaderController(
         val cardAwaitsAccessNumber =
             latestSnapshot.status == ReaderConnectionStatus.ACCESS_NUMBER_REQUIRED ||
                 latestSnapshot.status == ReaderConnectionStatus.WRONG_ACCESS_NUMBER
-        if (!isStarted || !cardAwaitsAccessNumber) {
+        if (travelReserved || remoteTravelReserved || !isStarted || !cardAwaitsAccessNumber) {
             can.close()
             AppTrace.usbContactlessConnectIgnored()
             return
@@ -635,6 +637,8 @@ internal class UsbReaderController(
                             status = ReaderConnectionStatus.READY,
                             cardPresence = CardPresence.PRESENT,
                             holderName = effectiveHolder,
+                            accessKnown = true,
+                            citizen = result.preflight.referenceScheme == NativePinReferenceScheme.CITIZEN,
                             cardDetails = cardDetails,
                             pin2RequiresChangeBeforeSigning = pin2ChangeRequired,
                         )
@@ -670,6 +674,23 @@ internal class UsbReaderController(
                 if (isStarted && generation == probeGeneration) {
                     publish(snapshot)
                 }
+            }
+        }
+    }
+
+    var travelReserved: Boolean = false
+    var remoteTravelReserved: Boolean = false
+
+    fun travel(scan: fi.refineid.android.core.TravelScan) {
+        checkMainThread()
+        val generation = probeGeneration
+        ioExecutor.execute {
+            fun current() = isStarted && generation == probeGeneration
+            val session = activeSession
+            if (current() && session != null && session.isCardPresent()) {
+                session.travel(scan, ::current)
+            } else {
+                scan.finish(null)
             }
         }
     }
@@ -890,6 +911,7 @@ internal class UsbReaderController(
                                     status = ReaderConnectionStatus.READY,
                                     cardPresence = CardPresence.PRESENT,
                                     holderName = holder,
+                                    citizen = result.citizen,
                                     cardDetails = cardDetails,
                                     pin2RequiresChangeBeforeSigning = result.pin2RequiresChangeBeforeSigning,
                                 )
@@ -931,7 +953,9 @@ internal class UsbReaderController(
                             }
                         },
                     )
-                    if (result is CcidSessionOpenResult.AccessNumberRequired) {
+                    if (!travelReserved && !remoteTravelReserved &&
+                        result is CcidSessionOpenResult.AccessNumberRequired
+                    ) {
                         // Contactless sessions on dual/contactless pads require
                         // the card access number (PACE) before card applications
                         // can be read. If CAN is already cached for this reader,

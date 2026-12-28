@@ -189,12 +189,23 @@ internal class StreamRelayListener(
             get() = !socket.isClosed && socket.isConnected
 
         /** Queues one encoded stream record behind the frames queued before it. */
-        fun write(record: ByteArray) {
+        fun write(
+            record: ByteArray,
+            delivery: TravelDelivery? = null,
+        ) {
+            delivery?.onAbort(::closeNow)
             lane.execute {
+                if (delivery != null && !delivery.live()) {
+                    delivery.finish(false)
+                    closeNow()
+                    return@execute
+                }
                 try {
                     output.write(record)
                     output.flush()
+                    delivery?.finish(true)
                 } catch (e: IOException) {
+                    delivery?.finish(false)
                     if (!socket.isClosed) AppTrace.rappListenerFailed("write_failed_${e.javaClass.simpleName}")
                     closeNow()
                 }
@@ -238,7 +249,7 @@ internal class StreamRelayListener(
                     try {
                         val frame = StreamRelayFraming.read(DataInputStream(socket.getInputStream()))
                         val reply = if (stopped()) null else answer(frame)
-                        reply?.let(StreamRelayFraming::encode)?.let(::write)
+                        reply?.let(StreamRelayFraming::encode)?.let { write(it) }
                     } catch (_: IOException) {
                     } finally {
                         close()
@@ -664,7 +675,10 @@ internal class StreamRelayListener(
      * connection writes it after the frames queued before it, off the
      * calling thread.
      */
-    fun send(frame: ByteArray) {
+    fun send(
+        frame: ByteArray,
+        delivery: TravelDelivery? = null,
+    ) {
         if (isClosed.get()) throw IOException("Listener is closed")
         val record = StreamRelayFraming.encode(frame) ?: throw IOException("Frame outside the stream framing")
         synchronized(this) {
@@ -672,7 +686,7 @@ internal class StreamRelayListener(
             if (BuildConfig.DEBUG) {
                 android.util.Log.d("STREAM_LISTENER", "Sending frame size=${frame.size}")
             }
-            current.write(record)
+            current.write(record, delivery)
         }
     }
 

@@ -23,6 +23,7 @@ mod organization_jni;
 mod pin_status;
 mod qualified_signer;
 mod timestamp_trust;
+mod travel;
 
 use authentication_signer::{
     AuthenticationSignFailure, AuthenticationSignature, AuthenticationSigningAlgorithm,

@@ -801,7 +801,7 @@ pub(crate) fn contactless_activate_card<T: CardTransport>(
 
 /// Reconstruct the typed CAN and run the PACE handshake. On failure the
 /// transport is handed back so the JNI border can inspect it.
-fn open_secure_channel<T: CardTransport>(
+pub(crate) fn open_secure_channel<T: CardTransport>(
     mut transport: T,
     can_bytes: Vec<u8>,
 ) -> Result<SmTransport<T, OpenedByCan>, (T, SecureChannelFailure)> {
@@ -861,7 +861,7 @@ fn open_secure_channel<T: CardTransport>(
 /// in plain). One replay-safe, credential-free SELECT MF absorbs that
 /// termination deterministically; its status word is deliberately not
 /// interpreted, and only transport-level faults stop the open.
-fn abort_stale_secure_messaging<T: CardTransport>(
+pub(crate) fn abort_stale_secure_messaging<T: CardTransport>(
     transport: &mut T,
 ) -> Result<(), SecureChannelFailure> {
     match transport.select_mf() {

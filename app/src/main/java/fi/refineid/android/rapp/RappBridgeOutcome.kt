@@ -3,6 +3,8 @@
 
 package fi.refineid.android.rapp
 
+import fi.refineid.android.core.AuthenticationCardIdentity
+import fi.refineid.android.core.TravelFields
 import uniffi.refineid_rapp.RappBridgeAction
 import uniffi.refineid_rapp.RappBridgeActionKind
 import uniffi.refineid_rapp.RappCardKeyProfile
@@ -27,7 +29,7 @@ import java.security.cert.X509Certificate
 
 /**
  * The identifier of one operation: a fresh random value of the size the
- * engine draws (RAPP v26.12.27 section 8.1 item 1).
+ * engine draws (RAPP v26.12.28 section 8.1 item 1).
  */
 internal class RappOperationId private constructor(
     private val bytes: ByteArray,
@@ -64,7 +66,7 @@ internal class RappOperationId private constructor(
     }
 }
 
-/** The SHA-256 digest of a card's authentication certificate in DER (RAPP v26.12.27 section 8.4 item 2). */
+/** The SHA-256 digest of a card's authentication certificate in DER (RAPP v26.12.28 section 8.4 item 2). */
 internal class RappCertificateFingerprint private constructor(
     private val digest: ByteArray,
 ) {
@@ -123,7 +125,7 @@ internal class RappCertificate private constructor(
     }
 }
 
-/** The card a custodian reports on a session (RAPP v26.12.27 section 8.4 item 1). */
+/** The card a custodian reports on a session (RAPP v26.12.28 section 8.4 item 1). */
 internal sealed interface RappCardStatus {
     /** A card can answer now; [fingerprint] names it. */
     class Present(
@@ -135,7 +137,7 @@ internal sealed interface RappCardStatus {
     data object Absent : RappCardStatus
 }
 
-/** The card this custodian can serve now (RAPP v26.12.27 section 8.4 item 1). */
+/** The card this custodian can serve now (RAPP v26.12.28 section 8.4 item 1). */
 internal sealed interface RappOfferedCard {
     /** A card coupled in a reader, or a primed card the holder can present, with its authentication certificate. */
     class Present(
@@ -167,9 +169,14 @@ internal class RappDocument(
     val digest: ByteArray,
 )
 
-/** What a requester asked of the card (RAPP v26.12.27 section 9). */
+/** What a requester asked of the card (RAPP v26.12.28 section 9). */
 internal sealed interface RappRequest {
     data object InspectCard : RappRequest
+
+    class ReadTravel(
+        val fields: TravelFields,
+        val identity: AuthenticationCardIdentity?,
+    ) : RappRequest
 
     data object ReadIdentity : RappRequest
 
@@ -224,6 +231,13 @@ internal sealed interface RappRequest {
             when (descriptor.kind) {
                 RappOperationKind.INSPECT_CARD -> {
                     InspectCard
+                }
+
+                RappOperationKind.READ_TRAVEL_DOCUMENT -> {
+                    ReadTravel(
+                        TravelFields(checkNotNull(descriptor.travelFields).toInt()),
+                        descriptor.certificateFingerprint?.let(AuthenticationCardIdentity::fromFingerprint),
+                    )
                 }
 
                 RappOperationKind.READ_IDENTITY -> {
@@ -310,7 +324,9 @@ internal sealed interface RappAnswer {
                     Signature(result.bytes.also { check(it.isNotEmpty()) })
                 }
 
-                RappResultKind.INSPECTION, RappResultKind.IDENTITY, RappResultKind.SIGNATURES -> {
+                RappResultKind.TRAVEL_DOCUMENT,
+                RappResultKind.INSPECTION, RappResultKind.IDENTITY, RappResultKind.SIGNATURES,
+                -> {
                     error(
                         "unrequested answer",
                     )
@@ -320,7 +336,7 @@ internal sealed interface RappAnswer {
 }
 
 /**
- * The close a frame carries when it ends the session (RAPP v26.12.27 section
+ * The close a frame carries when it ends the session (RAPP v26.12.28 section
  * 7.1 item 7). A close is acknowledged: the endpoint that receives one acts
  * on it and answers with its echo, and the sender waits for that echo.
  */
@@ -358,7 +374,16 @@ internal sealed interface RappBridgeOutcome {
     class Send(
         val frame: ByteArray,
         val close: RappSentClose?,
-    ) : RappBridgeOutcome
+        val moreTravelFrames: Boolean = false,
+        val interrupted: Terminal? = null,
+        private val followUpFrame: ByteArray? = null,
+    ) : RappBridgeOutcome {
+        /** A status change can seal both a report and a terminal response. */
+        fun transmit(send: (ByteArray) -> Unit) {
+            send(frame)
+            followUpFrame?.let(send)
+        }
+    }
 
     /**
      * The requester verified `session.ready`: deliver [hello], its
@@ -460,6 +485,7 @@ internal sealed interface RappBridgeOutcome {
          */
         fun from(action: RappBridgeAction): RappBridgeOutcome {
             check((action.frame != null) == (action.kind == RappBridgeActionKind.SEND_FRAME))
+            val interrupted = interruption(action)
             return when (action.kind) {
                 RappBridgeActionKind.SEND_FRAME -> {
                     check(action.closeSessionAfterSend == (action.closeReason != null))
@@ -474,7 +500,7 @@ internal sealed interface RappBridgeOutcome {
                         }
 
                         reason == null -> {
-                            Send(frame, null)
+                            Send(frame, null, action.moreTravelFrames, interrupted, action.followUpFrame)
                         }
 
                         action.awaitsCloseEcho -> {
@@ -535,6 +561,13 @@ internal sealed interface RappBridgeOutcome {
                     Closed(action.closeReason, action.sessionEnd)
                 }
             }
+        }
+
+        private fun interruption(action: RappBridgeAction): Terminal? {
+            val followUp = action.followUpFrame ?: return null
+            check(followUp.isNotEmpty() && action.frame != null && !action.moreTravelFrames)
+            check(action.closeReason == null && action.displayName == null)
+            return Terminal(operationId(action), checkNotNull(action.terminalReason))
         }
 
         private fun operationId(action: RappBridgeAction): RappOperationId =

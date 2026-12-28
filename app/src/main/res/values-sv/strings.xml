@@ -155,4 +155,17 @@ En kod från utfärdaren kan ändå prövas: kortet avgör och förbrukar inget.
     <string name="browser_forward">Framåt</string>
     <string name="browser_reload">Ladda om</string>
     <string name="browser_secure">Skyddad</string>
+    <string name="travel_read">Läs resehandling</string>
+    <string name="travel_portrait">Porträtt</string>
+    <string name="travel_signature">Namnteckning</string>
+    <string name="travel_name">Namn</string>
+    <string name="travel_number">Dokumentnummer</string>
+    <string name="travel_place">Håll handlingen mot telefonens baksida.</string>
+    <string name="travel_hold">Håll stilla</string>
+    <string name="travel_meter">%1$d %%</string>
+    <string name="travel_request">%1$s begär följande uppgifter</string>
+    <string name="travel_share">Läs och dela en gång</string>
+    <string name="travel_save">Spara i Hämtade filer</string>
+    <string name="travel_saved">Sparad i Hämtade filer</string>
+    <string name="travel_unavailable">Inga bilder att visa</string>
 </resources>

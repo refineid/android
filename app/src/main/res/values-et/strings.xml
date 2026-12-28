@@ -154,4 +154,17 @@
     <string name="browser_forward">Edasi</string>
     <string name="browser_reload">Laadi uuesti</string>
     <string name="browser_secure">Turvaline</string>
+    <string name="travel_read">Loe reisidokumenti</string>
+    <string name="travel_portrait">Portree</string>
+    <string name="travel_signature">Käsitsi kirjutatud allkiri</string>
+    <string name="travel_name">Nimi</string>
+    <string name="travel_number">Dokumendi number</string>
+    <string name="travel_place">Hoia dokumenti vastu telefoni tagakülge.</string>
+    <string name="travel_hold">Hoia paigal</string>
+    <string name="travel_meter">%1$d %%</string>
+    <string name="travel_request">%1$s küsib järgmisi andmeid</string>
+    <string name="travel_share">Loe ja jaga üks kord</string>
+    <string name="travel_save">Salvesta allalaadimistesse</string>
+    <string name="travel_saved">Salvestatud allalaadimiste kausta</string>
+    <string name="travel_unavailable">Kuvatavaid pilte ei ole</string>
 </resources>

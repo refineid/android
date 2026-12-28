@@ -59,6 +59,11 @@ class RappBridgeOutcomeTest {
         displayName: String? = null,
         sessionEnd: RappRequesterSessionEnd? = null,
     ) = RappBridgeAction(
+        followUpFrame = null,
+        travel = null,
+        accepted = null,
+        total = null,
+        moreTravelFrames = false,
         kind = kind,
         operationId = operationId,
         operation = operation,
@@ -92,6 +97,7 @@ class RappBridgeOutcomeTest {
         documentNames: List<String> = emptyList(),
         digests: List<ByteArray> = emptyList(),
     ) = RappOperationDescriptor(
+        travelFields = null,
         kind = kind,
         certificateFingerprint = null,
         displayContext = displayContext,

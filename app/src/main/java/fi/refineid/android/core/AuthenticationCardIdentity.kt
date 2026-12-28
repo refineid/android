@@ -16,6 +16,8 @@ import java.security.MessageDigest
 internal class AuthenticationCardIdentity private constructor(
     private val digest: ByteArray,
 ) {
+    fun fingerprint(): ByteArray = digest.copyOf()
+
     override fun equals(other: Any?): Boolean =
         other is AuthenticationCardIdentity && MessageDigest.isEqual(digest, other.digest)
 
@@ -24,6 +26,11 @@ internal class AuthenticationCardIdentity private constructor(
     override fun toString(): String = "AuthenticationCardIdentity"
 
     companion object {
+        fun fromFingerprint(value: ByteArray): AuthenticationCardIdentity {
+            require(value.size == MessageDigest.getInstance(DIGEST_ALGORITHM).digestLength)
+            return AuthenticationCardIdentity(value.copyOf())
+        }
+
         private const val DIGEST_ALGORITHM = "SHA-256"
         private const val CLEARED_BYTE: Byte = 0
 

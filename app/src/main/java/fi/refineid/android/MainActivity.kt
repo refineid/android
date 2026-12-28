@@ -38,8 +38,13 @@ class MainActivity : ComponentActivity() {
     private var nfcSnapshot by mutableStateOf(NfcReaderSnapshot())
     private lateinit var readerController: UsbReaderController
     private lateinit var nfcReaderController: NfcReaderController
+    private val travel by lazy {
+        fi.refineid.android.ui
+            .TravelController(readerController, nfcReaderController)
+    }
     private val readerStateListener: (UsbReaderSnapshot) -> Unit = { snapshot ->
         readerSnapshot = snapshot
+        travel.readerChanged()
     }
     private val nfcStateListener: (NfcReaderSnapshot) -> Unit = { snapshot ->
         nfcSnapshot = snapshot
@@ -62,8 +67,8 @@ class MainActivity : ComponentActivity() {
             View.IMPORTANT_FOR_CONTENT_CAPTURE_NO_EXCLUDE_DESCENDANTS
 
         readerController = (application as RefineIdApplication).readerController
-        readerController.addStateListener(readerStateListener)
         nfcReaderController = (application as RefineIdApplication).nfcReaderController
+        readerController.addStateListener(readerStateListener)
         nfcReaderController.addStateListener(nfcStateListener)
 
         val rappInbox = (application as RefineIdApplication).rappAuthorizationInbox
@@ -87,6 +92,7 @@ class MainActivity : ComponentActivity() {
                 Box {
                     MainScreen(
                         snapshot = readerSnapshot,
+                        travel = travel,
                         authenticationPreparation = preparation,
                         onAuthenticationRejected = app::invalidateAuthentication,
                         onRequestPermission = readerController::requestPermission,
@@ -130,6 +136,11 @@ class MainActivity : ComponentActivity() {
         nfcReaderController.attach(this)
         readerController.refresh(ReaderRefreshCause.APP_FOREGROUND)
         (application as RefineIdApplication).remoteCardModel.refresh()
+    }
+
+    override fun onPause() {
+        travel.dismiss()
+        super.onPause()
     }
 
     override fun onStop() {

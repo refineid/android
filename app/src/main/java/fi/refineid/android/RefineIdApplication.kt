@@ -152,7 +152,10 @@ class RefineIdApplication : Application() {
         timestampAuthorityStore = TimestampAuthorityStore(this)
         rappAuthorizationInbox =
             fi.refineid.android.rapp
-                .RappAuthorizationInbox(this)
+                .RappAuthorizationInbox(this) { reserved ->
+                    nfcReaderController.reserveForRemoteTravel(reserved)
+                    readerController.remoteTravelReserved = reserved
+                }
         registerActivityLifecycleCallbacks(
             object : ActivityLifecycleCallbacks {
                 private var resumedActivities = 0
@@ -322,6 +325,9 @@ class RefineIdApplication : Application() {
                 }
             },
             isCardReady = ::isAnyCardReady,
+            travelAvailable = {
+                nfcReaderController.scannerEnabled || readerController.snapshot.cardPresence == CardPresence.PRESENT
+            },
             beginRemoteTap = nfcReaderController::beginRemoteTap,
             awaitCardReady = {
                 if (readerController.snapshot.cardPresence == CardPresence.PRESENT) {

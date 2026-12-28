@@ -35,6 +35,7 @@ import fi.refineid.android.core.NativeCore
 import fi.refineid.android.core.NativePin1PreflightFailure
 import fi.refineid.android.core.NativePin1PreflightResult
 import fi.refineid.android.core.NativePin2PreflightResult
+import fi.refineid.android.core.NativePinReferenceScheme
 import fi.refineid.android.core.NativeQualifiedCertificate
 import fi.refineid.android.core.NativeQualifiedCore
 import fi.refineid.android.core.NativeQualifiedSignFailure
@@ -55,6 +56,7 @@ import kotlin.concurrent.thread
 internal sealed interface CcidSessionOpenResult {
     class Ready(
         val session: CcidUsbSession,
+        val citizen: Boolean = false,
         val pin2RequiresChangeBeforeSigning: Boolean = false,
     ) : CcidSessionOpenResult {
         override fun toString(): String = "Ready"
@@ -376,6 +378,15 @@ internal class CcidUsbSession(
             )
         }
         return NativeQualifiedCore.probePin2Status(exchange = null)
+    }
+
+    fun travel(
+        scan: fi.refineid.android.core.TravelScan,
+        current: () -> Boolean,
+    ) {
+        checkOwnerThread()
+        contactlessChannel.releaseHeld()
+        scan.run(null, contactlessChannel::travelCan) { current() && !isClosed && !cardRemoved }
     }
 
     fun isCardPresent(): Boolean {
@@ -1071,6 +1082,7 @@ internal class CcidUsbSessionOpener(
             is NativePin1PreflightResult.Success -> {
                 CcidSessionOpenResult.Ready(
                     session = session,
+                    citizen = preflight.preflight.referenceScheme == NativePinReferenceScheme.CITIZEN,
                     pin2RequiresChangeBeforeSigning = pin2RequiresChangeBeforeSigning,
                 )
             }
