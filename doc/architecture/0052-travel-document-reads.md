@@ -91,13 +91,24 @@ reads only text. Permission takes effect after the transport finishes
 sending a verified successful result. A queued or expired response grants
 nothing. A later request for just one image and the three document
 identifiers (1793 or 1794) shows the requesting device, fields, progress
-and Cancel without a second approval tap. A fresh verified DG1 must match
-the original issuer, document type and full number before any release.
+and Cancel without a second approval tap. The first request for each
+image reads it from the chip and checks a fresh verified DG1 against
+the original issuer, document type and full number.
+
+After the final successful send, the phone keeps that image's original
+encoded bytes and completed chip byte count in RAM under this permission.
+Keep the portrait and signature separately. An absent signature leaves
+no entry. For an identical covered request, check the permission,
+insertion and binding again. Report the original equal counts once,
+then send a fresh response for this operation without reading the chip.
+Discard each operation's result, frames and delivery state. A local
+view can neither supply nor use these images.
 
 This permission requires the same authenticated session, paired device,
 optional certificate fingerprint and continuously monitored insertion
-through the last send. A new decision replaces it. Loss of continuity,
-removal, forgetting the document, lock, backgrounding, cancellation,
+through the last send. A new decision replaces it. Wipe both images
+whenever permission ends, including on loss of removal monitoring.
+Loss of continuity, removal, forgetting the document, lock, backgrounding, cancellation,
 failure, withdrawal or disconnect revokes outstanding use and discards
 unfinished results. Screen-off and unlock events retire the permission
 even if the activity stays visible between session checks. Each USB
@@ -121,9 +132,9 @@ DG1 before releasing anything. NFC registration remains separate.
 | Wrong image under a selected name | Reuse the name after another insertion | Compare the SHA-256 authentication leaf fingerprint on the same PACE channel before selecting the travel application. Fail on any read error or mismatch. |
 | Reuse across documents | An unrelated request receives a replacement document | Bind USB access to the live insertion and compare verified DG1 identifiers when selected. Bind standalone NFC reuse to the open passport or foreground session and require all three identifiers. Reject stale checkouts without fallback. |
 | Entry approves the wrong request | A partial entry survives replacement or dismissal | Start with a new empty field per request, clear on disposal and accept completion once for the current foreground request only. |
-| Reuse of consent | A different requester receives the previous result | Require a fresh scan for every request. Scope on-demand images to the approved session, document and uninterrupted insertion. Wipe request-owned copies on completion, failure, cancellation, reader change, backgrounding, withdrawal or session end. |
+| Reuse of consent | A different requester receives a previous image | Allow reuse only for the identical covered selection on the approved connection, document and monitored insertion. Erase both images when that permission ends. Wipe each request's copy after delivery or interruption. |
 | Disclosure beyond consent | Read during setup, send extra fields, or reuse an old approval | Explicit invocation only. Pass the approved selection through JNI and release only the requested fields. Recheck the session, insertion, user decision and lock before sending progress and each result frame. |
-| Incomplete read looks successful | Estimate progress or publish before checking the chip files | Count retained bytes of EF.SOD, DG1 and the selected image files. Require MRZ checks and matching EF.SOD hashes before any result. This checks consistency only. |
+| Incomplete read looks successful | Estimate progress or publish before checking the chip files | Count retained bytes of EF.SOD, DG1 and the selected image files. Require MRZ checks and matching EF.SOD hashes before any result. Reuse only the final count from the verified read. This checks consistency only. |
 | Disclosure outlives the task | Publish after dismissal, card replacement or loss of activity | Withdraw the request, reject late results and clear the view on pause. A finished NFC result can survive the end of the tap. A USB result ends with its insertion. |
 | Withdrawal overtakes a queued result | Queue the full document while the link is stalled | Wait for each stream flush or final BLE indication acknowledgement. Check authorization at each write or fragment. Abort the connection if a sealed sequence number cannot be delivered. |
 | A travel tap registers a login identity | Automatic recognition claims the tag during approval or after a read | Reserve the reader during approval and CAN entry. A resting document cannot start login until the next deliberate login or signing action. |

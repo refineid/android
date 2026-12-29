@@ -539,6 +539,7 @@ internal class RappPhoneProxyDispatcher(
                     )
                 }
             val sentHere = sent != null && operationBridge === bridge
+            if (sentHere) inbox.travelCan.checkUsb(report)
             if (sentHere && routes.report?.card != report.card) selectedLeaf = null
             sentHere
         }
@@ -1619,24 +1620,7 @@ internal class RappPhoneProxyDispatcher(
                 result?.close()
                 return failTravel(bridge, operationId, prompt)
             }
-            result.use { read ->
-                val document =
-                    RappTravelDocument(
-                        read.portrait,
-                        read.signature,
-                        read.surname,
-                        read.givenNames,
-                        read.dateOfBirth,
-                        read.sex,
-                        read.personalNumber,
-                        read.nationality,
-                        read.issuingCountry,
-                        read.documentType,
-                        read.documentNumber,
-                        read.dateOfExpiry,
-                    )
-                sendTravel(bridge, operationId, document, prompt)
-            }
+            result.use { read -> sendTravel(bridge, operationId, read, prompt) }
         } finally {
             synchronized(sessionLock) {
                 if (activeTravel === prompt) activeTravel = null
@@ -1670,9 +1654,24 @@ internal class RappPhoneProxyDispatcher(
     private suspend fun sendTravel(
         bridge: RappOperationBridge,
         operationId: RappOperationId,
-        document: RappTravelDocument,
+        read: TravelResult,
         prompt: TravelApproval,
     ) {
+        val document =
+            RappTravelDocument(
+                read.portrait,
+                read.signature,
+                read.surname,
+                read.givenNames,
+                read.dateOfBirth,
+                read.sex,
+                read.personalNumber,
+                read.nationality,
+                read.issuingCountry,
+                read.documentType,
+                read.documentNumber,
+                read.dateOfExpiry,
+            )
         val startedNs = System.nanoTime()
         val live = prompt.authorized
         val wire = operationId.toWire()
@@ -1707,7 +1706,7 @@ internal class RappPhoneProxyDispatcher(
             }
             first = false
         } while (action.moreTravelFrames)
-        prompt.delivered(success = !expired)
+        prompt.delivered(success = !expired, read = read)
         if (!expired) AppTrace.rappOperationCompleted("travel_transfer", elapsedMicros(startedNs))
     }
 

@@ -72,6 +72,41 @@ internal class TravelResult private constructor(
     ) {
         fun matches(read: TravelResult) =
             issuer == read.issuingCountry && type == read.documentType && number == read.documentNumber
+
+        /** Only the original encoded image and its complete chip count survive the request. */
+        inner class Image(
+            read: TravelResult,
+            val total: Int,
+        ) : AutoCloseable {
+            init {
+                require(matches(read) && total > 0)
+                require((read.portrait != null) != (read.signature != null))
+            }
+
+            private val portrait = read.portrait?.copyOf()
+            private val signature = read.signature?.copyOf()
+
+            fun copyForDelivery() =
+                TravelResult(
+                    portrait = portrait?.copyOf(),
+                    signature = signature?.copyOf(),
+                    surname = null,
+                    givenNames = null,
+                    dateOfBirth = null,
+                    sex = null,
+                    personalNumber = null,
+                    nationality = null,
+                    issuingCountry = issuer,
+                    documentType = type,
+                    documentNumber = number,
+                    dateOfExpiry = null,
+                )
+
+            override fun close() {
+                portrait?.fill(0)
+                signature?.fill(0)
+            }
+        }
     }
 
     fun binding(): Binding? {
