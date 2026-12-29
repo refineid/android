@@ -103,7 +103,7 @@ internal fun NfcScreenCounter(showInitial: Boolean) {
 @Composable
 internal fun NfcPromptProgress(
     waitingForTap: Boolean = false,
-    enteringCan: Boolean = false,
+    enteringCredentials: Boolean = false,
 ) {
     val prompts = LocalNfcPrompts.current
     val token = remember { Any() }
@@ -116,7 +116,7 @@ internal fun NfcPromptProgress(
     val inherited = remember { mutableStateOf(frame?.takeIf { it.complete }) }
     // Capture only the frame left over when entry opens. The next read can
     // publish bytes before the prompt observes that entry has finished.
-    if (enteringCan) {
+    if (enteringCredentials) {
         val previous = remember { frame }
         SideEffect { inherited.value = previous }
         return

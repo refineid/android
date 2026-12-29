@@ -548,12 +548,15 @@ internal fun CardManagementScreen(
                             nfcSnapshot?.isPrimed == true || fi.refineid.android.core.CanSessionStore.hasCan
                         when {
                             nfcSnapshot?.cardKind == NfcCardKind.ORGANIZATION -> {
-                                OrganizationPin1Entry(
-                                    attemptsLeft = nfcSnapshot.pin1AttemptsLeft,
-                                    answer = nfcSnapshot.pin1Answer,
-                                    isOpening = nfcSnapshot.status == NfcReaderStatus.CONNECTING,
-                                    onSubmit = onOpenOrganization,
-                                )
+                                val opening = nfcSnapshot.status == NfcReaderStatus.CONNECTING
+                                NfcPromptProgress(waitingForTap = true, enteringCredentials = !opening)
+                                if (!opening) {
+                                    OrganizationPin1Entry(
+                                        attemptsLeft = nfcSnapshot.pin1AttemptsLeft,
+                                        answer = nfcSnapshot.pin1Answer,
+                                        onSubmit = onOpenOrganization,
+                                    )
+                                }
                             }
 
                             // A known access number opens the card on the tap.

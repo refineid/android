@@ -1323,12 +1323,24 @@ private fun ReadCardNfcDialog(
     val canState = remember { TextFieldState() }
     val canReady = canEntryReady(canState.text)
     val cardKind = snapshot.cardKind
-    val organizationReady =
-        cardKind == NfcCardKind.ORGANIZATION &&
-            (snapshot.status == NfcReaderStatus.CARD_READY || snapshot.status == NfcReaderStatus.ACTIVATION_REQUIRED)
-    LaunchedEffect(organizationReady) {
-        if (organizationReady) onDismiss()
+    val organization = cardKind == NfcCardKind.ORGANIZATION
+    val status = snapshot.status
+    // The tap dialog owns the wait. Cancelling leaves the reader idle,
+    // whereas a retap probes the card before opening the channel again.
+    var retapping by remember { mutableStateOf(false) }
+    if (snapshot.awaitingCard) {
+        SideEffect { retapping = true }
+        return
     }
+    val cancelled = retapping && status == NfcReaderStatus.WAITING_FOR_CARD
+    val done = status == NfcReaderStatus.CARD_READY || status == NfcReaderStatus.ACTIVATION_REQUIRED
+    if (cancelled || (organization && done)) {
+        LaunchedEffect(Unit) { onDismiss() }
+        return
+    }
+    val checkingRetap = retapping && status == NfcReaderStatus.CHECKING
+    val opening = checkingRetap || (organization && status == NfcReaderStatus.CONNECTING)
+    if (retapping && !checkingRetap) SideEffect { retapping = false }
 
     val submit = {
         canEntrySubmission(canState.text)?.let { can ->
@@ -1342,18 +1354,21 @@ private fun ReadCardNfcDialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(securePolicy = ScreenSecurity.dialogPolicy),
         title = {
-            Text(
-                text = stringResource(snapshot.readLabel()),
-                style = MaterialTheme.typography.titleLarge,
-                fontWeight = FontWeight.SemiBold,
-            )
+            if (!opening) {
+                Text(
+                    text = stringResource(snapshot.readLabel()),
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.SemiBold,
+                )
+            }
         },
         text = {
             Column(
                 modifier = Modifier.fillMaxWidth(),
                 verticalArrangement = Arrangement.spacedBy(16.dp),
             ) {
-                NfcPromptProgress(waitingForTap = true, enteringCan = cardKind != NfcCardKind.ORGANIZATION)
+                NfcPromptProgress(waitingForTap = true, enteringCredentials = !opening)
+                if (opening) return@Column
                 // The access number is ready before the tap; an organization
                 // card, which has none, is asked for PIN 1 once it answers.
                 when (cardKind) {
@@ -1371,7 +1386,6 @@ private fun ReadCardNfcDialog(
                         OrganizationPin1Entry(
                             attemptsLeft = snapshot.pin1AttemptsLeft,
                             answer = snapshot.pin1Answer,
-                            isOpening = snapshot.status == NfcReaderStatus.CONNECTING,
                             onSubmit = onOpenOrganization,
                         )
                     }
@@ -1379,7 +1393,7 @@ private fun ReadCardNfcDialog(
             }
         },
         confirmButton = {
-            if (cardKind != NfcCardKind.ORGANIZATION) {
+            if (!organization && !opening) {
                 Button(
                     onClick = submit,
                     enabled = canReady,
@@ -1484,18 +1498,21 @@ private fun ReaderCanDialog(
         },
         properties = DialogProperties(securePolicy = ScreenSecurity.dialogPolicy),
         title = {
-            Text(
-                text = stringResource(R.string.access_number_required),
-                style = MaterialTheme.typography.titleLarge,
-                fontWeight = FontWeight.SemiBold,
-            )
+            if (!isChecking) {
+                Text(
+                    text = stringResource(R.string.access_number_required),
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.SemiBold,
+                )
+            }
         },
         text = {
             Column(
                 modifier = Modifier.fillMaxWidth(),
                 verticalArrangement = Arrangement.spacedBy(16.dp),
             ) {
-                NfcPromptProgress(waitingForTap = true, enteringCan = !isChecking)
+                NfcPromptProgress(waitingForTap = true, enteringCredentials = !isChecking)
+                if (isChecking) return@Column
                 CanField(
                     state = canState,
                     testTag = UiAutomationIds.READER_CAN_FIELD,
@@ -1505,25 +1522,20 @@ private fun ReaderCanDialog(
             }
         },
         confirmButton = {
-            Button(
-                onClick = submit,
-                enabled = canReady,
-                modifier = Modifier.testTag(UiAutomationIds.READER_CONNECT_ACTION),
-            ) {
-                Text(
-                    stringResource(
-                        if (isChecking) R.string.checking else R.string.unlock,
-                    ),
-                )
+            if (!isChecking) {
+                Button(
+                    onClick = submit,
+                    enabled = canReady,
+                    modifier = Modifier.testTag(UiAutomationIds.READER_CONNECT_ACTION),
+                ) { Text(stringResource(R.string.unlock)) }
             }
         },
         dismissButton = {
-            OutlinedButton(
-                onClick = onDismiss,
-                enabled = !isChecking,
-                modifier = Modifier.testTag(UiAutomationIds.READER_CANCEL_ACTION),
-            ) {
-                Text(stringResource(R.string.cancel))
+            if (!isChecking) {
+                OutlinedButton(
+                    onClick = onDismiss,
+                    modifier = Modifier.testTag(UiAutomationIds.READER_CANCEL_ACTION),
+                ) { Text(stringResource(R.string.cancel)) }
             }
         },
     )

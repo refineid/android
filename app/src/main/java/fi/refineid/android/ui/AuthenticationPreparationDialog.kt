@@ -158,7 +158,7 @@ private fun PreparationCredentialsDialog(
         title = { Text(stringResource(title)) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                NfcPromptProgress(waitingForTap = organizationCard, enteringCan = asksCan)
+                NfcPromptProgress(enteringCredentials = true)
                 if (asksCan) {
                     CanField(
                         state = can,
