@@ -8,6 +8,7 @@ import fi.refineid.android.usb.ReaderConnectionStatus
 import fi.refineid.android.usb.UsbReaderSnapshot
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
@@ -28,6 +29,7 @@ import uniffi.refineid_rapp.RappSigningAvailability
 import uniffi.refineid_rapp.RappTerminalReason
 import uniffi.refineid_rapp.RappTravelDocument
 import uniffi.refineid_rapp.rappRandomByteCounts
+import java.io.IOException
 import java.security.MessageDigest
 import java.security.SecureRandom
 
@@ -516,6 +518,29 @@ class RappSessionFlowTest {
         assertTrue(catalog.allPairs().isEmpty())
         assertTrue(pairing.custodianVault.isRevoked(pairId.toWire()))
         assertTrue(RappStoredPairs.served(catalog, pairing.custodianVault).isEmpty())
+    }
+
+    @Test
+    fun authenticatedRevocationStillDestroysThePairingWhenTheEchoCannotBeSent() {
+        val pairing = pairing()
+        val catalog = RappPairCatalog(FakeSharedPreferences())
+        val pairId = pairing.custodian.pairing().id
+        catalog.savePair(pairId.toWire(), DISPLAY_NAME, PLATFORM, WALL_MS.toLong())
+        val (requester, custodian) = establish(pairing)
+        val close = send { requester.closeWithReason(RappCloseReason.PAIRING_REVOKED) }
+        val echo = close.deliverTo(custodian) as RappBridgeOutcome.Send
+        val routed = RappStoredPair(catalog.listPairs().single(), pairing.custodian, pairing.custodian.pairing())
+        val queued =
+            echo.transmit(
+                failed = { received ->
+                    assertEquals(RappCloseReason.PAIRING_REVOKED, received?.reason)
+                    RappPairRevocation.revoke(routed, catalog, pairing.custodianVault)
+                },
+                send = { throw IOException() },
+            )
+        assertFalse(queued)
+        assertTrue(catalog.allPairs().isEmpty())
+        assertTrue(pairing.custodianVault.isRevoked(pairId.toWire()))
     }
 
     @Test

@@ -495,6 +495,27 @@ internal class AuthenticationPreparationTest {
         }
 
     @Test
+    fun contactLossNeverReplaysACheckedOutPinEvenWhenTheSameCardAnswersAgain() =
+        runBlocking {
+            val backend =
+                Backend().apply {
+                    ready = AuthenticationReadiness(false, false, true)
+                    verifyAnswers.add(Pin1VerificationResult.CARD_UNAVAILABLE)
+                }
+            val cache = AuthenticationPinCache()
+            cache.recordVerified(syntheticPin().consume { it.copyOf() }, retention(CARD_A))
+            val preparation = AuthenticationPreparation(this, backend, cache)
+            preparation.start(AuthenticationPurpose.SIGN_IN) { error("unexpected continuation") }
+            withTimeout(TimeUnit.SECONDS.toMillis(TEST_TIMEOUT_SECONDS)) {
+                preparation.state.first { it is AuthenticationPreparationState.Credentials }
+            }
+            assertEquals(1, backend.verifications)
+            assertFalse(cache.hasPin)
+            assertFalse(backend.retained)
+            preparation.cancel()
+        }
+
+    @Test
     fun aPinHeldForTheConnectedCardIsSentWithoutAPrompt() =
         runBlocking {
             val backend = Backend().apply { ready = AuthenticationReadiness(false, false, true) }

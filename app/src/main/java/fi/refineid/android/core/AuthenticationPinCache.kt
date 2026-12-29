@@ -8,7 +8,7 @@ import java.security.SecureRandom
 
 /**
  * Process-lifetime PIN1 custody for repeated authentication (credential
- * custody; RAPP v26.11.2 section 11 item 2).
+ * custody; RAPP v26.12.29 section 11 item 2).
  *
  * A positively verified PIN1 is held only in scrubbed memory, bound to the
  * card that accepted it, and only when that card's PIN 1 counter read
@@ -33,43 +33,69 @@ internal class AuthenticationPinCache {
     private var heldPin: ByteArray? = null
     private var heldFingerprint: String? = null
     private var heldCard: AuthenticationCardIdentity? = null
+    private var heldRequester: Pin1Requester? = null
     private var custodyGeneration = 0L
+    private var currentLease = Pin1Lease(custodyGeneration)
     val generation: Long get() = synchronized(lock) { custodyGeneration }
+    val lease: Pin1Lease get() = synchronized(lock) { currentLease }
 
     /** Whether [submission] is the PIN 1 held for [card]. */
     fun isVerified(
         submission: Pin1Submission,
         card: AuthenticationCardIdentity,
+        requester: Pin1Requester? = null,
     ): Boolean =
         submission.peekBytes { bytes ->
+            val live = submission.isLive()
             val fingerprint = fingerprintOf(bytes)
             synchronized(lock) {
-                heldPin != null && heldFingerprint == fingerprint && heldCard == card
+                live && heldRequester == requester && heldFingerprint == fingerprint && heldCard == card &&
+                    (heldPin != null || submission.isHeld)
             }
         }
 
-    /** True when a PIN1 is held for some card. */
+    /** Local preparation cannot use a remote requester's approval. */
     val hasPin: Boolean
-        get() = synchronized(lock) { heldPin != null }
+        get() = synchronized(lock) { heldPin != null && heldRequester == null }
 
     /** True when a PIN1 is held for [card]. */
-    fun holds(card: AuthenticationCardIdentity): Boolean = synchronized(lock) { heldPin != null && heldCard == card }
+    fun holds(card: AuthenticationCardIdentity): Boolean =
+        synchronized(lock) { heldPin != null && heldCard == card && heldRequester == null }
 
     /**
      * The PIN1 held for [card] as a fresh submission, or null when none is
      * held for it. A PIN1 held for another card is destroyed: the card in
-     * use is not the one it was verified on.
+     * use is not the one it was verified on. A remote checkout consumes the
+     * only held copy. Only a successful live operation can restore it.
      */
-    fun take(card: AuthenticationCardIdentity): Pin1Submission? =
+    fun take(
+        card: AuthenticationCardIdentity,
+        requester: Pin1Requester? = null,
+        stillAllowed: () -> Boolean = { true },
+    ): Pin1Submission? =
         synchronized(lock) {
-            val held = heldPin ?: return null
-            if (heldCard != card) {
+            if (heldCard != null && heldCard != card) {
                 custodyGeneration += 1
                 clearHeldLocked()
                 return null
             }
-            Pin1Submission.fromOwnedBytes(held.copyOf())
+            if (heldRequester != requester) return null
+            val held = heldPin ?: return null
+            val token = currentLease
+            val bytes = if (requester == null) held.copyOf() else held.also { heldPin = null }
+            Pin1Submission.fromHeldBytes(bytes) { stillAllowed() && synchronized(lock) { currentLease === token } }
         }
+
+    /** Revoke only remote custody when its pairing or card route disappears. */
+    fun clearRemote(matches: (Pin1Requester) -> Boolean = { true }) {
+        synchronized(lock) {
+            val owner = heldRequester ?: return
+            if (matches(owner)) {
+                custodyGeneration += 1
+                clearHeldLocked()
+            }
+        }
+    }
 
     /**
      * True when these digits were already card-rejected for [card] this
@@ -103,7 +129,9 @@ internal class AuthenticationPinCache {
     ): Boolean {
         val fingerprint = fingerprintOf(pinBytes)
         synchronized(lock) {
-            if (expectedGeneration != null && expectedGeneration != custodyGeneration) {
+            if ((expectedGeneration != null && expectedGeneration != custodyGeneration) ||
+                (retention.lease != null && currentLease !== retention.lease)
+            ) {
                 pinBytes.fill(CLEARED_BYTE)
                 return false
             }
@@ -111,6 +139,7 @@ internal class AuthenticationPinCache {
             heldPin = pinBytes
             heldFingerprint = fingerprint
             heldCard = retention.card
+            heldRequester = retention.requester
             rejected.remove(RejectedPin(retention.card, fingerprint))
             return true
         }
@@ -120,16 +149,27 @@ internal class AuthenticationPinCache {
     fun recordRejected(
         pinBytes: ByteArray,
         card: AuthenticationCardIdentity? = null,
+        expectedLease: Pin1Lease? = null,
     ) {
         val fingerprint = fingerprintOf(pinBytes)
         pinBytes.fill(CLEARED_BYTE)
         synchronized(lock) {
+            if (expectedLease != null && currentLease !== expectedLease) return
             rejected.add(RejectedPin(card, fingerprint))
             if (heldFingerprint == fingerprint && (card == null || heldCard == card)) {
                 clearHeldLocked()
             }
         }
     }
+
+    /** Replacing a PIN within a single reader generation also replaces its lease. */
+    fun clearIfCurrent(expected: Pin1Lease): Pin1Lease? =
+        synchronized(lock) {
+            if (currentLease !== expected) return null
+            custodyGeneration += 1
+            clearHeldLocked()
+            currentLease
+        }
 
     fun clear() {
         synchronized(lock) {
@@ -143,6 +183,8 @@ internal class AuthenticationPinCache {
         heldPin = null
         heldFingerprint = null
         heldCard = null
+        heldRequester = null
+        currentLease = Pin1Lease(custodyGeneration)
     }
 
     private fun fingerprintOf(bytes: ByteArray): String {
@@ -163,3 +205,8 @@ internal class AuthenticationPinCache {
         const val CLEARED_BYTE: Byte = 0
     }
 }
+
+/** Identity of one cache state. Equal generation numbers alone cannot authorize a late result. */
+internal class Pin1Lease(
+    val generation: Long,
+)

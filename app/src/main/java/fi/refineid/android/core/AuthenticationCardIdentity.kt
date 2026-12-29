@@ -73,10 +73,26 @@ internal class AuthenticationCardIdentity private constructor(
  */
 internal class Pin1Retention private constructor(
     val card: AuthenticationCardIdentity,
+    val requester: Pin1Requester? = null,
+    val lease: Pin1Lease? = null,
 ) {
+    fun forRequester(
+        requester: Pin1Requester,
+        lease: Pin1Lease? = this.lease,
+    ): Pin1Retention = Pin1Retention(card, requester, lease)
+
     override fun toString(): String = "Pin1Retention"
 
     companion object {
+        fun fromPreflight(
+            card: AuthenticationCardIdentity,
+            preflight: NativePin1Preflight?,
+        ): Pin1Retention? {
+            if (preflight == null || !preflight.retryFloorPermits) return null
+            val scheme = preflight.referenceScheme
+            return if (preflight.state.attemptsLeft(scheme) == scheme.pinTryLimit()) Pin1Retention(card) else null
+        }
+
         /** The leave for [card] when its PIN 1 counter read [attemptsBefore]; null unless both say so. */
         fun of(
             card: AuthenticationCardIdentity?,
@@ -84,3 +100,6 @@ internal class Pin1Retention private constructor(
         ): Pin1Retention? = if (card != null && attemptsBefore == FINEID_PIN_TRY_LIMIT) Pin1Retention(card) else null
     }
 }
+
+/** The remote requester and physical card presence that received approval. */
+internal interface Pin1Requester

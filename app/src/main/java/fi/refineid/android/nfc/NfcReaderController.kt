@@ -15,8 +15,6 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
-import fi.refineid.android.RefineIdApplication
-import fi.refineid.android.core.AuthenticationCardIdentity
 import fi.refineid.android.core.AuthenticationPinCache
 import fi.refineid.android.core.CanSessionStore
 import fi.refineid.android.core.CanSubmission
@@ -37,7 +35,6 @@ import fi.refineid.android.core.NativePinReferenceScheme
 import fi.refineid.android.core.NativeQualifiedCertificate
 import fi.refineid.android.core.NfcCardKind
 import fi.refineid.android.core.PersonCardDetails
-import fi.refineid.android.core.Pin1Retention
 import fi.refineid.android.core.Pin1Submission
 import fi.refineid.android.core.Pin1Verification
 import fi.refineid.android.core.Pin1VerificationResult
@@ -58,9 +55,9 @@ import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withTimeoutOrNull
 import uniffi.refineid_rapp.RappSigningAvailability
 import java.io.IOException
-import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import java.util.concurrent.RejectedExecutionException
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.coroutines.resume
@@ -84,7 +81,15 @@ internal class NfcReaderController(
     internal val hasNfc: Boolean get() = adapter != null
     internal val scannerEnabled: Boolean get() = adapter?.isEnabled == true
     private val mainHandler = Handler(Looper.getMainLooper())
-    private val probeExecutor: ExecutorService = Executors.newSingleThreadExecutor()
+    private val probeExecutor = Executors.newSingleThreadScheduledExecutor()
+    internal val pinPresence =
+        NfcPinPresence<IsoDep>(
+            connected = { it.isConnected },
+            schedule = { action ->
+                probeExecutor.schedule(action, PRESENCE_CHECK_DELAY_MILLISECONDS.toLong(), TimeUnit.MILLISECONDS)
+            },
+            invalidate = pinCache::clear,
+        )
     private val stateListeners = linkedSetOf<(NfcReaderSnapshot) -> Unit>()
 
     @Volatile
@@ -202,6 +207,7 @@ internal class NfcReaderController(
 
     internal val authenticationCardService =
         NfcAuthenticationCardService(
+            presence = pinPresence,
             probeExecutor = probeExecutor,
             mainHandler = mainHandler,
             isReady = { latestSnapshot.status == NfcReaderStatus.CARD_READY },
@@ -258,6 +264,7 @@ internal class NfcReaderController(
             ) {
                 if (intent?.action == NfcAdapter.ACTION_ADAPTER_STATE_CHANGED) {
                     AppTrace.nfcAdapterStateChanged()
+                    if (!scannerEnabled) pinPresence.discovered(null)
                     if (attachedActivity != null) {
                         refreshReaderMode()
                     } else {
@@ -312,6 +319,7 @@ internal class NfcReaderController(
     }
 
     fun stop() {
+        pinPresence.discovered(null)
         if (hasNfc) applicationContext.unregisterReceiver(adapterStateReceiver)
         probeGeneration += 1
         typedOrganizationPin1.drop()
@@ -483,7 +491,7 @@ internal class NfcReaderController(
                 }
                 when (val opened = NativeOrganizationCard.open(pin1, exchange)) {
                     is NativeOrganizationOpenResult.Opened -> {
-                        handleOrganizationOpened(generation, opened, candidate, isoDep)
+                        handleOrganizationOpened(generation, opened, isoDep)
                         succeeded = true
                     }
 
@@ -509,7 +517,6 @@ internal class NfcReaderController(
     private fun handleOrganizationOpened(
         generation: Int,
         opened: NativeOrganizationOpenResult.Opened,
-        candidate: ByteArray,
         isoDep: IsoDep,
     ) {
         val identity = opened.identity
@@ -526,14 +533,7 @@ internal class NfcReaderController(
             fi.refineid.android.browser.BrowserSessionStorage
                 .clear()
         }
-        // The handshake proved the digits, and MSE:Set AT's answer before it is
-        // the counter custody decides on: held only at the full allowance.
-        val retention =
-            Pin1Retention.of(
-                AuthenticationCardIdentity.of(certDer),
-                identity.preflight.state.attemptsLeft(),
-            )
-        if (retention != null) pinCache.recordVerified(candidate.copyOf(), retention)
+        // This setup drops the field before the next operation, so the opening PIN ends here.
         CanSessionStore.drop()
         primedCanStore.writeOrganization(certDer, opened.qualifiedCertificate?.copyDer(), holderName)
         primedCardStored = true
@@ -794,6 +794,7 @@ internal class NfcReaderController(
         }
         val resting = latestIsoDep
         if (resting == null || !tagReachable { resting.isConnected }) {
+            pinPresence.release()
             latestIsoDep = null
             inMemoryCanBytes?.fill(0)
             // Only hold a typed PIN 1 for an organization card when the holder
@@ -929,6 +930,7 @@ internal class NfcReaderController(
         val nfcAdapter = adapter ?: return
         if (nfcAdapter.isEnabled) {
             if (forceCycle) {
+                pinPresence.discovered(null)
                 try {
                     nfcAdapter.disableReaderMode(activity)
                 } catch (_: IllegalStateException) {
@@ -1049,6 +1051,7 @@ internal class NfcReaderController(
         val passiveTap = passiveReadProgress(generation)
         val prompted = hasTapPrompt()
         val isoDep = IsoDep.get(tag)
+        pinPresence.discovered(isoDep)
         AppTrace.nfcTagDiscovered(isIsoDep = isoDep != null)
         // The stack re-polls a resting card after each closed connection;
         // an open session survives that by adopting the fresh handle.
@@ -1645,6 +1648,7 @@ internal class NfcReaderController(
     }
 
     private fun closeActiveSession() {
+        pinPresence.release()
         currentAuthCertDer = null
         activeSession?.close()
         activeSession = null
@@ -1654,6 +1658,7 @@ internal class NfcReaderController(
     fun forgetPrimedCard(onCleared: () -> Unit = {}) {
         checkMainThread()
         AppTrace.nfcPrimedForgotten()
+        pinPresence.discovered(null)
         CanSessionStore.drop()
         rememberedHolderName = null
         rememberedDetails = null

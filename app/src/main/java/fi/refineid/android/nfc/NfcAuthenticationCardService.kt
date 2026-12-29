@@ -3,6 +3,7 @@
 
 package fi.refineid.android.nfc
 
+import android.nfc.tech.IsoDep
 import android.os.Handler
 import android.os.Looper
 import fi.refineid.android.core.AuthenticationCardService
@@ -11,6 +12,7 @@ import fi.refineid.android.core.AuthenticationSignResult
 import fi.refineid.android.core.AuthenticationSigningAlgorithm
 import fi.refineid.android.core.AuthenticationSigningInputMode
 import fi.refineid.android.core.NativeAuthenticationCertificate
+import fi.refineid.android.core.NativePin1Preflight
 import fi.refineid.android.core.Pin1Submission
 import fi.refineid.android.core.WebEidCommandGuard
 import fi.refineid.android.core.readOnOwnerThread
@@ -26,6 +28,7 @@ import java.util.concurrent.RejectedExecutionException
  * published snapshot returns to waiting.
  */
 internal class NfcAuthenticationCardService(
+    private val presence: NfcPinPresence<IsoDep>,
     private val probeExecutor: ExecutorService,
     private val mainHandler: Handler,
     private val isReady: () -> Boolean,
@@ -35,6 +38,16 @@ internal class NfcAuthenticationCardService(
     private val cachedCertificate: () -> NativeAuthenticationCertificate? = { null },
     private val awaitReady: suspend () -> Boolean = { false },
 ) : AuthenticationCardService {
+    override fun capturePresence(): () -> Boolean {
+        val generation = currentGeneration()
+        val handle = presence.captureDiscovery()
+        return { generation == currentGeneration() && isReady() && handle() }
+    }
+
+    override val hasLiveCard: Boolean get() = isReady() && presence.live()
+
+    private fun usable(pin: Pin1Submission): Boolean = pin.isLive() && (!pin.isHeld || hasLiveCard)
+
     /** Copies the public leaf while preserving session thread confinement. */
     override fun requestAuthenticationCertificate(onResult: (NativeAuthenticationCertificate?) -> Unit) {
         val generation = currentGeneration()
@@ -43,6 +56,13 @@ internal class NfcAuthenticationCardService(
         }, activeSession, NativeAuthenticationCertificate::close, onResult) {
             it?.copyAuthenticationCertificate() ?: cachedCertificate()
         }
+    }
+
+    override fun requestPin1Preflight(onResult: (NativePin1Preflight?) -> Unit) {
+        val generation = currentGeneration()
+        readOnOwnerThread(probeExecutor, mainHandler, {
+            generation == currentGeneration()
+        }, activeSession, {}, onResult) { it?.pin1Preflight() }
     }
 
     override fun requestPin1AttemptsLeft(onResult: (Int?) -> Unit) {
@@ -56,16 +76,15 @@ internal class NfcAuthenticationCardService(
         pin1: Pin1Submission,
         expectedGeneration: Int?,
     ): fi.refineid.android.core.Pin1Verification {
-        if (Looper.myLooper() == Looper.getMainLooper() ||
-            (expectedGeneration == null && !isReady() && !kotlinx.coroutines.runBlocking { awaitReady() })
-        ) {
+        val blocked = Looper.myLooper() == Looper.getMainLooper() || !usable(pin1)
+        if (blocked || (expectedGeneration == null && !isReady() && !kotlinx.coroutines.runBlocking { awaitReady() })) {
             pin1.close()
             return fi.refineid.android.core.Pin1Verification(
                 fi.refineid.android.core.Pin1VerificationResult.CARD_UNAVAILABLE,
             )
         }
         val generation = expectedGeneration ?: currentGeneration()
-        val isCurrent = { generation == currentGeneration() && isReady() }
+        val isCurrent = { generation == currentGeneration() && isReady() && usable(pin1) }
         return fi.refineid.android.core.verifyQueuedPin1(
             pin1,
             probeExecutor,
@@ -73,10 +92,14 @@ internal class NfcAuthenticationCardService(
             { currentGeneration() },
             generation,
         ) { submission ->
-            val verification = activeSession()?.verifyAuthenticationPin(submission, isCurrent)
-            val result = verification?.result
+            val session = activeSession() ?: return@verifyQueuedPin1 null
+            val keepsField = session.keepsFieldAfterVerify
+            if (!isCurrent() || !presence.begin(session.tag, keepsField)) return@verifyQueuedPin1 null
+            val verification = session.verifyAuthenticationPin(submission, isCurrent)
+            presence.live()
+            val result = verification.result
             val isLost =
-                result == null || result == fi.refineid.android.core.Pin1VerificationResult.CARD_UNAVAILABLE ||
+                result == fi.refineid.android.core.Pin1VerificationResult.CARD_UNAVAILABLE ||
                     result == fi.refineid.android.core.Pin1VerificationResult.TRANSPORT_ERROR ||
                     result == fi.refineid.android.core.Pin1VerificationResult.BRIDGE_ERROR
             // Superseded work leaves the session to whoever superseded it.
@@ -133,7 +156,7 @@ internal class NfcAuthenticationCardService(
         input: ByteArray,
         isLive: () -> Boolean = { true },
     ): AuthenticationSignResult {
-        if (Looper.myLooper() == Looper.getMainLooper()) {
+        if (Looper.myLooper() == Looper.getMainLooper() || !usable(pin1)) {
             pin1.close()
             return AuthenticationSignResult.Failure(AuthenticationSignFailure.CARD_UNAVAILABLE)
         }
@@ -147,28 +170,40 @@ internal class NfcAuthenticationCardService(
         val completion = CompletableFuture<AuthenticationSignResult>()
         try {
             probeExecutor.execute {
+                var attempted = false
                 val result =
                     try {
                         val session = activeSession()
-                        if (session == null || generation != currentGeneration() || !isLive()) {
+                        val current = { generation == currentGeneration() && isLive() && usable(pin1) }
+                        val keepsField = session?.hasHeldChannel == true
+                        if (session == null || !current() || !presence.begin(session.tag, keepsField)) {
                             pin1.close()
                             AuthenticationSignResult.Failure(
                                 AuthenticationSignFailure.CARD_UNAVAILABLE,
                             )
                         } else {
-                            WebEidCommandGuard.during(inputMode, { generation == currentGeneration() && isLive() }) {
-                                session.authenticateAndSignInput(
-                                    algorithm = algorithm,
-                                    inputMode = inputMode,
-                                    pin1 = pin1,
-                                    input = input,
-                                )
+                            attempted = true
+                            val watch = if (keepsField) presence.captureWatch() else null
+                            val signed =
+                                WebEidCommandGuard.during(inputMode, current, pin1) {
+                                    session.authenticateAndSignInput(
+                                        algorithm = algorithm,
+                                        inputMode = inputMode,
+                                        pin1 = pin1,
+                                        input = input,
+                                    )
+                                }
+                            if (signed is AuthenticationSignResult.Success) {
+                                AuthenticationSignResult.Success(signed.signature, watch)
+                            } else {
+                                signed
                             }
                         }
                     } catch (_: RuntimeException) {
                         pin1.close()
                         AuthenticationSignResult.Failure(AuthenticationSignFailure.BRIDGE_ERROR)
                     }
+                presence.live()
                 val isCardLost =
                     result is AuthenticationSignResult.Failure &&
                         when (result.kind) {
@@ -180,7 +215,7 @@ internal class NfcAuthenticationCardService(
 
                             else -> true
                         }
-                if (isCardLost) {
+                if (attempted && isCardLost) {
                     onCardLost(generation)
                 }
                 completion.complete(result)

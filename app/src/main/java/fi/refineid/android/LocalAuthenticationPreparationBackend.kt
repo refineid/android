@@ -37,6 +37,7 @@ internal class LocalAuthenticationPreparationBackend(
 ) : AuthenticationPreparationBackend {
     private var selected: AuthenticationCardService? = null
     private var stamp: TransportStamp? = null
+    private var custody: Long? = null
 
     override fun readiness(): AuthenticationReadiness {
         val usb = app.readerController.snapshot
@@ -84,6 +85,7 @@ internal class LocalAuthenticationPreparationBackend(
         if (generation != app.authenticationGeneration.get()) return CardConnection.REFUSED
         val current = currentStamp()
         stamp = current
+        custody = app.authenticationPinCache.generation
         selected = if (current.wired) app.readerController else app.nfcReaderController.authenticationCardService
         return CardConnection.READY
     }
@@ -171,11 +173,15 @@ internal class LocalAuthenticationPreparationBackend(
         withContext(Dispatchers.IO) {
             try {
                 synchronized(app.authenticationCustodyLock) {
-                    if (stamp != currentStamp()) {
-                        false
-                    } else {
-                        app.authenticationPinCache.recordVerified(pin.copyOf(), retention)
-                        true
+                    val service = connectedService()
+                    val generation = custody
+                    when {
+                        service == null || generation == null -> false
+
+                        // A one-shot operation that closed its field cannot leave a PIN behind.
+                        !service.hasLiveCard -> true
+
+                        else -> app.authenticationPinCache.recordVerified(pin.copyOf(), retention, generation)
                     }
                 }
             } finally {
@@ -190,6 +196,7 @@ internal class LocalAuthenticationPreparationBackend(
         val wasNfc = selected != null && !wasWired
         selected = null
         stamp = null
+        custody = null
         if (wasWired) {
             app.readerController.invalidateAuthenticationSession()
         } else if (wasNfc || app.readerController.snapshot.cardPresence != CardPresence.PRESENT) {

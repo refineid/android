@@ -40,13 +40,17 @@ internal fun verifyPin1OnHeldChannel(
     if (!channel.isLive) {
         // A held channel whose field dropped is dead; its keys go before reconnecting.
         channel.releaseHeld()
+        if (pin1.isHeld) {
+            pin1.close()
+            return Pin1Verification(Pin1VerificationResult.CARD_UNAVAILABLE)
+        }
         channel.reopen()?.let { failure ->
             pin1.close()
             return Pin1Verification(failure)
         }
         reopened = true
     }
-    if (!isCurrent()) {
+    if (!pin1.isLive() || !isCurrent()) {
         pin1.close()
         if (reopened) {
             channel.releaseHeld()

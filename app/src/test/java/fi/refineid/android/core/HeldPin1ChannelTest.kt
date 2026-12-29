@@ -27,6 +27,16 @@ internal class HeldPin1ChannelTest {
     }
 
     @Test
+    fun cachedSubmissionNeverReopensADeadChannel() {
+        val channel = Channel(held = true, connected = false)
+        val candidate = Pin1Submission.fromHeldBytes(syntheticPin().consume { it.copyOf() }) { true }
+        val answer = verifyPin1OnHeldChannel(channel, candidate) { true }
+        assertEquals(Pin1VerificationResult.CARD_UNAVAILABLE, answer.result)
+        assertEquals(listOf(RELEASE), channel.steps)
+        assertClosed(candidate)
+    }
+
+    @Test
     fun supersededDuringHandshakeNeverPresentsPinAndReleasesChannel() {
         var generation = 0
         val channel = Channel(held = false, connected = false) { generation++ }

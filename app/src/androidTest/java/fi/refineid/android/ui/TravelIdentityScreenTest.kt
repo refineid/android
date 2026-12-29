@@ -47,6 +47,43 @@ internal class TravelIdentityScreenTest {
     private val app: RefineIdApplication = ApplicationProvider.getApplicationContext()
 
     @Test
+    fun initialReadReplacesTheIdentityRowAndClearsOnFieldLoss() {
+        val travel = TravelController(app.readerController, app.nfcReaderController)
+        val meter = travel.identityProgress
+        val read = checkNotNull(meter.begin { true })
+        composeRule.setContent {
+            RefineIdTheme {
+                MainScreen(
+                    snapshot = UsbReaderSnapshot(),
+                    travel = travel,
+                    onRequestPermission = {},
+                    hasNfc = true,
+                )
+            }
+        }
+
+        fun expectMeter(percent: Int) {
+            composeRule
+                .onNodeWithText(
+                    app.getString(R.string.travel_meter, percent),
+                ).performScrollTo()
+                .assertIsDisplayed()
+            composeRule.onNodeWithText(app.getString(R.string.read_identity_card)).assertDoesNotExist()
+        }
+        expectMeter(0)
+        composeRule.runOnIdle { read.accept(1, 4) }
+        expectMeter(25)
+        composeRule.runOnIdle { read.accept(4, 4) }
+        expectMeter(99)
+        composeRule.runOnIdle {
+            meter.clear()
+            read.finish(true)
+        }
+        composeRule.onNodeWithText(app.getString(R.string.travel_meter, 100)).assertDoesNotExist()
+        composeRule.onNodeWithText(app.getString(R.string.read_identity_card)).performScrollTo().assertIsDisplayed()
+    }
+
+    @Test
     fun travelShowsZeroWhileWaitingForTheFirstReply() {
         val view = TravelView(null, null, false, true, false, null, 0L)
         composeRule.setContent {

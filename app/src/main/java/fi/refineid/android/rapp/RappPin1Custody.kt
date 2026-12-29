@@ -5,23 +5,23 @@ package fi.refineid.android.rapp
 
 import fi.refineid.android.core.AuthenticationCardIdentity
 import fi.refineid.android.core.AuthenticationPinCache
+import fi.refineid.android.core.Pin1Lease
+import fi.refineid.android.core.Pin1Requester
 import fi.refineid.android.core.Pin1Retention
 import fi.refineid.android.core.Pin1Submission
 
-/**
- * The custodian's PIN 1 for browser authentications (RAPP v26.11.2 section
- * 11 item 2): asked at the first authentication that needs it, held only in
- * [cache]'s memory for the card that accepted it, and spent with no prompt
- * on every later authentication of that card.
- *
- * The hold ends when the card refuses the PIN, when another card is served,
- * when the card's PIN 1 counter reads below its try limit or cannot be read
- * before the PIN would go to it, and when the owner of [cache] clears it:
- * the card leaving the reader or the phone, the holder forgetting the card
- * or changing the PIN, the process ending.
- */
+/** Pair identity survives reconnection. An insertion does not survive a reader change. */
+internal data class RappPin1Requester(
+    val pairing: RappPairId,
+    val insertion: RappCardLifetime.Insertion,
+) : Pin1Requester {
+    override fun toString(): String = "RappPin1Requester"
+}
+
+/** Shared TLS and Web eID custody for one authenticated pairing and one live card. */
 internal class RappPin1Custody(
     private val cache: AuthenticationPinCache?,
+    private val current: () -> RappPin1Requester?,
 ) {
     /**
      * The PIN 1 held for [card], the card this phone holds now, as a fresh
@@ -30,7 +30,8 @@ internal class RappPin1Custody(
      */
     fun held(card: AuthenticationCardIdentity): Pin1Submission? {
         val custody = cache ?: return null
-        val held = custody.take(card) ?: return null
+        val requester = current() ?: return null
+        val held = custody.take(card, requester) { current() == requester } ?: return null
         if (custody.isRejected(held, card)) {
             held.close()
             return null
@@ -49,22 +50,35 @@ internal class RappPin1Custody(
         card: AuthenticationCardIdentity,
         heldFor: AuthenticationCardIdentity?,
         retention: Pin1Retention?,
+        expected: Pin1Lease? = lease,
     ): Boolean {
         val heldElsewhere = heldFor != null && heldFor != card
-        if (retention == null || heldElsewhere) cache?.clear()
+        if (heldFor != null && (retention == null || heldElsewhere)) invalidate(expected)
         return heldFor == null || (!heldElsewhere && retention != null)
     }
 
-    /** Discard any TLS hold when a Web eID refusal makes its counter unsafe. */
-    fun invalidate() {
-        cache?.clear()
+    fun revokeRemote() {
+        cache?.clearRemote()
     }
+
+    /** Local removal may name a disconnected computer while a different one is active. */
+    fun revokePairing(pairId: RappPairId) {
+        cache?.clearRemote { it is RappPin1Requester && it.pairing == pairId }
+    }
+
+    val lease: Pin1Lease? get() = cache?.lease
+
+    /** A stale refusal has no authority over a replacement approval. */
+    fun invalidate(expected: Pin1Lease?): Pin1Lease? = if (expected == null) null else cache?.clearIfCurrent(expected)
 
     /** Whether [pin] is the PIN 1 already held for [card], so the card needs no separate VERIFY for it. */
     fun holds(
         pin: Pin1Submission,
         card: AuthenticationCardIdentity,
-    ): Boolean = cache?.isVerified(pin, card) == true
+    ): Boolean {
+        val requester = current() ?: return false
+        return pin.isHeld && pin.isLive() && cache?.isVerified(pin, card, requester) == true
+    }
 
     /** Whether [card] already refused [pin] in this process; such a PIN is never sent again to it. */
     fun refused(
@@ -76,8 +90,9 @@ internal class RappPin1Custody(
     fun refuse(
         pin: Pin1Submission,
         card: AuthenticationCardIdentity? = null,
+        expected: Pin1Lease? = lease,
     ) {
-        cache?.recordRejected(pin.copyBytes(), card)
+        if (expected != null) cache?.recordRejected(pin.copyBytes(), card, expected)
     }
 
     /**
@@ -88,7 +103,11 @@ internal class RappPin1Custody(
         pin: Pin1Submission,
         retention: Pin1Retention,
         generation: Long?,
-    ): Boolean = cache?.recordVerified(pin.copyBytes(), retention, generation) == true
+    ): Boolean {
+        val requester = current() ?: return false
+        if (!pin.isLive() || (retention.requester != null && retention.requester != requester)) return false
+        return cache?.recordVerified(pin.copyBytes(), retention.forRequester(requester), generation) == true
+    }
 
     /** The custody generation an accepted PIN is held under; a clear in between refuses the hold. */
     val generation: Long?

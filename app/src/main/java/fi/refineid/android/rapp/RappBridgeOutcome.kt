@@ -378,11 +378,19 @@ internal sealed interface RappBridgeOutcome {
         val interrupted: Terminal? = null,
         private val followUpFrame: ByteArray? = null,
     ) : RappBridgeOutcome {
-        /** A status change can seal both a report and a terminal response. */
-        fun transmit(send: (ByteArray) -> Unit) {
-            send(frame)
-            followUpFrame?.let(send)
-        }
+        /** An authenticated peer close remains authoritative even if writing its echo fails. */
+        fun transmit(
+            failed: (RappSentClose.Echo?) -> Unit = {},
+            send: (ByteArray) -> Unit,
+        ): Boolean =
+            try {
+                send(frame)
+                followUpFrame?.let(send)
+                true
+            } catch (_: java.io.IOException) {
+                failed(close as? RappSentClose.Echo)
+                false
+            }
     }
 
     /**

@@ -27,7 +27,7 @@ mod travel;
 
 use authentication_signer::{
     AuthenticationSignFailure, AuthenticationSignature, AuthenticationSigningAlgorithm,
-    AuthenticationSigningInput, authenticate_and_sign, verify_authentication_pin,
+    AuthenticationSigningInput, GuardedLogin, authenticate_and_sign, verify_authentication_pin,
 };
 use card_access::{CardAccessProbeFailure, CardAccessSummary, probe_card_access};
 use card_certificate::{
@@ -1427,7 +1427,16 @@ pub(crate) fn jni_authentication_sign_reply<'local>(
         return one_byte_reply(env, AUTHENTICATION_SIGNATURE_BRIDGE_ERROR);
     }
     let message_bytes = OwnedSecret(env.convert_byte_array(message)?);
-    let vm = matches!(input_mode, AuthenticationSigningInputMode::WebEid)
+    // A missing guard method must never downgrade a held PIN to manual entry.
+    let held = env
+        .call_static_method(
+            jni::jni_str!("fi/refineid/android/core/WebEidCommandGuard"),
+            jni::jni_str!("isHeld"),
+            jni::jni_sig!(() -> jboolean),
+            &[],
+        )?
+        .z()?;
+    let vm = (held || matches!(input_mode, AuthenticationSigningInputMode::WebEid))
         .then(|| env.get_java_vm())
         .transpose()?;
     let live = || {
@@ -1446,14 +1455,16 @@ pub(crate) fn jni_authentication_sign_reply<'local>(
     };
 
     let Some((result, bridge_failed)) = with_dispatch_transport(env, callback, |transport| {
-        let input = match input_mode {
-            AuthenticationSigningInputMode::WebEid => {
-                AuthenticationSigningInput::WebEid(&message_bytes.0, &live)
-            }
-            AuthenticationSigningInputMode::Message => {
+        let guarded = |mode| AuthenticationSigningInput::Guarded(&message_bytes.0, &live, mode);
+        let input = match (input_mode, held) {
+            (AuthenticationSigningInputMode::WebEid, false) => guarded(GuardedLogin::EnteredWebEid),
+            (AuthenticationSigningInputMode::WebEid, true) => guarded(GuardedLogin::HeldWebEid),
+            (AuthenticationSigningInputMode::Message, true) => guarded(GuardedLogin::HeldMessage),
+            (AuthenticationSigningInputMode::Prehashed, true) => guarded(GuardedLogin::HeldDigest),
+            (AuthenticationSigningInputMode::Message, false) => {
                 AuthenticationSigningInput::Message(&message_bytes.0)
             }
-            AuthenticationSigningInputMode::Prehashed => {
+            (AuthenticationSigningInputMode::Prehashed, false) => {
                 AuthenticationSigningInput::Prehashed(&message_bytes.0)
             }
         };

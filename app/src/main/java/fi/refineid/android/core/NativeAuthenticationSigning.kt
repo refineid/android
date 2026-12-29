@@ -220,10 +220,20 @@ internal fun AuthenticationSigningAlgorithm.acceptsInputLength(
         }
     }
 
-/** One manually entered PIN1 submission, transferred to at most one native call. */
+/** One PIN1 submission, transferred to at most one native call. */
 internal class Pin1Submission private constructor(
     private var ownedBytes: ByteArray?,
+    val isHeld: Boolean = false,
+    private val current: () -> Boolean = { true },
 ) : AutoCloseable {
+    fun isLive(): Boolean = current()
+
+    /** Preserve the original custody checks through each owned handoff. */
+    fun copy(stillAllowed: () -> Boolean = { true }): Pin1Submission {
+        val prior = current
+        return Pin1Submission(copyBytes(), isHeld) { prior() && stillAllowed() }
+    }
+
     fun <T> consume(operation: (ByteArray) -> T): T {
         val bytes =
             synchronized(this) {
@@ -283,8 +293,20 @@ internal class Pin1Submission private constructor(
             return Pin1Submission(bytes)
         }
 
+        /** Take ownership of a checked-out PIN and its revocation check. */
+        fun fromHeldBytes(
+            bytes: ByteArray,
+            current: () -> Boolean,
+        ): Pin1Submission = fromOwnedBytes(bytes, true, current)
+
         /** Wrap already-validated digit bytes, taking ownership of them. */
-        fun fromOwnedBytes(bytes: ByteArray): Pin1Submission {
+        fun fromOwnedBytes(bytes: ByteArray): Pin1Submission = fromOwnedBytes(bytes, false) { true }
+
+        private fun fromOwnedBytes(
+            bytes: ByteArray,
+            held: Boolean,
+            current: () -> Boolean,
+        ): Pin1Submission {
             val isValidShape =
                 bytes.size in PIN1_MINIMUM_LENGTH..PIN1_MAXIMUM_LENGTH &&
                     bytes.all { it in DIGIT_ZERO_BYTE..DIGIT_NINE_BYTE }
@@ -292,7 +314,7 @@ internal class Pin1Submission private constructor(
                 bytes.fill(0)
                 throw IllegalArgumentException("PIN1 has an invalid shape")
             }
-            return Pin1Submission(bytes)
+            return Pin1Submission(bytes, held, current)
         }
     }
 }
@@ -372,6 +394,7 @@ internal enum class AuthenticationSignFailure {
 internal sealed interface AuthenticationSignResult {
     class Success(
         val signature: NativeAuthenticationSignature,
+        val nfcPresence: (() -> Boolean)? = null,
     ) : AuthenticationSignResult {
         override fun toString(): String = "Success(" + signature + ")"
     }

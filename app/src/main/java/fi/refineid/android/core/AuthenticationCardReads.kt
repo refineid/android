@@ -15,6 +15,12 @@ internal object AuthenticationCardReads {
     /** How long a card service may take to answer one read. */
     const val TIMEOUT_MS = 5_000L
 
+    suspend fun pin1Preflight(service: AuthenticationCardService): NativePin1Preflight? {
+        val answer = CompletableDeferred<NativePin1Preflight?>()
+        service.requestPin1Preflight { answer.complete(it) }
+        return withTimeoutOrNull(TIMEOUT_MS) { answer.await() }
+    }
+
     /** The card behind [service], named by its authentication certificate; null when it does not say in time. */
     suspend fun identity(
         service: AuthenticationCardService,

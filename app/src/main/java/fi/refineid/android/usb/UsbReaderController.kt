@@ -27,6 +27,8 @@ import fi.refineid.android.core.NativeAuthenticationCertificate
 import fi.refineid.android.core.NativeCertificateReadFailure
 import fi.refineid.android.core.NativeContactlessOpenResult
 import fi.refineid.android.core.NativeCore
+import fi.refineid.android.core.NativePin1Preflight
+import fi.refineid.android.core.NativePin1PreflightResult
 import fi.refineid.android.core.NativePinReferenceScheme
 import fi.refineid.android.core.PersonCardDetails
 import fi.refineid.android.core.Pin1Submission
@@ -45,6 +47,7 @@ import fi.refineid.android.rapp.RappSigningEvidence
 import fi.refineid.android.usb.ccid.CcidSessionOpenResult
 import fi.refineid.android.usb.ccid.CcidUsbSession
 import fi.refineid.android.usb.ccid.CcidUsbSessionOpener
+import fi.refineid.android.usb.ccid.UsbCardSlot
 import fi.refineid.android.usb.ccid.UsbContactlessProgress
 import fi.refineid.android.usb.ccid.UsbTravelAccess
 import kotlinx.coroutines.CompletableDeferred
@@ -118,6 +121,7 @@ internal data class UsbReaderSnapshot(
 @Suppress("TooManyFunctions")
 internal class UsbReaderController(
     context: Context,
+    private val invalidatePin: () -> Unit,
 ) : AuthenticationCardService {
     private val applicationContext = context.applicationContext
     private val usbManager =
@@ -165,7 +169,8 @@ internal class UsbReaderController(
         }
 
     @Volatile
-    private var travelSlot: UsbTravelAccess? = null
+    private var cardSlot: UsbCardSlot? = null
+    private val travelSlot get() = cardSlot?.travel
     val hasTravelAccess: Boolean get() = travelSlot?.available == true
     val monitorsRemoval: Boolean get() = travelSlot?.monitorsRemoval == true
 
@@ -317,6 +322,13 @@ internal class UsbReaderController(
 
     val snapshot: UsbReaderSnapshot
         get() = latestSnapshot
+
+    override fun capturePresence(): () -> Boolean {
+        val present = cardSlot?.capture() ?: return { false }
+        return { isCardReady && present() }
+    }
+
+    override val hasLiveCard: Boolean get() = isCardReady && cardSlot?.continuous == true
 
     val isCardReady: Boolean
         get() =
@@ -764,6 +776,15 @@ internal class UsbReaderController(
         }
     }
 
+    override fun requestPin1Preflight(onResult: (NativePin1Preflight?) -> Unit) {
+        val generation = probeGeneration
+        readOnOwnerThread(ioExecutor, mainHandler, {
+            servesReads(generation)
+        }, { activeSession }, {}, onResult) {
+            (it?.cachePin1Preflight() as? NativePin1PreflightResult.Success)?.preflight
+        }
+    }
+
     override fun requestPin1AttemptsLeft(onResult: (Int?) -> Unit) {
         val generation = probeGeneration
         readOnOwnerThread(ioExecutor, mainHandler, {
@@ -785,7 +806,7 @@ internal class UsbReaderController(
         fi.refineid.android.core.verifyQueuedPin1(
             pin1,
             ioExecutor,
-            { isCardReady },
+            { isCardReady && pin1.isLive() },
             { probeGeneration },
             expectedGeneration ?: probeGeneration,
         ) { submission ->
@@ -855,12 +876,12 @@ internal class UsbReaderController(
             ioExecutor.execute {
                 val result =
                     try {
-                        if (isStarted && generation == probeGeneration && isLive()) {
+                        if (isStarted && generation == probeGeneration && pin1.isLive() && isLive()) {
                             activeSession?.let { session ->
                                 WebEidCommandGuard.during(inputMode, {
                                     isStarted && generation == probeGeneration &&
                                         isLive()
-                                }) {
+                                }, pin1) {
                                     pad.observe(succeeded = { it is AuthenticationSignResult.Success && isLive() }) {
                                         session.authenticateAndSignInput(
                                             algorithm = algorithm,
@@ -969,35 +990,15 @@ internal class UsbReaderController(
         device: UsbDevice,
         generation: Int,
     ) {
+        fun current() = isStarted && generation == probeGeneration && selectedDevice?.deviceId == device.deviceId
         ioExecutor.execute {
-            if (!isStarted || generation != probeGeneration || selectedDevice?.deviceId != device.deviceId) {
-                return@execute
-            }
-            val session = activeSession
-            if (session == null) {
-                mainHandler.post {
-                    if (isStarted && generation == probeGeneration && selectedDevice?.deviceId == device.deviceId) {
-                        publishRemoval()
-                    }
-                }
-                return@execute
-            }
-            val isPresent = session.isCardPresent()
-            if (!isPresent) {
+            if (!current()) return@execute
+            if (activeSession?.isCardPresent() != true) {
                 closeActiveSession()
-                mainHandler.post {
-                    if (isStarted && generation == probeGeneration && selectedDevice?.deviceId == device.deviceId) {
-                        publishRemoval()
-                    }
-                }
+                mainHandler.post { if (current()) publishRemoval() }
             } else if (!monitorsRemoval) {
                 mainHandler.post {
-                    if (
-                        isStarted &&
-                        generation == probeGeneration &&
-                        selectedDevice?.deviceId == device.deviceId &&
-                        latestSnapshot.cardPresence == CardPresence.PRESENT
-                    ) {
+                    if (current() && latestSnapshot.cardPresence == CardPresence.PRESENT) {
                         mainHandler.removeCallbacks(cardPresencePollRunnable)
                         mainHandler.postDelayed(cardPresencePollRunnable, CARD_POLL_INTERVAL_MILLISECONDS)
                     }
@@ -1012,26 +1013,24 @@ internal class UsbReaderController(
         generation: Int,
     ) {
         val slot =
-            UsbTravelAccess(session.hasInterruptEndpoint) {
+            UsbCardSlot(session.hasInterruptEndpoint, { if (generation == probeGeneration) invalidatePin() }) {
                 isStarted && generation == probeGeneration && session.availableForProgress
             }
         if (!session.hasInterruptEndpoint) {
-            travelSlot = slot
+            cardSlot = slot
             return
         }
         session.startRemovalListener(
             onMonitoringLost = {
                 slot.monitoringLost()
-                mainHandler.post { if (travelSlot === slot) publish(latestSnapshot) }
+                mainHandler.post { if (cardSlot === slot) publish(latestSnapshot) }
             },
             onSlotChanged = {
-                // Initial insertion and a coalesced swap can both report changed and present.
-                // Retire prior reads without reopening an interface that reports insertion on open.
-                slot.clear()
-                mainHandler.post { if (travelSlot === slot) publishAccessChange() }
+                slot.changed()
+                mainHandler.post { if (cardSlot === slot) publishAccessChange() }
             },
         ) {
-            slot.clear()
+            slot.retire()
             mainHandler.post {
                 if (
                     !isStarted ||
@@ -1045,12 +1044,12 @@ internal class UsbReaderController(
                 publishRemoval()
             }
         }
-        travelSlot = slot
+        cardSlot = slot
     }
 
     private fun advanceGeneration() {
+        cardSlot?.retire()
         probeGeneration += 1
-        travelSlot?.clear()
         pad.clear()
     }
 
@@ -1065,8 +1064,8 @@ internal class UsbReaderController(
     }
 
     private fun closeActiveSession() {
-        travelSlot?.clear()
-        travelSlot = null
+        cardSlot?.retire()
+        cardSlot = null
         padOperations = null
         pad.unbind()
         activeSession?.close()
@@ -1095,14 +1094,8 @@ internal class UsbReaderController(
     }
 
     private fun shouldPoll(snapshot: UsbReaderSnapshot): Boolean {
-        if (!isStarted || selectedDevice == null) {
-            return false
-        }
-        if (!snapshot.status.isPollable()) {
-            return false
-        }
-        return snapshot.cardPresence != CardPresence.PRESENT ||
-            !monitorsRemoval
+        if (!isStarted || selectedDevice == null || !snapshot.status.isPollable()) return false
+        return snapshot.cardPresence != CardPresence.PRESENT || !monitorsRemoval
     }
 
     private companion object {

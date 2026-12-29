@@ -60,6 +60,9 @@ internal class ContactlessSession(
     private val material: NativeCardSessionMaterial,
     private var heldSession: Boolean = false,
 ) : ContactlessCardSession {
+    override val tag: IsoDep get() = isoDep
+    override val keepsFieldAfterVerify: Boolean get() = true
+    override val hasHeldChannel: Boolean get() = pin1Channel.isLive
     private val ownerThread = Thread.currentThread()
     private var isClosed = false
 
@@ -93,10 +96,12 @@ internal class ContactlessSession(
      * the card did not say, when the session is closed, or when another PIN
      * command has left on this channel since, so the count is not known.
      */
-    override fun pin1AttemptsLeft(): Int? {
+    override fun pin1AttemptsLeft(): Int? = pin1Preflight()?.state?.attemptsLeft()
+
+    override fun pin1Preflight(): fi.refineid.android.core.NativePin1Preflight? {
         checkOwnerThread()
         if (isClosed) return null
-        return material.cachedPin1Preflight()?.state?.attemptsLeft()
+        return material.cachedPin1Preflight()
     }
 
     override fun copyAuthenticationCertificate(): NativeAuthenticationCertificate {
@@ -235,9 +240,8 @@ internal class ContactlessSession(
                 }
                 result
             } else {
-                // The field dropped and was re-polled: re-run PACE on the
-                // resting tag for this one operation, then drop it again.
-                if (!reconnect()) {
+                // Only a new entry can open a fresh channel on a re-polled card.
+                if (pin1.isHeld || !reconnect()) {
                     pin1.close()
                     AppTrace.nfcSessionOpenFailed()
                     return AuthenticationSignResult.Failure(
