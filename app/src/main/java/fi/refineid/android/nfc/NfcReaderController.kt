@@ -114,6 +114,7 @@ internal class NfcReaderController(
             holderName = rememberedHolderName,
             cardDetails = rememberedDetails,
             registrationGeneration = primedCanStore.registrationGeneration,
+            organizationRegistered = primedCanStore.isOrganizationPrimed(),
             canTravel = primedCanStore.hasAccessNumber() && rememberedDetails?.finnishCertificate == true,
         )
 
@@ -1356,6 +1357,7 @@ internal class NfcReaderController(
         isoDep: IsoDep,
         material: NativeCardSessionMaterial,
     ) {
+        recognizedKind = NfcCardKind.PERSONAL
         CanSessionStore.remember(canBytes)
         pin1?.close()
         typedOrganizationPin1.drop()
@@ -1871,6 +1873,7 @@ internal class NfcReaderController(
                 holderName = holder,
                 cardDetails = details,
                 registrationGeneration = primedCanStore.registrationGeneration,
+                organizationRegistered = primedCanStore.isOrganizationPrimed(),
                 canTravel = primedCanStore.hasAccessNumber() && rememberedDetails?.finnishCertificate == true,
                 cardKind = kind,
                 pin1AttemptsLeft = organizationPin1Attempts,

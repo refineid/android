@@ -22,17 +22,6 @@ internal class UsbCardSlot(
         return { token != null && insertion === token && inserted() }
     }
 
-    /** Initial insertion and a coalesced swap can both report changed and present. Never reopen in a loop. */
-    @Synchronized
-    fun changed() {
-        if (insertion == null) return
-        // Make both checkouts unusable before either cache can block on a caller.
-        insertion = null
-        invalidatePin()
-        travel.clear()
-        insertion = Any()
-    }
-
     @Synchronized
     fun monitoringLost() {
         if (insertion == null) return

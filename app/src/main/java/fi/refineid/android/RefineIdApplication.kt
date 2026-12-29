@@ -11,6 +11,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.widget.Toast
+import fi.refineid.android.core.AuthenticationCardIdentity
 import fi.refineid.android.core.AuthenticationPinCache
 import fi.refineid.android.core.Pin1Retention
 import fi.refineid.android.docsign.CoreDocuments
@@ -296,6 +297,20 @@ class RefineIdApplication : Application() {
         super.onTerminate()
     }
 
+    private fun travelAvailable(identity: AuthenticationCardIdentity? = null): Boolean =
+        travelScannerAvailable(
+            readerController.snapshot,
+            nfcReaderController.snapshot,
+            nfcReaderController.scannerEnabled,
+            identity,
+        )
+
+    /** Capture physical continuity before the dispatcher queues any work on the card. */
+    private fun captureTravel(source: RappCardRoute): (AuthenticationCardIdentity?) -> Boolean {
+        val inserted = if (source is RappCardRoute.Usb) readerController.travelContinuity() else null
+        return { identity -> inserted?.invoke() != false && travelAvailable(identity) }
+    }
+
     private fun createRappProxyDispatcher(
         primedStore: PrimedCanStore?,
     ): fi.refineid.android.rapp.RappPhoneProxyDispatcher =
@@ -359,9 +374,8 @@ class RefineIdApplication : Application() {
                 }
             },
             isCardReady = ::isAnyCardReady,
-            travelAvailable = {
-                nfcReaderController.scannerEnabled || readerController.snapshot.cardPresence == CardPresence.PRESENT
-            },
+            travelAvailable = { travelAvailable() },
+            captureTravel = ::captureTravel,
             beginRemoteTap = nfcReaderController::beginRemoteTap,
             awaitCardReady = {
                 if (readerController.snapshot.cardPresence == CardPresence.PRESENT) {
