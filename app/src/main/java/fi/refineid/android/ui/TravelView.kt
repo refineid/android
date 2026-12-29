@@ -13,7 +13,6 @@ import androidx.compose.runtime.setValue
 import fi.refineid.android.core.AuthenticationCardIdentity
 import fi.refineid.android.core.CanSubmission
 import fi.refineid.android.core.ForegroundDocumentRead
-import fi.refineid.android.core.NfcCardKind
 import fi.refineid.android.core.TravelFields
 import fi.refineid.android.core.TravelObserver
 import fi.refineid.android.core.TravelReadConfirmation
@@ -22,8 +21,10 @@ import fi.refineid.android.core.TravelScan
 import fi.refineid.android.nfc.NfcIdentityProgress
 import fi.refineid.android.nfc.NfcReaderController
 import fi.refineid.android.nfc.NfcReaderSnapshot
+import fi.refineid.android.offersTravel
 import fi.refineid.android.rapp.TravelApproval
 import fi.refineid.android.rapp.TravelCanSession
+import fi.refineid.android.travelScannerAvailable
 import fi.refineid.android.usb.CardPresence
 import fi.refineid.android.usb.ReaderConnectionStatus
 import fi.refineid.android.usb.UsbReaderController
@@ -163,7 +164,11 @@ internal class TravelView(
         require(usb == (registration == null))
     }
 
-    var needsEntry by mutableStateOf(manualAccess && (remote == null || !remote.access.available(remote)))
+    var inserted: (() -> Boolean)? = null
+    val authorized: Boolean
+        get() = inserted?.invoke() != false && (remote == null || (remote.active && remote.authorized()))
+
+    var needsEntry by mutableStateOf(manualAccess && authorized && (remote == null || !remote.access.available(remote)))
     var requestedPicture by mutableStateOf<DocumentPicture?>(null)
     var access: CanSubmission? = null
     var usesOpenPassport = false
@@ -176,6 +181,13 @@ internal class TravelView(
 
     fun sameRegistration(tap: NfcReaderSnapshot) = usb || registration == tap.registrationGeneration
 
+    fun stillAvailable(
+        reader: UsbReaderSnapshot,
+        tap: NfcReaderSnapshot,
+    ): Boolean =
+        canRead && authorized && sameRegistration(tap) &&
+            travelSourceAvailable(usb, identity, remote == null, reader, tap)
+
     fun supports(picture: DocumentPicture?): Boolean =
         canRead && !started && (picture == null || (remote == null && details != null))
 
@@ -184,6 +196,7 @@ internal class TravelView(
         typed: Boolean,
         cached: Boolean,
     ): Boolean {
+        if (!authorized) return true
         if (!usb || typed || cached) return false
         requireAccess(picture)
         return true
@@ -205,6 +218,26 @@ internal class TravelView(
     }
 }
 
+/** Never let an open page follow its document to another transport. */
+private fun travelSourceAvailable(
+    viaUsb: Boolean,
+    identity: AuthenticationCardIdentity?,
+    local: Boolean,
+    reader: UsbReaderSnapshot,
+    tap: NfcReaderSnapshot,
+): Boolean {
+    val inserted = reader.cardPresence == CardPresence.PRESENT
+    if (viaUsb != inserted) {
+        // Only a local selection can use a different registered card beside the USB insertion.
+        val separate = !viaUsb && local && identity != null && identity != reader.cardDetails?.authenticationIdentity
+        return separate && tap.availableForTap && tap.offersTravel(identity)
+    }
+    if (local && !viaUsb && identity == null) {
+        return tap.availableForTap && tap.offersTravel(null, localPassport = true)
+    }
+    return travelScannerAvailable(reader, tap, tap.availableForTap, identity)
+}
+
 /** Choose a transport without changing registration or signing selection. */
 internal fun travelView(
     card: CardIdentityItem?,
@@ -213,24 +246,19 @@ internal fun travelView(
     tap: NfcReaderSnapshot,
     usbAccess: Boolean = usb.accessKnown,
 ): TravelView {
-    val selected = remote?.identity ?: card?.details?.authenticationIdentity
+    val local = card.takeIf { remote == null }
+    val selected = if (remote != null) remote.identity else local?.details?.authenticationIdentity
     val attached =
         usb.cardPresence == CardPresence.PRESENT &&
             (selected == null || selected == usb.cardDetails?.authenticationIdentity)
-    val primed = selected != null && selected == tap.cardDetails?.authenticationIdentity && tap.canTravel
     val supported =
-        when {
-            card == null && selected == null -> true
-            selected == null -> false
-            attached -> usb.citizen
-            else -> primed && tap.cardKind != NfcCardKind.ORGANIZATION
-        }
+        (local == null || selected != null) && travelSourceAvailable(attached, selected, remote == null, usb, tap)
     return TravelView(
-        card?.title,
+        local?.title,
         selected,
         attached,
-        supported && (attached || tap.availableForTap),
-        if (attached) !usbAccess else !primed,
+        supported,
+        supported && (if (attached) !usbAccess else selected == null),
         remote,
         if (attached) null else tap.registrationGeneration,
     )
@@ -339,10 +367,13 @@ internal class TravelController(
         remoteAccess?.clear()
         val usb = passportInsertion != null
         generation = passportInsertion ?: 0
+        val current = TravelView(document.data.displayName, null, usb, true, false, null, passportRegistration)
+        if (usb) current.inserted = reader.captureDocumentInsertion()
+        if (!current.eligible) return clearPassport()
         reader.travelReserved = true
         if (!usb) nfc.reserveTravel()
         view =
-            TravelView(document.data.displayName, null, usb, true, false, null, passportRegistration).apply {
+            current.apply {
                 details = document
                 access = passportAccess?.copy()
             }
@@ -384,16 +415,24 @@ internal class TravelController(
         remoteAccess = remote?.access
         val usb = reader.snapshot
         val tap = nfc.snapshot
-        val borrowed = remote != null && usb.cardPresence != CardPresence.PRESENT && useOpenPassport(remote)
         val current = travelView(card, remote, usb, tap, reader.hasTravelAccess)
-        current.usesOpenPassport = borrowed
         generation = if (current.usb) reader.authenticationSessionGeneration else 0
-        if (remote != null && current.usb && current.canRead) {
+        if (current.usb) current.inserted = reader.captureDocumentInsertion()
+        if (!current.eligible) {
+            remote?.finish(null)
+            return
+        }
+        if (remote != null && !current.usb && useOpenPassport(remote)) {
+            current.usesOpenPassport = true
+            current.needsEntry = false
+        }
+        if (remote != null && current.usb) {
             val proof = reader.travelContinuity()
             remote.images?.observe(generation, !current.needsEntry, reader.monitorsRemoval, proof)
+            if (!current.authorized) return remote.revoke()
         }
         reader.travelReserved = true
-        if (!current.usb && current.canRead) nfc.reserveTravel()
+        if (!current.usb) nfc.reserveTravel()
         view = current
     }
 
@@ -421,8 +460,15 @@ internal class TravelController(
         if (lostSource || !current.sameRegistration(tap)) {
             current.remote?.withdraw()
             closePage()
+        } else if (!current.eligible) {
+            closePage()
         }
     }
+
+    private val TravelView.eligible: Boolean
+        get() =
+            (!usb || reader.authenticationSessionGeneration == generation) &&
+                stillAvailable(reader.snapshot, nfc.snapshot)
 
     suspend fun start(
         current: TravelView,
@@ -434,12 +480,13 @@ internal class TravelController(
             return
         }
         val remote = current.remote
-        if (!current.sameRegistration(nfc.snapshot)) {
+        if (!current.eligible) {
             can?.close()
             return closePage()
         }
         if (current.waitForAccess(picture, typed = can != null, cached = reader.hasTravelAccess)) {
-            if (remote?.images?.covered == true) closePage()
+            can?.close()
+            if (!current.eligible || remote?.images?.covered == true) closePage()
             return
         }
         current.begin(picture)
@@ -454,6 +501,7 @@ internal class TravelController(
                 return
             }
             if (view !== current) return
+            if (!current.eligible) return closePage()
             if (!current.usb && remote != null && !remote.waiting(true)) return closePage()
             if (remote != null && !current.usb && current.manualAccess) {
                 entry = remote.access.checkout(remote, can) ?: return closePage()
@@ -480,7 +528,7 @@ internal class TravelController(
                 if (!current.usb && remote != null && !remote.waiting(false)) remote.revoke()
                 main.post { if (view === current) current.detected = true }
             },
-            isAuthorized = { current.sameRegistration(nfc.snapshot) && (remote?.authorized?.invoke() ?: true) },
+            isAuthorized = { current.stillAvailable(reader.snapshot, nfc.snapshot) },
             onInvalid = { remote?.validationFailed() },
             onProgress = { accepted, total ->
                 main.post {
@@ -507,11 +555,17 @@ internal class TravelController(
             // The USB removal interrupt retires the checkout before the UI sees the new snapshot.
             val details =
                 confirmation.forDelivery(decoded) {
-                    view === current && current.sameRegistration(nfc.snapshot)
+                    view === current && current.eligible
                 }
             when {
                 view !== current -> {
+                    details?.close()
                     return@post
+                }
+
+                !current.eligible -> {
+                    details?.close()
+                    closePage()
                 }
 
                 remote != null -> {

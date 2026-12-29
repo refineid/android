@@ -48,11 +48,36 @@ Already verified passport text stays available on the open local page
 until removal is observed or the holder clears it or leaves the app.
 Each picture still requires a matching document on a fresh read.
 
+Local and paired reads use the same document eligibility check.
+An inserted USB document takes precedence over the phone antenna for
+RAPP. Use the existing PIN reference scheme from the opening preflight
+or activation check. A card awaiting activation with an unknown PIN
+scheme needs evidence of a successful CAN open. On NFC, honor both
+the registered organization card and a newly recognized one. An organization card offers no travel
+application. Suppress the action and reject a stale request before
+consent or CAN entry, even without a certificate fingerprint. A citizen
+card can offer travel before activation. An empty NFC scanner or a
+document waiting for its CAN can still serve a standalone passport scan.
+A selected personal identity without travel support suppresses the
+paired offer. Its holder can still open the independent local NFC
+passport scanner. A withdrawn scanner or authentication binding cannot
+revive a queued request by returning before unlock.
+
 A paired requester uses RAPP v26.12.29 section 9.4. The phone names the paired
 device and lists each selected field before asking for approval.
 A CAN opens the document. Only the holder can approve sharing.
 A local page or cached passport never
 supplies a remote result. The phone transmits the approved fields only.
+At admission, bind the request to the insertion before waiting for a
+status report, the reader or an unlock. Drain the initial USB insertion
+interrupt before reading card health or identity. A later slot change,
+including one during preflight, retires the insertion and starts a
+fresh probe. Updating CAN availability alone preserves the insertion.
+Recheck the same insertion and any requested authentication fingerprint
+against both the current status and the selected reader before showing
+consent and throughout delivery. A standalone request never borrows a
+local identity or its name.
+
 The surname and given names are separate. A personal number requires
 issuer-specific validation and an unambiguous century. The reader never
 passes through a raw optional field or a document-number continuation.

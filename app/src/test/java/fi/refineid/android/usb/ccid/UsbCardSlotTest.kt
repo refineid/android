@@ -4,6 +4,7 @@
 package fi.refineid.android.usb.ccid
 
 import fi.refineid.android.core.AuthenticationPinCache
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotSame
 import org.junit.Assert.assertSame
@@ -16,22 +17,50 @@ class UsbCardSlotTest {
     private val slot = UsbCardSlot(true, cache::clear) { present }
 
     @Test
+    fun initialInterruptDuringOpenDoesNotScheduleAnotherProbe() {
+        val lease = cache.lease
+        val events = CcidSlotObservation()
+        events.record(CcidSlotEvent.CHANGED, established = false)
+        events.observe { error("Initial insertion must not reopen the reader") }
+        assertTrue(slot.capture()())
+        assertTrue(slot.continuous)
+        assertSame(lease, cache.lease)
+    }
+
+    @Test
+    fun aChangeDuringPreflightIsDeliveredOnceWhenTheInterfaceIsSelected() {
+        for (event in listOf(CcidSlotEvent.CHANGED, CcidSlotEvent.REMOVED, CcidSlotEvent.LOST)) {
+            val events = CcidSlotObservation()
+            val received = mutableListOf<CcidSlotEvent>()
+            events.record(CcidSlotEvent.CHANGED, established = false)
+            events.record(event)
+            events.record(CcidSlotEvent.LOST)
+            events.observe { received.add(it) }
+            events.record(CcidSlotEvent.CHANGED)
+            assertEquals(listOf(event), received)
+        }
+    }
+
+    @Test
     fun coalescedReplacementRevokesBothCheckoutsEvenWhenTheSlotStillReportsPresent() {
         val lease = cache.lease
         val live = slot.capture()
         val travel = slot.travel.checkout()
         assertTrue(slot.continuous)
-        slot.changed()
+        val events = CcidSlotObservation()
+        events.observe { if (it == CcidSlotEvent.CHANGED) slot.retire() }
+        events.record(CcidSlotEvent.CHANGED)
         assertFalse(live())
         assertFalse(travel.live())
         assertNotSame(lease, cache.lease)
-        assertTrue(slot.capture()())
-        assertTrue(slot.continuous)
+        assertFalse(slot.capture()())
+        assertFalse(slot.travel.checkout().live())
+        assertFalse(slot.continuous)
     }
 
     @Test
     fun neitherCheckoutCanBeUsedWhileInvalidationIsRunning() {
-        for (invalidate in listOf(UsbCardSlot::changed, UsbCardSlot::monitoringLost, UsbCardSlot::retire)) {
+        for (invalidate in listOf(UsbCardSlot::monitoringLost, UsbCardSlot::retire)) {
             lateinit var checkRevocation: () -> Unit
             val reader = UsbCardSlot(true, { checkRevocation() }) { true }
             val pin = reader.capture()
@@ -77,7 +106,6 @@ class UsbCardSlotTest {
         val replacement = cache.lease
         assertNotSame(lease, replacement)
         present = true
-        slot.changed()
         slot.monitoringLost()
         slot.retire()
         assertFalse(live())

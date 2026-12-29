@@ -55,7 +55,7 @@ import fi.refineid.android.diagnostics.AppTrace
 internal sealed interface CcidSessionOpenResult {
     class Ready(
         val session: CcidUsbSession,
-        val citizen: Boolean = false,
+        val referenceScheme: NativePinReferenceScheme,
         val pin2RequiresChangeBeforeSigning: Boolean = false,
     ) : CcidSessionOpenResult {
         override fun toString(): String = "Ready"
@@ -73,6 +73,7 @@ internal sealed interface CcidSessionOpenResult {
 
     class ActivationRequired(
         val session: CcidUsbSession,
+        val referenceScheme: NativePinReferenceScheme?,
     ) : CcidSessionOpenResult {
         override fun toString(): String = "ActivationRequired"
     }
@@ -150,27 +151,34 @@ internal class CcidUsbSession(
         )
     private val sessionMaterial = NativeCardSessionMaterial()
 
-    fun startRemovalListener(
+    /** Drain the initial insertion interrupt before reading any identity or health evidence. */
+    fun monitorInsertion() {
+        checkOwnerThread()
+        if (interruptIn == null) return
+        val monitor =
+            CcidRemovalMonitor(connection, interruptIn) {
+                cardRemoved = true
+                AppTrace.ccidCardRemovalDetected()
+            }
+        removalMonitor = monitor
+        monitor.start()
+    }
+
+    fun observeRemoval(
         onMonitoringLost: () -> Unit,
         onSlotChanged: () -> Unit,
         onCardRemoved: () -> Unit,
     ) {
         checkOwnerThread()
-        if (!availableForProgress || interruptIn == null || removalMonitor != null) return onMonitoringLost()
-        val monitor =
-            CcidRemovalMonitor(
-                connection,
-                interruptIn,
-                onChanged = onSlotChanged,
-                onRemoved = {
-                    cardRemoved = true
-                    AppTrace.ccidCardRemovalDetected()
-                    onCardRemoved()
-                },
-                onFailure = onMonitoringLost,
-            )
-        removalMonitor = monitor
-        monitor.start()
+        val changes = removalMonitor?.changes ?: return onMonitoringLost()
+        changes.observe {
+            when (it) {
+                CcidSlotEvent.CHANGED -> onSlotChanged()
+                CcidSlotEvent.REMOVED -> onCardRemoved()
+                CcidSlotEvent.LOST -> onMonitoringLost()
+                CcidSlotEvent.UNCHANGED -> Unit
+            }
+        }
     }
 
     /**
@@ -1003,6 +1011,7 @@ internal class CcidUsbSessionOpener(
 
     private data class InitialHealth(
         val awaitsActivation: Boolean = false,
+        val referenceScheme: NativePinReferenceScheme? = null,
         val pin2RequiresChangeBeforeSigning: Boolean = false,
     )
 
@@ -1020,6 +1029,7 @@ internal class CcidUsbSessionOpener(
         AppTrace.credentialHealth(healthResult.value)
         return InitialHealth(
             awaitsActivation = healthResult.value.activationNeeds.any,
+            referenceScheme = healthResult.value.scheme,
             pin2RequiresChangeBeforeSigning = healthResult.value.pin2RequiresChangeBeforeSigning,
         )
     }
@@ -1033,7 +1043,7 @@ internal class CcidUsbSessionOpener(
             is NativePin1PreflightResult.Success -> {
                 CcidSessionOpenResult.Ready(
                     session = session,
-                    citizen = preflight.preflight.referenceScheme == NativePinReferenceScheme.CITIZEN,
+                    referenceScheme = preflight.preflight.referenceScheme,
                     pin2RequiresChangeBeforeSigning = pin2RequiresChangeBeforeSigning,
                 )
             }
@@ -1053,17 +1063,17 @@ internal class CcidUsbSessionOpener(
     /** The certificate read of an activated card, then the PIN1 preflight. */
     private fun prepareWithCertificate(
         session: CcidUsbSession,
-        pin2RequiresChangeBeforeSigning: Boolean,
+        health: InitialHealth,
     ): CcidSessionOpenResult =
         when (val result = session.cacheAuthenticationCertificate()) {
             is NativeCertificateReadResult.Success -> {
-                preparePastCertificate(session, pin2RequiresChangeBeforeSigning)
+                preparePastCertificate(session, health.pin2RequiresChangeBeforeSigning)
             }
 
             is NativeCertificateReadResult.Failure -> {
                 when (result.kind) {
                     NativeCertificateReadFailure.ACTIVATION_REQUIRED -> {
-                        CcidSessionOpenResult.ActivationRequired(session)
+                        CcidSessionOpenResult.ActivationRequired(session, health.referenceScheme)
                     }
 
                     NativeCertificateReadFailure.CARD_UNAVAILABLE -> {
@@ -1090,17 +1100,15 @@ internal class CcidUsbSessionOpener(
     private fun prepareSession(session: CcidUsbSession): CcidSessionOpenResult {
         var retainSession = false
         return try {
+            session.monitorInsertion()
             when (session.selectPkcs15Application()) {
                 NativeCardOperationResult.SUCCEEDED -> {
                     val initialHealth = probeInitialHealth(session)
                     if (initialHealth.awaitsActivation) {
                         retainSession = true
-                        CcidSessionOpenResult.ActivationRequired(session)
+                        CcidSessionOpenResult.ActivationRequired(session, initialHealth.referenceScheme)
                     } else {
-                        prepareWithCertificate(
-                            session = session,
-                            pin2RequiresChangeBeforeSigning = initialHealth.pin2RequiresChangeBeforeSigning,
-                        ).also { result ->
+                        prepareWithCertificate(session, initialHealth).also { result ->
                             if (result is CcidSessionOpenResult.Ready ||
                                 result is CcidSessionOpenResult.ActivationRequired
                             ) {

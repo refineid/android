@@ -15,10 +15,9 @@ import kotlin.concurrent.thread
 internal class CcidRemovalMonitor(
     private val connection: UsbDeviceConnection,
     private val endpoint: UsbEndpoint,
-    private val onChanged: () -> Unit,
     private val onRemoved: () -> Unit,
-    private val onFailure: () -> Unit,
 ) : AutoCloseable {
+    val changes = CcidSlotObservation()
     private val request = UsbRequest()
     private val buffer = ByteBuffer.allocateDirect(endpoint.maxPacketSize.coerceAtLeast(MINIMUM_PACKET_SIZE))
     private val ready = CountDownLatch(1)
@@ -39,7 +38,7 @@ internal class CcidRemovalMonitor(
             }
         } catch (_: InterruptedException) {
             close()
-            onFailure()
+            changes.record(CcidSlotEvent.LOST)
             Thread.currentThread().interrupt()
         } catch (_: Exception) {
             // The session remains usable for one-shot reads with polling.
@@ -64,12 +63,13 @@ internal class CcidRemovalMonitor(
                     }
 
                     CcidSlotEvent.CHANGED -> {
-                        onChanged()
+                        changes.record(event, established = ready.count == 0L)
                     }
 
                     CcidSlotEvent.REMOVED -> {
                         removed = true
                         onRemoved()
+                        changes.record(event)
                         return
                     }
 
@@ -96,7 +96,7 @@ internal class CcidRemovalMonitor(
     private fun release(failed: Boolean) {
         released = true
         try {
-            if (failed) onFailure()
+            if (failed) changes.record(CcidSlotEvent.LOST)
         } finally {
             cancel()
             request.close()
@@ -133,6 +133,30 @@ internal class CcidRemovalMonitor(
         const val INITIAL_WAIT_MILLISECONDS = 32L
         const val WAIT_MILLISECONDS = 500L
         const val MINIMUM_PACKET_SIZE = 8
+    }
+}
+
+/** Keep the first loss during preflight until the selected interface acquires its controller. */
+internal class CcidSlotObservation {
+    private var first: CcidSlotEvent? = null
+    private var listener: ((CcidSlotEvent) -> Unit)? = null
+
+    @Synchronized
+    fun record(
+        event: CcidSlotEvent,
+        established: Boolean = true,
+    ) {
+        if (first != null || event == CcidSlotEvent.UNCHANGED) return
+        if (!established && event == CcidSlotEvent.CHANGED) return
+        first = event
+        listener?.invoke(event)
+    }
+
+    @Synchronized
+    fun observe(callback: (CcidSlotEvent) -> Unit) {
+        check(listener == null)
+        listener = callback
+        first?.let(callback)
     }
 }
 

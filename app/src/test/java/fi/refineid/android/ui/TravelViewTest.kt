@@ -7,6 +7,7 @@ import fi.refineid.android.R
 import fi.refineid.android.core.AuthenticationCardIdentity
 import fi.refineid.android.core.CanSubmission
 import fi.refineid.android.core.ForegroundDocumentRead
+import fi.refineid.android.core.NativePinReferenceScheme
 import fi.refineid.android.core.NfcCardKind
 import fi.refineid.android.core.PersonCardDetails
 import fi.refineid.android.core.TravelFields
@@ -45,7 +46,7 @@ class TravelViewTest {
         UsbReaderSnapshot(
             status = ReaderConnectionStatus.READY,
             cardPresence = CardPresence.PRESENT,
-            citizen = true,
+            referenceScheme = NativePinReferenceScheme.CITIZEN,
             cardDetails = details,
         )
 
@@ -193,7 +194,8 @@ class TravelViewTest {
         val organization = tap.copy(cardKind = NfcCardKind.ORGANIZATION)
         assertFalse(travelView(card, null, none, organization).canRead)
         assertFalse(travelView(card.copy(details = null), null, wired, tap).canRead)
-        assertFalse(travelView(card, null, wired.copy(citizen = false), tap).canRead)
+        val employee = wired.copy(referenceScheme = NativePinReferenceScheme.ORGANIZATIONAL)
+        assertFalse(travelView(card, null, employee, tap).canRead)
     }
 
     @Test

@@ -55,6 +55,7 @@ internal data class NfcReaderSnapshot(
     val tagGeneration: Int = 0,
     val registrationGeneration: Long = 0,
     val canTravel: Boolean = false,
+    val organizationRegistered: Boolean = false,
 )
 
 /** Why a card that answered cannot be used; the holder is told which. */

@@ -110,7 +110,8 @@ internal data class UsbReaderSnapshot(
     val holderName: String? = null,
     val cardDetails: PersonCardDetails? = null,
     val pin2RequiresChangeBeforeSigning: Boolean = false,
-    val citizen: Boolean = false,
+    val referenceScheme: NativePinReferenceScheme? = null,
+    val awaitingActivationWithCan: Boolean = false,
     val accessKnown: Boolean = false,
     val availableReaders: List<UsbReaderInfo> = emptyList(),
 ) {
@@ -147,6 +148,9 @@ internal class UsbReaderController(
     @Volatile
     private var probeGeneration = 0
 
+    // Only the main thread starts probes. A reader may repeat its insertion report on every open.
+    private var replacementProbe: Int? = null
+
     /** The reader whose permission request from this app is on screen; null while none is. */
     private var permissionRequestDeviceId: Int? = null
 
@@ -173,6 +177,9 @@ internal class UsbReaderController(
     private val travelSlot get() = cardSlot?.travel
     val hasTravelAccess: Boolean get() = travelSlot?.available == true
     val monitorsRemoval: Boolean get() = travelSlot?.monitorsRemoval == true
+
+    /** Local document pages can retry a rejected CAN, but never follow an insertion change. */
+    fun captureDocumentInsertion(): () -> Boolean = cardSlot?.capture() ?: { false }
 
     /** A removal interrupt or explicit forget permanently retires this exact checkout. */
     fun travelContinuity(): () -> Boolean {
@@ -966,6 +973,11 @@ internal class UsbReaderController(
                     selectedDevice?.deviceId == device.deviceId
                 ) {
                     AppTrace.usbSessionOpenCompleted(result)
+                    if (generation == replacementProbe) {
+                        mainHandler.postDelayed({
+                            if (generation == replacementProbe) replacementProbe = null
+                        }, CARD_POLL_INTERVAL_MILLISECONDS)
+                    }
                     publish(result.initialSnapshot(holder, cardDetails))
                     if (!travelReserved && !remoteTravelReserved &&
                         result is CcidSessionOpenResult.AccessNumberRequired
@@ -1016,18 +1028,20 @@ internal class UsbReaderController(
             UsbCardSlot(session.hasInterruptEndpoint, { if (generation == probeGeneration) invalidatePin() }) {
                 isStarted && generation == probeGeneration && session.availableForProgress
             }
-        if (!session.hasInterruptEndpoint) {
-            cardSlot = slot
-            return
-        }
-        session.startRemovalListener(
+        cardSlot = slot
+        if (!session.hasInterruptEndpoint) return
+        session.observeRemoval(
             onMonitoringLost = {
                 slot.monitoringLost()
                 mainHandler.post { if (cardSlot === slot) publish(latestSnapshot) }
             },
             onSlotChanged = {
-                slot.changed()
-                mainHandler.post { if (cardSlot === slot) publishAccessChange() }
+                slot.retire()
+                mainHandler.post {
+                    if (isStarted && generation == probeGeneration && cardSlot === slot) {
+                        recheckReplacement(device, generation)
+                    }
+                }
             },
         ) {
             slot.retire()
@@ -1044,7 +1058,22 @@ internal class UsbReaderController(
                 publishRemoval()
             }
         }
-        cardSlot = slot
+    }
+
+    private fun recheckReplacement(
+        device: UsbDevice,
+        generation: Int,
+    ) {
+        advanceGeneration()
+        if (generation == replacementProbe) {
+            // Repeated change before a stable observation. Keep only the presence poll
+            // until the card leaves, with no identity, credential or reusable checkout.
+            cardSlot = null
+            publish(UsbReaderSnapshot(status = ReaderConnectionStatus.CARD_ERROR, cardPresence = CardPresence.PRESENT))
+            return
+        }
+        replacementProbe = probeGeneration
+        beginSessionOpen(device, probeGeneration)
     }
 
     private fun advanceGeneration() {
@@ -1276,7 +1305,7 @@ private fun CcidSessionOpenResult.initialSnapshot(
                 status = ReaderConnectionStatus.READY,
                 cardPresence = CardPresence.PRESENT,
                 holderName = holder,
-                citizen = citizen,
+                referenceScheme = referenceScheme,
                 cardDetails = cardDetails,
                 pin2RequiresChangeBeforeSigning = pin2RequiresChangeBeforeSigning,
             )
@@ -1293,6 +1322,7 @@ private fun CcidSessionOpenResult.initialSnapshot(
             UsbReaderSnapshot(
                 status = ReaderConnectionStatus.ACTIVATION_REQUIRED,
                 cardPresence = CardPresence.PRESENT,
+                referenceScheme = referenceScheme,
                 holderName = holder,
                 cardDetails = cardDetails,
             )
@@ -1377,6 +1407,7 @@ private fun contactlessSnapshot(
             UsbReaderSnapshot(
                 status = ReaderConnectionStatus.ACTIVATION_REQUIRED,
                 cardPresence = CardPresence.PRESENT,
+                awaitingActivationWithCan = true,
                 holderName = null,
                 cardDetails = null,
             )
@@ -1420,7 +1451,7 @@ private fun connectedIdentity(
         status = ReaderConnectionStatus.READY,
         cardPresence = CardPresence.PRESENT,
         holderName = effectiveHolder,
-        citizen = result.preflight.referenceScheme == NativePinReferenceScheme.CITIZEN,
+        referenceScheme = result.preflight.referenceScheme,
         cardDetails = cardDetails,
         pin2RequiresChangeBeforeSigning = pin2ChangeRequired,
     )
