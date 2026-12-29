@@ -4,8 +4,8 @@
 package fi.refineid.android.rapp
 
 import android.content.Context
-import android.util.Base64
 import androidx.core.content.edit
+import fi.refineid.android.diagnostics.AppTrace
 import uniffi.refineid_rapp.RappPairVault
 import uniffi.refineid_rapp.RappVaultException
 import java.io.File
@@ -20,7 +20,6 @@ import java.util.concurrent.ConcurrentHashMap
 internal class AndroidRappVault(
     context: Context,
 ) : RappPairVault {
-    private val pairPrefs = context.getSharedPreferences("fi.refineid.rapp.vault.pairs", Context.MODE_PRIVATE)
     private val revokedPrefs = context.getSharedPreferences("fi.refineid.rapp.vault.revoked", Context.MODE_PRIVATE)
 
     private val pairRecords =
@@ -31,7 +30,10 @@ internal class AndroidRappVault(
     private val revokedPairs = ConcurrentHashMap<String, ULong>()
 
     init {
-        migrateLegacyPairRecords()
+        // Discard obsolete plaintext preferences without importing any pairing material.
+        if (!context.deleteSharedPreferences("fi.refineid.rapp.vault.pairs")) {
+            AppTrace.rappPairRecordRefused()
+        }
         for ((key, value) in revokedPrefs.all) {
             if (value is Long) {
                 revokedPairs[key] = value.toULong()
@@ -40,32 +42,6 @@ internal class AndroidRappVault(
     }
 
     private fun hex(bytes: ByteArray): String = bytes.joinToString("") { "%02x".format(it) }
-
-    /**
-     * Moves records an earlier version kept as plaintext preferences into the
-     * sealed store, then erases them; a value that does not decode is erased
-     * without migrating.
-     */
-    private fun migrateLegacyPairRecords() {
-        val legacy =
-            pairPrefs.all
-                .mapNotNull { (key, value) ->
-                    val decoded =
-                        try {
-                            (value as? String)?.let { Base64.decode(it, Base64.NO_WRAP) }
-                        } catch (_: IllegalArgumentException) {
-                            null
-                        }
-                    decoded?.let { key to it }
-                }.toMap()
-        try {
-            pairRecords.migrate(legacy)
-        } catch (_: RappVaultException) {
-            return
-        }
-        legacy.values.forEach { it.fill(0) }
-        pairPrefs.edit(commit = true) { clear() }
-    }
 
     override fun insertDeviceOnly(
         pairId: ByteArray,

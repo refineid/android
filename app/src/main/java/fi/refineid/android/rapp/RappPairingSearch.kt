@@ -32,6 +32,9 @@ import java.util.concurrent.ConcurrentHashMap
  * each was found under and the address it resolved to.
  */
 internal interface RappPairingEndpoints : AutoCloseable {
+    /** An incompatible offer is never dialed or counted as a code refusal. */
+    val incompatibleOffer: Boolean get() = false
+
     /** Reports every phone found in pairing mode until [close]. */
     fun start(onFound: (instance: String, host: String, port: Int) -> Unit)
 }
@@ -41,17 +44,24 @@ internal class RappNetworkPairingEndpoints(
     context: Context,
     scope: CoroutineScope,
 ) : RappPairingEndpoints {
+    @Volatile
+    private var sawIncompatibleOffer = false
+    override val incompatibleOffer: Boolean get() = sawIncompatibleOffer
+
     private val discovery =
         RappRequesterDiscovery(context, scope) { event ->
-            if (event is RappRequesterDiscovery.Event.Resolved &&
-                StreamRendezvousName.matches(event.attributes, StreamRendezvousName.MODE_PAIRING)
-            ) {
-                found?.invoke(event.instance, event.host, event.port)
+            if (event is RappRequesterDiscovery.Event.Resolved) {
+                if (StreamRendezvousName.matches(event.attributes, StreamRendezvousName.MODE_PAIRING)) {
+                    found?.invoke(event.instance, event.host, event.port)
+                } else if (StreamRendezvousName.incompatiblePairing(event.attributes)) {
+                    sawIncompatibleOffer = true
+                }
             }
         }
     private var found: ((String, String, Int) -> Unit)? = null
 
     override fun start(onFound: (instance: String, host: String, port: Int) -> Unit) {
+        sawIncompatibleOffer = false
         found = onFound
         discovery.start()
     }
@@ -64,7 +74,7 @@ internal class RappNetworkPairingEndpoints(
 
 /**
  * Tries one typed pairing code against the custodians in pairing mode
- * (RAPP v26.11.2 section 4.2, "Trying Each Custodian in Pairing Mode"):
+ * (RAPP v26.12.29 section 4.2, "Trying Each Custodian in Pairing Mode"):
  * each in turn, one guess per custodian, at most eight connections, the
  * core's ledger ([RappPairingCandidates]) deciding who is next and what a
  * closed connection means.
@@ -206,7 +216,7 @@ internal class RappPairingSearch(
                     }
 
                     is RappNextEndpoint.Exhausted -> {
-                        if (!awaitFound(foundSignal, graceUntilMs)) return reach.noneTried()
+                        if (!awaitFound(foundSignal, graceUntilMs)) return reach.noneTried(endpoints.incompatibleOffer)
                     }
                 }
             }
@@ -231,11 +241,12 @@ internal class RappPairingSearch(
             if (attempt == Attempt.NotOpened) anyNotOpened = true else anyOpened = true
         }
 
-        fun noneTried(): Outcome =
+        fun noneTried(incompatibleOffer: Boolean = false): Outcome =
             when {
                 sawVersionMismatch -> Outcome.VersionMismatch
                 anyOpened -> Outcome.NoneFound
                 anyNotOpened -> Outcome.Unreachable
+                incompatibleOffer -> Outcome.VersionMismatch
                 else -> Outcome.NoneFound
             }
     }

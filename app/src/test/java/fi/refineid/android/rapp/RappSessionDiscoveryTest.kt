@@ -13,14 +13,20 @@ import org.junit.Before
 import org.junit.Test
 import uniffi.refineid_rapp.rappFreshInstanceName
 import uniffi.refineid_rapp.rappPairingPreamble
+import uniffi.refineid_rapp.rappSessionRecord
 import uniffi.refineid_rapp.rappStreamProfileName
+import uniffi.refineid_rapp.rappWithdrawnRecord
 
 /**
  * Session discovery publishes no stable value, and a connection is routed
- * only by the routing tag in its preamble (RAPP v26.11.2 section 2.2.1).
+ * only by the routing tag in its preamble (RAPP v26.12.29 section 2.2.1).
  */
 class RappSessionDiscoveryTest {
     private companion object {
+        // RAPP v26.12.29, discovery hierarchy section 4.3.
+        const val WIRE_DATE = "26.12.29"
+        const val OTHER_DATE = "26.12.27"
+        const val SINGLE_DIGIT = "1"
         const val NOW = 1_000UL
         const val TOKEN_BYTES = 16
         val PROFILES = listOf("fi.refineid.card-status")
@@ -42,17 +48,49 @@ class RappSessionDiscoveryTest {
     @Test
     fun theUnhintedSessionRecordCarriesOnlyVersionAndMode() {
         assertEquals(
-            mapOf("v" to "1", "mode" to "session"),
+            mapOf("v" to WIRE_DATE, "mode" to "session"),
             StreamRendezvousName.attributes(StreamRendezvousName.MODE_SESSION),
         )
     }
 
     @Test
     fun resolvedAttributesMatchOnlyTheirMode() {
-        val session = mapOf("v" to "1".encodeToByteArray(), "mode" to "session".encodeToByteArray())
+        val session = mapOf("v" to WIRE_DATE.encodeToByteArray(), "mode" to "session".encodeToByteArray())
         assertTrue(StreamRendezvousName.matches(session, StreamRendezvousName.MODE_SESSION))
         assertFalse(StreamRendezvousName.matches(session, StreamRendezvousName.MODE_PAIRING))
         assertFalse(StreamRendezvousName.matches(mapOf("mode" to "session".encodeToByteArray()), "session"))
+    }
+
+    @Test
+    fun everyPublishedModeUsesTheWireDate() {
+        val records =
+            listOf(
+                StreamRendezvousName.attributes(StreamRendezvousName.MODE_PAIRING),
+                StreamRendezvousName.attributes(rappSessionRecord(emptyList())),
+                StreamRendezvousName.attributes(rappWithdrawnRecord(emptyList())),
+            )
+        assertEquals(listOf("pairing", "session", "withdrawn"), records.map { it["mode"] })
+        records.forEach { assertEquals(WIRE_DATE, it["v"]) }
+    }
+
+    @Test
+    fun onlyExactVersionAndUniqueKeysCanTriggerADial() {
+        for (mode in listOf(StreamRendezvousName.MODE_PAIRING, StreamRendezvousName.MODE_SESSION)) {
+            val attributes = StreamRendezvousName.attributes(mode).mapValues { it.value.encodeToByteArray() }
+            assertTrue(StreamRendezvousName.matches(attributes, mode))
+            val repeated = attributes + ("V" to OTHER_DATE.encodeToByteArray())
+            assertFalse(StreamRendezvousName.matches(repeated, mode))
+            assertFalse(StreamRendezvousName.incompatiblePairing(repeated))
+            assertFalse(StreamRendezvousName.matches(attributes + ("hints" to byteArrayOf()), mode))
+            for (stamp in listOf(OTHER_DATE, SINGLE_DIGIT, "v$WIRE_DATE", "$WIRE_DATE ")) {
+                val incompatible = attributes + ("v" to stamp.encodeToByteArray())
+                assertFalse(StreamRendezvousName.matches(incompatible, mode))
+                assertEquals(
+                    mode == StreamRendezvousName.MODE_PAIRING,
+                    StreamRendezvousName.incompatiblePairing(incompatible),
+                )
+            }
+        }
     }
 
     @Test

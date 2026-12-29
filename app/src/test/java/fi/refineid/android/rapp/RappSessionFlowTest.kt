@@ -141,7 +141,9 @@ class RappSessionFlowTest {
     @Test
     fun anIncompatibleBootstrapIsDifferentFromANetworkOrInputFailure() {
         val reach = RappPairingSearch.Reach()
+        assertEquals(RappPairingSearch.Outcome.VersionMismatch, reach.noneTried(incompatibleOffer = true))
         reach.record(RappPairingSearch.Attempt.NotOpened)
+        assertEquals(RappPairingSearch.Outcome.Unreachable, reach.noneTried(incompatibleOffer = true))
         assertEquals(RappPairingSearch.Outcome.Unreachable, reach.noneTried())
         reach.record(RappPairingSearch.Attempt.Refused)
         assertEquals(RappPairingSearch.Outcome.NoneFound, reach.noneTried())
