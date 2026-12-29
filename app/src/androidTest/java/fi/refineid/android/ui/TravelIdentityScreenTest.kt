@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.test.assertIsDisplayed
@@ -18,18 +19,23 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTextInput
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import fi.refineid.android.R
 import fi.refineid.android.RefineIdApplication
+import fi.refineid.android.core.CanSubmission
 import fi.refineid.android.core.TravelFields
 import fi.refineid.android.core.TravelResult
+import fi.refineid.android.nfc.NfcReaderSnapshot
+import fi.refineid.android.nfc.NfcReaderStatus
 import fi.refineid.android.rapp.RappCardLifetime
 import fi.refineid.android.rapp.RappCardRoute
 import fi.refineid.android.rapp.TravelApproval
 import fi.refineid.android.rapp.TravelConnection
 import fi.refineid.android.rapp.TravelImageConsent
 import fi.refineid.android.usb.UsbReaderSnapshot
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -119,9 +125,110 @@ internal class TravelIdentityScreenTest {
         composeRule.onNodeWithText(app.getString(R.string.travel_hold)).assertDoesNotExist()
     }
 
+    private fun requestView(
+        needsEntry: Boolean,
+        shown: () -> Unit = {},
+    ): TravelView {
+        val request =
+            TravelApproval(
+                "operation",
+                "Computer",
+                null,
+                TravelFields(TravelFields.SURNAME),
+                shown = shown,
+                approve = { error("No reader in this test") },
+                progress = { _, _ -> true },
+                complete = { it?.close() },
+            )
+        return TravelView(null, null, true, true, needsEntry, request, null)
+    }
+
+    private fun typeDigit() {
+        composeRule.onNodeWithTag("TravelCan").performTextInput(('0'..'9').random().toString())
+    }
+
+    @Test
+    fun onlyTheLastDigitForTheDisplayedRequestStartsOneRead() {
+        var shown = 0
+        var starts = 0
+        val current = mutableStateOf(requestView(true) { shown++ })
+        composeRule.setContent {
+            val view = current.value
+            RefineIdTheme {
+                TravelApprovalDialog(view, onDismiss = {}) { can ->
+                    checkNotNull(can).close()
+                    starts++
+                    view.begin(null)
+                }
+            }
+        }
+        composeRule.onNodeWithText(app.getString(R.string.travel_request, "Computer")).assertIsDisplayed()
+        composeRule.onNodeWithText(app.getString(R.string.travel_surname)).assertIsDisplayed()
+        composeRule.onNodeWithText(app.getString(R.string.travel_share)).assertDoesNotExist()
+        composeRule.onNodeWithText(app.getString(R.string.travel_share_session)).assertDoesNotExist()
+        composeRule.onNodeWithText(app.getString(R.string.cancel)).assertDoesNotExist()
+
+        repeat(CanSubmission.CAN_DIGITS - 1) { typeDigit() }
+        composeRule.runOnIdle {
+            assertEquals(0, starts)
+            assertEquals(1, shown)
+            current.value = requestView(true) { shown++ }
+        }
+        repeat(CanSubmission.CAN_DIGITS - 1) { typeDigit() }
+        composeRule.runOnIdle {
+            assertEquals(0, starts)
+            assertEquals(2, shown)
+        }
+        typeDigit()
+        composeRule.onNodeWithTag("TravelCan").assertDoesNotExist()
+        composeRule.onNodeWithText(app.getString(R.string.travel_meter, 0)).performScrollTo().assertIsDisplayed()
+        composeRule.runOnIdle {
+            assertEquals(1, starts)
+            assertEquals(2, shown)
+        }
+    }
+
+    @Test
+    fun revocationBeforeTheLastDigitPreventsSubmission() {
+        val view = requestView(true)
+        var started = false
+        composeRule.setContent {
+            RefineIdTheme {
+                TravelApprovalDialog(view, onDismiss = {}) { can ->
+                    can?.close()
+                    started = true
+                }
+            }
+        }
+        repeat(CanSubmission.CAN_DIGITS - 1) { typeDigit() }
+        composeRule.runOnIdle { checkNotNull(view.remote).revoke() }
+        typeDigit()
+        composeRule.runOnIdle { assertFalse(started) }
+    }
+
+    @Test
+    fun storedAccessWaitsForOneSharingAction() {
+        val view = requestView(false)
+        var starts = 0
+        composeRule.setContent {
+            RefineIdTheme {
+                TravelApprovalDialog(view, onDismiss = {}) { can ->
+                    check(can == null)
+                    starts++
+                    view.begin(null)
+                }
+            }
+        }
+        composeRule.onNodeWithTag("TravelCan").assertDoesNotExist()
+        composeRule.runOnIdle { assertEquals(0, starts) }
+        composeRule.onNodeWithText(app.getString(R.string.travel_share)).performScrollTo().performClick()
+        composeRule.onNodeWithText(app.getString(R.string.travel_share)).assertDoesNotExist()
+        composeRule.runOnIdle { assertEquals(1, starts) }
+    }
+
     @Test
     fun coveredUsbImageShowsCancellableProgressWithoutAnotherQuestion() {
-        val controller = TravelController(app.readerController, app.nfcReaderController)
+        var starts = 0
         val connection = TravelConnection()
         val slot = RappCardLifetime.Insertion(RappCardRoute.Usb(0, true))
         val binding = syntheticPassport().use { checkNotNull(it.binding()) }
@@ -133,7 +240,7 @@ internal class TravelIdentityScreenTest {
                 null,
                 DocumentPicture.PORTRAIT.fields(),
                 shown = {},
-                approve = { error("A detached view cannot start a scan") },
+                approve = { error("No reader in this test") },
                 progress = { _, _ -> true },
                 complete = { it?.close() },
             )
@@ -142,7 +249,15 @@ internal class TravelIdentityScreenTest {
                 observe(0, cached = true, monitored = true) { true }
             }
         val view = TravelView(null, null, true, true, false, request, null)
-        composeRule.setContent { RefineIdTheme { TravelApprovalDialog(controller, view, request) } }
+        composeRule.setContent {
+            RefineIdTheme {
+                TravelApprovalDialog(view, onDismiss = {}) { can ->
+                    check(can == null)
+                    starts++
+                }
+            }
+        }
+        composeRule.runOnIdle { assertEquals(1, starts) }
         composeRule.onNodeWithText(app.getString(R.string.travel_meter, 0)).performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithText(app.getString(R.string.cancel)).assertIsDisplayed()
         composeRule.onNodeWithText(app.getString(R.string.travel_share)).assertDoesNotExist()
@@ -173,11 +288,15 @@ internal class TravelIdentityScreenTest {
 
     @Test
     fun aPassportUsesTheIdentityRowWithoutOfferingCardActions() {
-        val travel = TravelController(app.readerController, app.nfcReaderController)
+        // The Compose host has no MainActivity to attach an NFC adapter.
+        val usb = UsbReaderSnapshot()
+        val tap = NfcReaderSnapshot(status = NfcReaderStatus.WAITING_FOR_CARD)
+        val travel = TravelController(app.readerController, app.nfcReaderController, { usb }, { tap })
         composeRule.setContent {
             RefineIdTheme {
                 MainScreen(
-                    snapshot = UsbReaderSnapshot(),
+                    snapshot = usb,
+                    nfcSnapshot = tap,
                     travel = travel,
                     onRequestPermission = {},
                     hasNfc = true,

@@ -21,6 +21,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -33,7 +34,7 @@ import fi.refineid.android.core.CanSubmission
 import fi.refineid.android.core.TravelFields
 import fi.refineid.android.core.TravelObserver
 import fi.refineid.android.rapp.TravelApproval
-import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
 @Suppress("FunctionName", "ktlint:standard:function-naming")
@@ -52,7 +53,14 @@ internal fun TravelDialog(
     DisposableEffect(controller) { onDispose(controller::dismiss) }
     val view = controller.view
     if (view?.remote != null) {
-        key(view) { TravelApprovalDialog(controller, view, view.remote) }
+        if (view.remote !== remote) return
+        key(view) {
+            TravelApprovalDialog(
+                view = view,
+                onDismiss = { if (controller.view === view) controller.closePage() },
+                start = { controller.start(view, it) },
+            )
+        }
     } else if (view != null) {
         Dialog(
             onDismissRequest = controller::closePage,
@@ -84,7 +92,7 @@ private fun LocalIdentityDetails(
     val details = view.details
     when {
         view.canRead && !view.started && view.needsEntry -> {
-            TravelEntry(controller, view, rememberCoroutineScope())
+            LocalTravelEntry(controller, view)
         }
 
         details != null -> {
@@ -118,13 +126,23 @@ private fun LocalIdentityDetails(
 @Suppress("FunctionName", "ktlint:standard:function-naming")
 @Composable
 internal fun TravelApprovalDialog(
-    controller: TravelController,
     view: TravelView,
-    request: TravelApproval,
+    onDismiss: () -> Unit,
+    start: suspend (CanSubmission?) -> Unit,
 ) {
+    val request = checkNotNull(view.remote)
+    val covered = request.images?.covered == true
+    val asksCan = view.canRead && !view.started && !covered && view.needsEntry
+    val entry = remember(view) { TextFieldState() }
+    DisposableEffect(view) { onDispose { entry.clearText() } }
     val scope = rememberCoroutineScope()
+    val share: () -> Unit = {
+        scope.launch {
+            if (!view.started && !view.needsEntry) start(null)
+        }
+    }
     AlertDialog(
-        onDismissRequest = controller::closePage,
+        onDismissRequest = onDismiss,
         properties = DialogProperties(securePolicy = SecureFlagPolicy.SecureOn),
         title = { Text(stringResource(R.string.travel_request, request.requester)) },
         text = {
@@ -133,12 +151,22 @@ internal fun TravelApprovalDialog(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(ROW_ITEM_SPACING),
             ) {
-                val covered = request.images?.covered == true
-                LaunchedEffect(request) {
+                LaunchedEffect(view) {
                     withFrameNanos {}
-                    if (controller.view === view && request.active) {
-                        request.shown()
-                        if (covered) controller.start(view, null)
+                    if (!request.active) return@LaunchedEffect
+                    request.shown()
+                    if (covered) {
+                        start(null)
+                    } else {
+                        // Observe only readiness. Keep the read alive when progress replaces the field.
+                        snapshotFlow { view.needsEntry && CanSubmission.isComplete(entry.text) }.first { it }
+                        if (!view.authorized || view.started) {
+                            entry.clearText()
+                            return@LaunchedEffect
+                        }
+                        val can = CanSubmission.from(entry.text)
+                        entry.clearText()
+                        start(can)
                     }
                 }
                 Text(disclosure(request.fields))
@@ -146,34 +174,52 @@ internal fun TravelApprovalDialog(
                     Text(stringResource(R.string.travel_images_on_demand, request.requester))
                 }
                 when {
-                    !view.canRead -> Text(stringResource(R.string.unavailable))
-                    view.started || covered -> TravelReading(view)
-                    else -> TravelEntry(controller, view, scope)
+                    !view.canRead -> {
+                        Text(stringResource(R.string.unavailable))
+                    }
+
+                    view.started || covered -> {
+                        TravelReading(view)
+                    }
+
+                    asksCan -> {
+                        CanField(entry, "TravelCan")
+                    }
+
+                    else -> {
+                        val label =
+                            if (request.images?.includesImages == true) {
+                                R.string.travel_share_session
+                            } else {
+                                R.string.travel_share
+                            }
+                        OutlinedButton(onClick = share) { Text(stringResource(label)) }
+                    }
                 }
             }
         },
         confirmButton = {
-            TextButton(onClick = controller::closePage) { Text(stringResource(R.string.cancel)) }
+            if (!asksCan) TextButton(onClick = onDismiss) { Text(stringResource(R.string.cancel)) }
         },
     )
 }
 
 @Suppress("FunctionName", "ktlint:standard:function-naming")
 @Composable
-private fun TravelEntry(
+private fun LocalTravelEntry(
     controller: TravelController,
     view: TravelView,
-    scope: CoroutineScope,
 ) {
+    val scope = rememberCoroutineScope()
     val entry = remember { TextFieldState() }
     DisposableEffect(view) { onDispose { entry.clearText() } }
-    if (view.needsEntry) CanField(entry, "TravelCan")
+    CanField(entry, "TravelCan")
     OutlinedButton(
-        enabled = !view.needsEntry || CanSubmission.isComplete(entry.text),
+        enabled = CanSubmission.isComplete(entry.text),
         onClick = {
             scope.launch {
-                if (view.started || (view.needsEntry && !CanSubmission.isComplete(entry.text))) return@launch
-                val can = if (view.needsEntry) CanSubmission.from(entry.text) else null
+                if (view.started || !CanSubmission.isComplete(entry.text)) return@launch
+                val can = CanSubmission.from(entry.text)
                 entry.clearText()
                 controller.start(view, can, view.requestedPicture)
             }
@@ -181,21 +227,9 @@ private fun TravelEntry(
     ) {
         val label =
             when (view.requestedPicture) {
-                DocumentPicture.PORTRAIT -> {
-                    R.string.load_portrait
-                }
-
-                DocumentPicture.SIGNATURE -> {
-                    R.string.load_signature
-                }
-
-                null -> {
-                    when {
-                        view.remote == null -> R.string.read_identity_card
-                        view.remote.images?.includesImages == true -> R.string.travel_share_session
-                        else -> R.string.travel_share
-                    }
-                }
+                DocumentPicture.PORTRAIT -> R.string.load_portrait
+                DocumentPicture.SIGNATURE -> R.string.load_signature
+                null -> R.string.read_identity_card
             }
         Text(stringResource(label))
     }

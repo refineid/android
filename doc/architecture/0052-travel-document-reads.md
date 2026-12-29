@@ -65,7 +65,10 @@ revive a queued request by returning before unlock.
 
 A paired requester uses RAPP v26.12.29 section 9.4. The phone names the paired
 device and lists each selected field before asking for approval.
-A CAN opens the document. Only the holder can approve sharing.
+When the holder must enter a CAN, the last digit in the empty, request-specific
+field approves the displayed request and starts the read. Back, an edge
+swipe or a tap outside the dialog cancels entry. If the phone already has
+access, require one sharing action unless the image is covered below.
 A local page or cached passport never
 supplies a remote result. The phone transmits the approved fields only.
 At admission, bind the request to the insertion before waiting for a
@@ -117,6 +120,7 @@ DG1 before releasing anything. NFC registration remains separate.
 | --- | --- | --- |
 | Wrong image under a selected name | Reuse the name after another insertion | Compare the SHA-256 authentication leaf fingerprint on the same PACE channel before selecting the travel application. Fail on any read error or mismatch. |
 | Reuse across documents | An unrelated request receives a replacement document | Bind USB access to the live insertion and compare verified DG1 identifiers when selected. Bind standalone NFC reuse to the open passport or foreground session and require all three identifiers. Reject stale checkouts without fallback. |
+| Entry approves the wrong request | A partial entry survives replacement or dismissal | Start with a new empty field per request, clear on disposal and accept completion once for the current foreground request only. |
 | Reuse of consent | A different requester receives the previous result | Require a fresh scan for every request. Scope on-demand images to the approved session, document and uninterrupted insertion. Wipe request-owned copies on completion, failure, cancellation, reader change, backgrounding, withdrawal or session end. |
 | Disclosure beyond consent | Read during setup, send extra fields, or reuse an old approval | Explicit invocation only. Pass the approved selection through JNI and release only the requested fields. Recheck the session, insertion, user decision and lock before sending progress and each result frame. |
 | Incomplete read looks successful | Estimate progress or publish before checking the chip files | Count retained bytes of EF.SOD, DG1 and the selected image files. Require MRZ checks and matching EF.SOD hashes before any result. This checks consistency only. |

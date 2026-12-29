@@ -268,6 +268,8 @@ internal fun travelView(
 internal class TravelController(
     private val reader: UsbReaderController,
     private val nfc: NfcReaderController,
+    private val usbSnapshot: () -> UsbReaderSnapshot = { reader.snapshot },
+    private val tapSnapshot: () -> NfcReaderSnapshot = { nfc.snapshot },
 ) {
     private val main = Handler(Looper.getMainLooper())
     private var scan: TravelScan? = null
@@ -302,7 +304,7 @@ internal class TravelController(
         identityProgress.prioritize(NfcIdentityProgress.Priority.DOCUMENT, true)
         if (usb) identityProgress.clear()
         // Capture the source before the first tap. A later registration cannot own this read.
-        val registration = if (usb) null else nfc.snapshot.registrationGeneration
+        val registration = if (usb) null else tapSnapshot().registrationGeneration
         passportRegistration = registration
         passportAccess = if (usb) null else can.copy()
         lateinit var read: ForegroundDocumentRead
@@ -311,7 +313,7 @@ internal class TravelController(
                 entry = can,
                 current = {
                     activeRead === read &&
-                        (registration == null || nfc.snapshot.ownsDocument(registration, reader.snapshot))
+                        (registration == null || tapSnapshot().ownsDocument(registration, usbSnapshot()))
                 },
                 update = { accepted, total ->
                     // The NFC worker binds its observer to the particular tap that started reading.
@@ -341,7 +343,7 @@ internal class TravelController(
             return
         }
         passportInsertion = if (usb) reader.authenticationSessionGeneration else null
-        if (!usb && passportRegistration == null) passportRegistration = nfc.snapshot.registrationGeneration
+        if (!usb && passportRegistration == null) passportRegistration = tapSnapshot().registrationGeneration
         passport = TravelDetails.validated(result)
     }
 
@@ -404,7 +406,7 @@ internal class TravelController(
         if (old != null) nfc.cancelPendingDocument(old)
     }
 
-    fun canOpen(card: CardIdentityItem): Boolean = travelView(card, null, reader.snapshot, nfc.snapshot).canRead
+    fun canOpen(card: CardIdentityItem): Boolean = travelView(card, null, usbSnapshot(), tapSnapshot()).canRead
 
     fun open(
         card: CardIdentityItem?,
@@ -413,8 +415,8 @@ internal class TravelController(
         closePage()
         if (remote == null) remoteAccess?.clear()
         remoteAccess = remote?.access
-        val usb = reader.snapshot
-        val tap = nfc.snapshot
+        val usb = usbSnapshot()
+        val tap = tapSnapshot()
         val current = travelView(card, remote, usb, tap, reader.hasTravelAccess)
         generation = if (current.usb) reader.authenticationSessionGeneration else 0
         if (current.usb) current.inserted = reader.captureDocumentInsertion()
@@ -444,14 +446,14 @@ internal class TravelController(
     }
 
     fun readerChanged() {
-        identityProgress.prioritize(NfcIdentityProgress.Priority.USB, reader.snapshot.preferUsb(nfcAvailable = true))
-        val removed = reader.snapshot.cardPresence != CardPresence.PRESENT
+        identityProgress.prioritize(NfcIdentityProgress.Priority.USB, usbSnapshot().preferUsb(nfcAvailable = true))
+        val removed = usbSnapshot().cardPresence != CardPresence.PRESENT
         val holdsAccess = !removed && reader.hasTravelAccess
-        usbDocument = holdsAccess && reader.snapshot.showsTravelDocument
+        usbDocument = holdsAccess && usbSnapshot().showsTravelDocument
         val insertion = passportInsertion
         val registration = passportRegistration
-        val tap = nfc.snapshot
-        val lostPhoneDocument = registration != null && !tap.ownsDocument(registration, reader.snapshot)
+        val tap = tapSnapshot()
+        val lostPhoneDocument = registration != null && !tap.ownsDocument(registration, usbSnapshot())
         val expired = removed || (reader.monitorsRemoval && !holdsAccess)
         val lostUsbDocument = insertion != null && (expired || reader.authenticationSessionGeneration != insertion)
         if (lostPhoneDocument || lostUsbDocument) clearPassport()
@@ -468,7 +470,7 @@ internal class TravelController(
     private val TravelView.eligible: Boolean
         get() =
             (!usb || reader.authenticationSessionGeneration == generation) &&
-                stillAvailable(reader.snapshot, nfc.snapshot)
+                stillAvailable(usbSnapshot(), tapSnapshot())
 
     suspend fun start(
         current: TravelView,
@@ -528,7 +530,7 @@ internal class TravelController(
                 if (!current.usb && remote != null && !remote.waiting(false)) remote.revoke()
                 main.post { if (view === current) current.detected = true }
             },
-            isAuthorized = { current.stillAvailable(reader.snapshot, nfc.snapshot) },
+            isAuthorized = { current.stillAvailable(usbSnapshot(), tapSnapshot()) },
             onInvalid = { remote?.validationFailed() },
             onProgress = { accepted, total ->
                 main.post {
