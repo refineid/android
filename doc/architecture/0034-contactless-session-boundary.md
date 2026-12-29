@@ -83,12 +83,27 @@ falls back to directory discovery, as does a cross-signed intermediate
 whose root is missing. Transport failure ends the read. USB, organization
 and Estonian cards keep their existing issuer search.
 
-One Android debug trace before these changes recorded 23 exchanges and
-1,312 ms of card I/O for a basic passport read. A separate successful
-ID open took 133 exchanges and 4,760 ms through issuer discovery, then
-22 exchanges and 687 ms before the ready state. These are individual
-observations. The trace cannot identify each protected file or predict
-latency on another card.
+### Device measurements
+
+The same activated Finnish personal card was read once on each side of
+[Android #87](https://github.com/refineid/android/pull/87), on the same
+Android phone with USB disconnected. Both reads succeeded. The holder
+confirmed that the percentage advanced during the second read.
+
+| Phase | Before, exchanges | After, exchanges | Before, card I/O | After, card I/O |
+|---|---:|---:|---:|---:|
+| Open through the last PACE round | 8 | 8 | 651.9 ms | 559.4 ms |
+| Remaining open, including activation and issuer discovery | 125 | 24 | 4,926.9 ms | 971.2 ms |
+| After open until ready | 22 | 20 | 852.7 ms | 629.9 ms |
+| Total | 155 | 52 | 6,431.6 ms | 2,160.5 ms |
+
+The main saving was after PACE. READ BINARY calls during open fell
+from 106 to 15. Two later SELECT calls disappeared. The totals sum
+time spent in transceive calls, excluding phone computation, waiting
+for the tap and rendering. Values are rounded independently. One pair
+of observations cannot predict latency on another card. A separate
+basic passport read before the change took 23 exchanges and 1,312 ms
+of card I/O.
 
 [Android #75](https://github.com/refineid/android/issues/75) tracks
 deferred signing, live recognition and independent phone measurements.

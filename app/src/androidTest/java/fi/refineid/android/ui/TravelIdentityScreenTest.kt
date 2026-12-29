@@ -3,7 +3,14 @@
 
 package fi.refineid.android.ui
 
+import android.content.res.Configuration
 import android.graphics.Bitmap
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -17,6 +24,11 @@ import fi.refineid.android.R
 import fi.refineid.android.RefineIdApplication
 import fi.refineid.android.core.TravelFields
 import fi.refineid.android.core.TravelResult
+import fi.refineid.android.rapp.RappCardLifetime
+import fi.refineid.android.rapp.RappCardRoute
+import fi.refineid.android.rapp.TravelApproval
+import fi.refineid.android.rapp.TravelConnection
+import fi.refineid.android.rapp.TravelImageConsent
 import fi.refineid.android.usb.UsbReaderSnapshot
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -25,6 +37,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import java.io.ByteArrayOutputStream
 import java.io.DataOutputStream
+import java.util.Locale
 
 @RunWith(AndroidJUnit4::class)
 internal class TravelIdentityScreenTest {
@@ -32,6 +45,94 @@ internal class TravelIdentityScreenTest {
     val composeRule = createComposeRule()
 
     private val app: RefineIdApplication = ApplicationProvider.getApplicationContext()
+
+    @Test
+    fun travelShowsZeroWhileWaitingForTheFirstReply() {
+        val view = TravelView(null, null, false, true, false, null, 0L)
+        composeRule.setContent {
+            RefineIdTheme {
+                Column { TravelReading(view) }
+            }
+        }
+        composeRule.onNodeWithText(app.getString(R.string.travel_meter, 0)).assertIsDisplayed()
+        composeRule.onNodeWithText(app.getString(R.string.travel_place)).assertIsDisplayed()
+        composeRule.runOnIdle { view.detected = true }
+        composeRule.onNodeWithText(app.getString(R.string.travel_hold)).assertIsDisplayed()
+        composeRule.onNodeWithText(app.getString(R.string.travel_meter, 0)).assertIsDisplayed()
+        composeRule.runOnIdle { view.percent = 50 }
+        composeRule.onNodeWithText(app.getString(R.string.travel_meter, 50)).assertIsDisplayed()
+    }
+
+    @Test
+    fun usbTravelShowsProgressWithoutNfcInstructions() {
+        val view = TravelView(null, null, true, true, false, null, null)
+        composeRule.setContent {
+            RefineIdTheme {
+                Column { TravelReading(view) }
+            }
+        }
+        composeRule.onNodeWithText(app.getString(R.string.travel_meter, 0)).assertIsDisplayed()
+        composeRule.onNodeWithText(app.getString(R.string.travel_place)).assertDoesNotExist()
+        composeRule.onNodeWithText(app.getString(R.string.travel_hold)).assertDoesNotExist()
+        composeRule.runOnIdle {
+            view.detected = true
+            view.percent = 50
+        }
+        composeRule.onNodeWithText(app.getString(R.string.travel_meter, 50)).assertIsDisplayed()
+        composeRule.onNodeWithText(app.getString(R.string.travel_hold)).assertDoesNotExist()
+    }
+
+    @Test
+    fun coveredUsbImageShowsCancellableProgressWithoutAnotherQuestion() {
+        val controller = TravelController(app.readerController, app.nfcReaderController)
+        val connection = TravelConnection()
+        val slot = RappCardLifetime.Insertion(RappCardRoute.Usb(0, true))
+        val binding = syntheticPassport().use { checkNotNull(it.binding()) }
+        val grant = TravelImageConsent.Grant(connection, slot, null, binding) { true }
+        val request =
+            TravelApproval(
+                "operation",
+                "Computer",
+                null,
+                DocumentPicture.PORTRAIT.fields(),
+                shown = {},
+                approve = { error("A detached view cannot start a scan") },
+                progress = { _, _ -> true },
+                complete = { it?.close() },
+            )
+        request.images =
+            TravelImageConsent(connection, slot, null, request.fields, grant).apply {
+                observe(0, cached = true, monitored = true) { true }
+            }
+        val view = TravelView(null, null, true, true, false, request, null)
+        composeRule.setContent { RefineIdTheme { TravelApprovalDialog(controller, view, request) } }
+        composeRule.onNodeWithText(app.getString(R.string.travel_meter, 0)).performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText(app.getString(R.string.cancel)).assertIsDisplayed()
+        composeRule.onNodeWithText(app.getString(R.string.travel_share)).assertDoesNotExist()
+        composeRule.onNodeWithText(app.getString(R.string.travel_share_session)).assertDoesNotExist()
+        composeRule.onNodeWithText(app.getString(R.string.travel_hold)).assertDoesNotExist()
+        composeRule.onNodeWithTag("TravelCan").assertDoesNotExist()
+    }
+
+    @Test
+    fun finnishDatesFitInTheValueColumnAndTheTypeStaysInTheData() {
+        val finnish = Configuration(app.resources.configuration).apply { setLocale(Locale.forLanguageTag("fi-FI")) }
+        val view = TravelView(null, null, false, true, false, null, 0L)
+        val details = checkNotNull(TravelDetails.validated(syntheticPassport()))
+        composeRule.setContent {
+            RefineIdTheme {
+                CompositionLocalProvider(LocalConfiguration provides finnish) {
+                    Column(Modifier.verticalScroll(rememberScrollState())) {
+                        TravelDocumentDetails(details, view) {}
+                    }
+                }
+            }
+        }
+        composeRule.onNodeWithText("1.1.1990").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("31.12.2030").performScrollTo().assertIsDisplayed()
+        assertTrue(details.data.documentType == "TD3")
+        details.close()
+    }
 
     @Test
     fun aPassportUsesTheIdentityRowWithoutOfferingCardActions() {
@@ -80,7 +181,8 @@ internal class TravelIdentityScreenTest {
         composeRule.onNodeWithContentDescription(app.getString(R.string.travel_signature)).assertIsDisplayed()
         composeRule.onNodeWithText("EXAMPLE").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithText("TWO NAMES").performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithText(app.getString(R.string.travel_passport)).performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText(app.getString(R.string.travel_type)).assertDoesNotExist()
+        assertTrue(travel.passport?.data?.documentType == "TD3")
         composeRule.onNodeWithText("EXAMPLE01").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithTag(UiAutomationIds.BACK_ACTION).performClick()
         composeRule.onNodeWithTag(UiAutomationIds.FORGET_IDENTITY_ACTION).performScrollTo().performClick()
@@ -114,7 +216,7 @@ internal class TravelIdentityScreenTest {
                 "FIN",
                 "TD3",
                 number,
-                if (fields.dateOfExpiry) "2030-01-01" else "",
+                if (fields.dateOfExpiry) "2030-12-31" else "",
             ).forEach { value ->
                 val field = value.encodeToByteArray()
                 output.writeInt(field.size)

@@ -12,7 +12,6 @@ import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.compose.foundation.layout.Box
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -22,8 +21,11 @@ import fi.refineid.android.diagnostics.DevErrorOverlay
 import fi.refineid.android.nfc.NfcReaderController
 import fi.refineid.android.nfc.NfcReaderSnapshot
 import fi.refineid.android.ui.MainScreen
+import fi.refineid.android.ui.NfcProgressHost
 import fi.refineid.android.ui.RefineIdTheme
 import fi.refineid.android.ui.ScreenSecurity
+import fi.refineid.android.ui.availableForTap
+import fi.refineid.android.ui.preferUsb
 import fi.refineid.android.usb.ReaderRefreshCause
 import fi.refineid.android.usb.UsbReaderController
 import fi.refineid.android.usb.UsbReaderSnapshot
@@ -48,6 +50,7 @@ class MainActivity : ComponentActivity() {
     }
     private val nfcStateListener: (NfcReaderSnapshot) -> Unit = { snapshot ->
         nfcSnapshot = snapshot
+        travel.readerChanged()
     }
     private var rappPairingModel: fi.refineid.android.rapp.RappPairingModel? = null
 
@@ -89,7 +92,13 @@ class MainActivity : ComponentActivity() {
 
         setContent {
             RefineIdTheme {
-                Box {
+                NfcProgressHost(
+                    nfc = nfcReaderController.operationProgress.frames,
+                    identity = nfcReaderController.identityProgress,
+                    usb = readerController.contactlessProgress,
+                    preferUsb = readerSnapshot.preferUsb(nfcSnapshot.availableForTap),
+                    showingDocument = travel.passportPercent != null || travel.view != null,
+                ) {
                     MainScreen(
                         snapshot = readerSnapshot,
                         travel = travel,

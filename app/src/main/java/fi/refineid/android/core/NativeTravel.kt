@@ -3,9 +3,11 @@
 
 package fi.refineid.android.core
 
+import fi.refineid.android.diagnostics.AppTrace
 import java.nio.BufferUnderflowException
 import java.nio.ByteBuffer
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
 
 /** RAPP v26.12.29 section 9.4. The native output has the same disclosure boundary. */
 internal class TravelFields(
@@ -190,8 +192,13 @@ internal class TravelObserver(
     }
 }
 
+internal enum class TravelReadFailure { NO_SLOT, RETIRED, NO_ACCESS, BRIDGE, OPEN, BINDING, READ, VALIDATION }
+
 internal object NativeTravel {
     private const val VALIDATION_FAILED: Byte = 1
+    private const val OPEN_FAILED: Byte = 2
+    private const val BINDING_FAILED: Byte = 3
+    private const val READ_FAILED: Byte = 4
 
     fun read(
         can: ByteArray,
@@ -201,11 +208,31 @@ internal object NativeTravel {
         observer: TravelObserver,
     ): TravelResult? =
         try {
-            if (!NativeCore.isLoaded) return null
+            if (!NativeCore.isLoaded) {
+                AppTrace.travelReadFailed(TravelReadFailure.BRIDGE)
+                return null
+            }
             val bytes = readTravelNative(can, identity?.fingerprint(), fields.mask, exchange, observer)
-            if (bytes.size == 1 && bytes.first() == VALIDATION_FAILED) observer.validationFailed()
-            TravelResult.decode(bytes, fields)
+            if (bytes.size <= 1) {
+                val stage =
+                    when (bytes.singleOrNull()) {
+                        VALIDATION_FAILED -> TravelReadFailure.VALIDATION.also { observer.validationFailed() }
+                        OPEN_FAILED -> TravelReadFailure.OPEN
+                        BINDING_FAILED -> TravelReadFailure.BINDING
+                        READ_FAILED -> TravelReadFailure.READ
+                        else -> TravelReadFailure.BRIDGE
+                    }
+                AppTrace.travelReadFailed(stage)
+                return null
+            }
+            TravelResult.decode(bytes, fields).also {
+                if (it == null) {
+                    observer.validationFailed()
+                    AppTrace.travelReadFailed(TravelReadFailure.VALIDATION)
+                }
+            }
         } catch (_: LinkageError) {
+            AppTrace.travelReadFailed(TravelReadFailure.BRIDGE)
             null
         } finally {
             can.fill(0)
@@ -221,6 +248,56 @@ internal object NativeTravel {
     ): ByteArray
 }
 
+/** Reader-owned access is offered only after the current scan has been authorized. */
+internal interface TravelReadAccess {
+    fun accept(
+        candidate: ByteArray,
+        read: TravelResult,
+    ): Boolean
+
+    fun reject()
+}
+
+/** A checked USB read may prime its own insertion only when the view accepts the complete result. */
+internal class TravelReadConfirmation(
+    private val current: () -> Boolean = { true },
+    private val access: TravelReadAccess? = null,
+    candidate: CanSubmission? = null,
+    private val onInvalid: () -> Unit = {},
+) : AutoCloseable {
+    private val pending = AtomicReference(candidate)
+
+    fun confirm(read: TravelResult): Boolean {
+        if (!current()) return false
+        if (access == null) return true
+        val bytes = pending.getAndSet(null)?.transfer() ?: return false
+        return try {
+            when {
+                !access.accept(bytes, read) -> {
+                    onInvalid()
+                    false
+                }
+
+                current() -> {
+                    true
+                }
+
+                else -> {
+                    // A revocation racing acceptance must not leave the candidate installed.
+                    access.reject()
+                    false
+                }
+            }
+        } finally {
+            bytes.fill(0)
+        }
+    }
+
+    override fun close() {
+        pending.getAndSet(null)?.close()
+    }
+}
+
 /** One UI or remote approval, consumed once and cancellable during the read. */
 internal class TravelScan(
     val identity: AuthenticationCardIdentity?,
@@ -230,50 +307,95 @@ internal class TravelScan(
     private val onProgress: (Int, Int) -> Boolean,
     private val isAuthorized: () -> Boolean = { true },
     private val onInvalid: () -> Unit = {},
-    private val onResult: (TravelResult?) -> Unit,
+    private val onResult: (TravelResult?, TravelReadConfirmation) -> Unit,
 ) : AutoCloseable {
     private val started = AtomicBoolean()
     private val cancelled = AtomicBoolean()
+
+    @Volatile
+    private var completion: TravelReadConfirmation? = null
 
     val consumed: Boolean get() = started.get() || cancelled.get()
 
     fun run(
         exchange: NativeBlockExchange?,
         fallback: () -> ByteArray?,
+        access: TravelReadAccess? = null,
         current: () -> Boolean,
     ) {
         if (!started.compareAndSet(false, true)) return
 
         fun live() = !cancelled.get() && current() && isAuthorized()
-        if (!live()) return finish(null)
+        if (!live()) return unavailable(TravelReadFailure.RETIRED)
         if (exchange == null) onDetected()
         val can = entry?.copyBytes() ?: if (entry == null) fallback() else null
         entry?.close()
-        val result =
-            can?.let {
+        if (can == null) return unavailable(TravelReadFailure.NO_ACCESS)
+        try {
+            var invalid = false
+            val observer =
+                TravelObserver(::live, {
+                    invalid = true
+                    onInvalid()
+                }, onProgress)
+            val result =
                 NativeTravel.read(
-                    it,
+                    if (access == null) can else can.copyOf(),
                     identity,
                     fields,
                     exchange,
-                    TravelObserver(::live, onInvalid, onProgress),
+                    observer,
                 )
+            when {
+                !live() -> {
+                    result?.close()
+                    finish(null)
+                }
+
+                result == null -> {
+                    // Bad document data does not invalidate independently verified access.
+                    if (!invalid) access?.reject()
+                    finish(null)
+                }
+
+                else -> {
+                    val confirmation =
+                        TravelReadConfirmation(
+                            current = { current() && isAuthorized() },
+                            access = access,
+                            candidate = access?.let { CanSubmission.fromOwnedBytes(can.copyOf()) },
+                            onInvalid = onInvalid,
+                        )
+                    completion = confirmation
+                    finish(result, confirmation)
+                }
             }
-        if (live()) {
-            finish(result)
-        } else {
-            result?.close()
-            finish(null)
+        } finally {
+            can.fill(0)
         }
     }
 
-    fun finish(result: TravelResult?) {
+    fun unavailable(reason: TravelReadFailure) {
+        AppTrace.travelReadFailed(reason)
+        finish(null)
+    }
+
+    fun finish(
+        result: TravelResult?,
+        confirmation: TravelReadConfirmation = TravelReadConfirmation(),
+    ) {
         entry?.close()
-        if (cancelled.compareAndSet(false, true)) onResult(result) else result?.close()
+        if (cancelled.compareAndSet(false, true)) {
+            onResult(result, confirmation)
+        } else {
+            confirmation.close()
+            result?.close()
+        }
     }
 
     override fun close() {
         cancelled.set(true)
+        completion?.close()
         entry?.close()
     }
 }

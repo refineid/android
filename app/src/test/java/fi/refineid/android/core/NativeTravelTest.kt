@@ -75,7 +75,7 @@ class NativeTravelTest {
         val fields = TravelFields(TravelFields.IMAGES)
         val result = checkNotNull(TravelResult.decode(portrait(), fields))
         val scan =
-            TravelScan(null, fields, null, { error("unexpected detection") }, { _, _ -> false }) {
+            TravelScan(null, fields, null, { error("unexpected detection") }, { _, _ -> false }) { _, _ ->
                 error("unexpected result")
             }
         scan.close()

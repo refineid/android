@@ -243,6 +243,7 @@ internal fun DocumentSigningCard(
                 failure = failure,
                 progressText = progressText,
             )
+            if (status == DocumentSigningStatus.HOLD_CARD) NfcPromptProgress(waitingForTap = true)
         }
     }
 }

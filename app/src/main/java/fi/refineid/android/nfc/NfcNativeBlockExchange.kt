@@ -17,12 +17,14 @@ internal class NfcNativeBlockExchange(
     private val channel: NfcCardChannel,
     private val identityRead: NfcIdentityProgress.Read? = null,
 ) : NativeBlockExchange {
+    private val operation = NfcOperationProgress.onWorker()
+
     /** JNI reports accepted file bytes on the card's owner thread. */
     fun readProgress(
         accepted: Int,
         total: Int,
     ) {
-        identityRead?.accept(accepted, total)
+        identityRead?.accept(accepted, total) ?: operation?.bytes(accepted, total)
     }
 
     override fun exchangePublic(block: ByteArray): ByteArray = exchange(block, BlockKind.PUBLIC)
@@ -41,6 +43,7 @@ internal class NfcNativeBlockExchange(
         if (block.isEmpty() || block.size > channel.maximumTransceiveLength) {
             return byteArrayOf(NativeExchangeReplyTag.BACKEND_FAILURE.wireValue)
         }
+        operation?.sending()
         val startedAtNanos = System.nanoTime()
         val result = channel.transceive(block)
         val elapsedMicros = (System.nanoTime() - startedAtNanos) / NANOSECONDS_PER_MICROSECOND
@@ -57,6 +60,14 @@ internal class NfcNativeBlockExchange(
                 when (kind) {
                     BlockKind.PUBLIC -> tracePublic(block, result.bytes.size, elapsedMicros, sw)
                     BlockKind.CREDENTIAL -> AppTrace.nfcCredentialTransceive(result.bytes.size, elapsedMicros, sw)
+                }
+                if (result.bytes.size in STATUS_WORD_LENGTH..MAXIMUM_RESPONSE_LENGTH) {
+                    val publicHeader = kind == BlockKind.PUBLIC && block.size >= APDU_HEADER_LENGTH
+                    operation?.reply(
+                        if (publicHeader) block[CLASS_BYTE_OFFSET].toUByte().toInt() else null,
+                        if (publicHeader) block[INSTRUCTION_OFFSET].toUByte().toInt() else null,
+                        sw == SUCCESS,
+                    )
                 }
                 encodeResponse(result.bytes)
             }
@@ -126,6 +137,7 @@ internal class NfcNativeBlockExchange(
 
         /** An ISO 7816-4 response carries at least SW1 and SW2. */
         const val STATUS_WORD_LENGTH = 2
+        const val SUCCESS = 0x9000
 
         /** Extended-length response body bound plus the status word. */
         const val MAXIMUM_RESPONSE_BODY_LENGTH = 1 shl 16

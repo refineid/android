@@ -52,39 +52,15 @@ class TravelCanSessionTest {
             },
         ).also { session.begin(it, insertion) }
 
-    private fun document(
-        fields: TravelFields,
-        issuer: String = "FIN",
-        type: String = "TD3",
-        number: String = "TEST",
-    ): TravelResult {
-        val values =
-            listOf(
-                if (fields.portrait) "face" else "",
-                if (fields.signature) "mark" else "",
-                if (fields.surname) "TEST" else "",
-                "",
-                if (fields.dateOfBirth) "1990-01-01" else "",
-                if (fields.sex) "X" else "",
-                "",
-                if (fields.nationality) "FIN" else "",
-                issuer,
-                type,
-                number,
-                if (fields.dateOfExpiry) "2030-01-01" else "",
-            ).map { it.encodeToByteArray() }
-        val buffer = ByteBuffer.allocate(values.size * Int.SIZE_BYTES + values.sumOf { it.size })
-        values.forEach { buffer.putInt(it.size).put(it) }
-        return checkNotNull(TravelResult.decode(buffer.array(), fields))
-    }
+    private fun newEntry() = CanSubmission.fromOwnedBytes(ByteArray(CanSubmission.CAN_DIGITS) { '0'.code.toByte() })
 
     private fun details(): CanSubmission {
         val initial = request(TravelFields.DETAILS)
         assertTrue(travelView(null, initial, UsbReaderSnapshot(), tap).needsEntry)
         runBlocking { assertTrue(initial.approve()) }
-        val entry = CanSubmission.fromOwnedBytes(ByteArray(CanSubmission.CAN_DIGITS) { '0'.code.toByte() })
+        val entry = newEntry()
         checkNotNull(session.checkout(initial, entry)).close()
-        initial.finish(document(initial.fields))
+        initial.finish(testTravelDocument(initial.fields))
         initial.delivered()
         // The dispatcher and the UI both retire the prompt after the last frame.
         initial.revoke()
@@ -106,7 +82,7 @@ class TravelCanSessionTest {
                 assertTrue(image.approve())
                 checkNotNull(session.checkout(image, null)).close()
                 assertNull(session.checkout(image, null))
-                image.finish(document(image.fields))
+                image.finish(testTravelDocument(image.fields))
                 image.delivered()
                 image.revoke()
             }
@@ -121,9 +97,9 @@ class TravelCanSessionTest {
         val fields = TravelFields(PORTRAIT)
         val replacements =
             listOf(
-                document(fields, issuer = "UTO"),
-                document(fields, type = "TD1"),
-                document(fields, number = "OTHER"),
+                testTravelDocument(fields, issuer = "UTO"),
+                testTravelDocument(fields, type = "TD1"),
+                testTravelDocument(fields, number = "OTHER"),
             )
         for (replacement in replacements) {
             val entry = details()
@@ -140,10 +116,84 @@ class TravelCanSessionTest {
     }
 
     @Test
-    fun newDocumentUnboundSelectionDifferentInsertionAndIdentityCannotReuse() {
+    fun repeatedDetailsReuseOnlyTheAccessAndRejectAReplacement() =
+        runBlocking {
+            val entry = details()
+            val next = request(TravelFields.DETAILS)
+            assertFalse(travelView(null, next, UsbReaderSnapshot(), tap).needsEntry)
+            assertNull(session.checkout(next, null))
+            assertTrue(next.approve())
+            checkNotNull(session.checkout(next, null)).close()
+            assertTrue(next.finish(testTravelDocument(next.fields)))
+            next.delivered()
+            assertEquals(2, released)
+            val changed = request(TravelFields.DETAILS)
+            assertTrue(changed.approve())
+            checkNotNull(session.checkout(changed, null)).close()
+            assertFalse(changed.finish(testTravelDocument(changed.fields, number = "OTHER")))
+            assertEquals(2, released)
+            assertNull(entry.copyBytes())
+        }
+
+    @Test
+    fun openPhonePassportAllowsFreshApprovedReadsAcrossConnectionsWithoutTransferringOwnership() =
+        runBlocking {
+            val local = newEntry()
+            val passport = testTravelDocument(TravelFields(TravelFields.DETAILS))
+            for (selection in listOf(TravelFields.DETAILS, SIGNATURE)) {
+                val next = request(selection, RappCardLifetime.Insertion(source.route))
+                assertFalse(session.available(next))
+                assertTrue(session.usePassport(next, passport, local, 0L))
+                assertFalse(travelView(null, next, UsbReaderSnapshot(), tap).needsEntry)
+                assertNull(session.checkout(next, null))
+                assertTrue(next.approve())
+                checkNotNull(session.checkout(next, null)).close()
+                assertNull(session.checkout(next, null))
+                assertTrue(next.finish(testTravelDocument(next.fields)))
+                next.delivered()
+                session.clear()
+            }
+            assertEquals(2, approvals)
+            assertEquals(2, released)
+            val replacement = request(PORTRAIT)
+            assertTrue(session.usePassport(replacement, passport, local, 0L))
+            assertTrue(replacement.approve())
+            checkNotNull(session.checkout(replacement, null)).close()
+            assertFalse(replacement.finish(testTravelDocument(replacement.fields, issuer = "UTO")))
+            assertEquals(2, released)
+            local.close()
+            passport.close()
+        }
+
+    @Test
+    fun openPhonePassportCannotSupplyAnotherRouteRegistrationOrUnboundFields() =
+        runBlocking {
+            val local = newEntry()
+            val passport = testTravelDocument(TravelFields(TravelFields.DETAILS))
+            val usb = request(TravelFields.DETAILS, RappCardLifetime.Insertion(RappCardRoute.Usb(0, true)))
+            assertFalse(session.usePassport(usb, passport, local, 0L))
+            assertFalse(session.available(usb))
+            // The USB slot owns access. The approval still validates a fresh result without a phone checkout.
+            assertTrue(usb.approve())
+            assertTrue(usb.finish(testTravelDocument(usb.fields)))
+            usb.delivered()
+            val unbound = request(TravelFields.PORTRAIT)
+            assertFalse(session.usePassport(unbound, passport, local, 0L))
+            val next = request(PORTRAIT)
+            assertFalse(session.usePassport(next, passport, local, 1L))
+            assertTrue(session.usePassport(next, passport, local, 0L))
+            local.close()
+            assertTrue(next.approve())
+            assertNull(session.checkout(next, null))
+            assertFalse(next.finish(testTravelDocument(next.fields)))
+            assertEquals(1, released)
+            passport.close()
+        }
+
+    @Test
+    fun unboundSelectionDifferentInsertionAndIdentityCannotReuse() {
         val changes =
             listOf(
-                { request(TravelFields.DETAILS) },
                 { request(TravelFields.PORTRAIT) },
                 { request(PORTRAIT, RappCardLifetime.Insertion(source.route)) },
                 { request(PORTRAIT, identity = AuthenticationCardIdentity.of("leaf".encodeToByteArray())) },
@@ -167,7 +217,7 @@ class TravelCanSessionTest {
             assertTrue(image.approve())
             assertFalse(image.liveIn(foreground = false))
             checkNotNull(session.checkout(image, null)).close()
-            image.finish(document(image.fields))
+            image.finish(testTravelDocument(image.fields))
             val delivery = image.prepareDelivery()
             var aborted = false
             delivery.onAbort { aborted = true }
@@ -203,7 +253,7 @@ class TravelCanSessionTest {
                 { it.withdraw() },
                 { it.finish(null) },
                 {
-                    it.finish(document(it.fields))
+                    it.finish(testTravelDocument(it.fields))
                     it.revoke()
                 },
                 { session.background() },
@@ -217,7 +267,7 @@ class TravelCanSessionTest {
             assertNull(pending.copyBytes())
             assertNull(entry.copyBytes())
             val before = released
-            image.finish(document(image.fields))
+            image.finish(testTravelDocument(image.fields))
             image.delivered()
             assertEquals(before, released)
             assertFalse(session.available(request(SIGNATURE)))
@@ -229,4 +279,30 @@ class TravelCanSessionTest {
         const val SIGNATURE = TravelFields.BINDING or TravelFields.SIGNATURE
         const val THREE_READS = 3
     }
+}
+
+internal fun testTravelDocument(
+    fields: TravelFields,
+    issuer: String = "FIN",
+    type: String = "TD3",
+    number: String = "TEST",
+): TravelResult {
+    val values =
+        listOf(
+            if (fields.portrait) "face" else "",
+            if (fields.signature) "mark" else "",
+            if (fields.surname) "TEST" else "",
+            "",
+            if (fields.dateOfBirth) "1990-01-01" else "",
+            if (fields.sex) "X" else "",
+            "",
+            if (fields.nationality) "FIN" else "",
+            issuer,
+            type,
+            number,
+            if (fields.dateOfExpiry) "2030-01-01" else "",
+        ).map { it.encodeToByteArray() }
+    val buffer = ByteBuffer.allocate(values.size * Int.SIZE_BYTES + values.sumOf { it.size })
+    values.forEach { buffer.putInt(it.size).put(it) }
+    return checkNotNull(TravelResult.decode(buffer.array(), fields))
 }

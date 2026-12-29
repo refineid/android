@@ -51,7 +51,6 @@ import fi.refineid.android.core.attemptsLeft
 import fi.refineid.android.core.verifiedAuthenticationResult
 import fi.refineid.android.core.verifiedQualifiedResult
 import fi.refineid.android.diagnostics.AppTrace
-import kotlin.concurrent.thread
 
 internal sealed interface CcidSessionOpenResult {
     class Ready(
@@ -102,11 +101,10 @@ internal class CcidUsbSession(
     @Volatile
     private var cardRemoved = false
 
-    @Volatile
-    private var cardRemovalListener: (() -> Unit)? = null
+    private var removalMonitor: CcidRemovalMonitor? = null
 
-    @Volatile
-    private var interruptThread: Thread? = null
+    /** Observe the existing removal signal without issuing a slot-status command. */
+    val availableForProgress: Boolean get() = !isClosed && !cardRemoved
 
     val hasInterruptEndpoint: Boolean
         get() = interruptIn != null
@@ -152,71 +150,27 @@ internal class CcidUsbSession(
         )
     private val sessionMaterial = NativeCardSessionMaterial()
 
-    fun startRemovalListener(onCardRemoved: () -> Unit) {
-        checkOwnerThread()
-        if (isClosed || cardRemoved || interruptIn == null) {
-            return
-        }
-        cardRemovalListener = onCardRemoved
-        if (interruptThread != null) {
-            return
-        }
-        val thread =
-            thread(
-                name = "refineid-ccid-interrupt",
-                isDaemon = true,
-            ) {
-                val maxPacketSize = interruptIn.maxPacketSize.coerceAtLeast(8)
-                val buffer = ByteArray(maxPacketSize)
-                while (!isClosed && !cardRemoved && !Thread.currentThread().isInterrupted) {
-                    val bytesRead =
-                        try {
-                            connection.bulkTransfer(
-                                interruptIn,
-                                buffer,
-                                0,
-                                buffer.size,
-                                INTERRUPT_POLL_TIMEOUT_MILLISECONDS,
-                            )
-                        } catch (_: Exception) {
-                            -1
-                        }
-                    if (!isClosed && !cardRemoved) {
-                        handleInterruptBuffer(buffer, bytesRead)
-                    }
-                }
-            }
-        interruptThread = thread
-    }
-
-    private fun handleInterruptBuffer(
-        buffer: ByteArray,
-        bytesRead: Int,
+    fun startRemovalListener(
+        onMonitoringLost: () -> Unit,
+        onSlotChanged: () -> Unit,
+        onCardRemoved: () -> Unit,
     ) {
-        if (bytesRead < 2) {
-            return
-        }
-        val messageType = buffer[0].toInt() and 0xFF
-        val isRemoval =
-            when (messageType) {
-                RDR_TO_PC_NOTIFY_SLOT_CHANGE -> {
-                    val slotIccState = buffer[1].toInt() and 0xFF
-                    (slotIccState and 0x01) == 0
-                }
-
-                RDR_TO_PC_HARDWARE_ERROR -> {
-                    true
-                }
-
-                else -> {
-                    false
-                }
-            }
-        if (isRemoval) {
-            cardRemoved = true
-            AppTrace.ccidCardRemovalDetected()
-            cardRemovalListener?.invoke()
-        }
+        checkOwnerThread()
+        if (!availableForProgress || interruptIn == null || removalMonitor != null) return onMonitoringLost()
+        val monitor =
+            CcidRemovalMonitor(
+                connection,
+                interruptIn,
+                onChanged = onSlotChanged,
+                onRemoved = {
+                    cardRemoved = true
+                    AppTrace.ccidCardRemovalDetected()
+                    onCardRemoved()
+                },
+                onFailure = onMonitoringLost,
+            )
+        removalMonitor = monitor
+        monitor.start()
     }
 
     /**
@@ -389,11 +343,12 @@ internal class CcidUsbSession(
 
     fun travel(
         scan: fi.refineid.android.core.TravelScan,
+        access: UsbTravelAccess.Read,
         current: () -> Boolean,
     ) {
         checkOwnerThread()
         contactlessChannel.releaseHeld()
-        scan.run(null, contactlessChannel::travelCan) { current() && !isClosed && !cardRemoved }
+        scan.run(null, access::fallback, access) { current() && !isClosed && !cardRemoved && access.live() }
     }
 
     fun isCardPresent(): Boolean {
@@ -652,9 +607,8 @@ internal class CcidUsbSession(
             return
         }
         isClosed = true
-        cardRemovalListener = null
-        interruptThread?.interrupt()
-        interruptThread = null
+        removalMonitor?.close()
+        removalMonitor = null
         try {
             try {
                 contactlessChannel.close()
@@ -845,16 +799,6 @@ internal class CcidUsbSession(
         check(Thread.currentThread() === ownerThread) {
             "CCID session used from a different thread"
         }
-    }
-
-    private companion object {
-        const val INTERRUPT_POLL_TIMEOUT_MILLISECONDS = 500
-
-        /** USB-IF CCID Rev 1.1 section 6.3.1 RDR_to_PC_NotifySlotChange. */
-        const val RDR_TO_PC_NOTIFY_SLOT_CHANGE = 0x50
-
-        /** USB-IF CCID Rev 1.1 section 6.3.2 RDR_to_PC_HardwareError. */
-        const val RDR_TO_PC_HARDWARE_ERROR = 0x51
     }
 }
 

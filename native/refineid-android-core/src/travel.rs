@@ -40,11 +40,16 @@ fn image_selection(fields: jint) -> TravelSelection {
     }
 }
 
-// All successful replies contain twelve length words. An empty reply
-// means a card failure, one byte distinguishes a failed document check.
+// Successful replies contain twelve length words. Coarse local failure
+// stages never enter RAPP. Only VALIDATION_FAILED changes the wire error.
 const VALIDATION_FAILED: u8 = 1;
+const OPEN_FAILED: u8 = 2;
+const BINDING_FAILED: u8 = 3;
+const READ_FAILED: u8 = 4;
 
 enum Failure {
+    Open,
+    Binding,
     Card,
     Validation,
 }
@@ -122,7 +127,7 @@ fn read_travel_native<'local>(
     let result = with_dispatch_transport(env, exchange, |transport| {
         let transport = Guarded::new(transport, || reader.live());
         let Ok(mut secure) = open_secure_channel(transport, can.into_vec()) else {
-            return (Err(Failure::Card), true);
+            return (Err(Failure::Open), true);
         };
         let matches = expected.is_none_or(|fingerprint| {
             read_authentication_certificate(&mut secure)
@@ -136,7 +141,7 @@ fn read_travel_native<'local>(
                 }
             })
         } else {
-            Err(Failure::Card)
+            Err(Failure::Binding)
         };
         // USB can keep the card powered for ordinary PKCS#15 operations.
         let failed = secure.into_inner().map_or(true, |mut transport| {
@@ -150,6 +155,9 @@ fn read_travel_native<'local>(
             encode(&document, fields, reader.reference).unwrap_or_else(|| vec![VALIDATION_FAILED])
         }
         Some((Err(Failure::Validation), false)) => vec![VALIDATION_FAILED],
+        Some((Err(Failure::Open), _)) => vec![OPEN_FAILED],
+        Some((Err(Failure::Binding), _)) => vec![BINDING_FAILED],
+        Some((Err(Failure::Card), _)) => vec![READ_FAILED],
         _ => Vec::new(),
     };
     let value = env.byte_array_from_slice(&reply);

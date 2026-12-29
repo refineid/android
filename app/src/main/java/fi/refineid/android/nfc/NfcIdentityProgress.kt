@@ -7,7 +7,7 @@ import fi.refineid.android.core.TravelObserver
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
-/** Home-screen progress is independent of reader state, card registration and RAPP status. */
+/** A single displayed transfer. The progress owner never changes reader or registration state. */
 internal class NfcIdentityProgress {
     enum class Priority { USB, DOCUMENT, REMOTE_TAP }
 
@@ -90,7 +90,7 @@ internal class NfcIdentityProgress {
             }
         }
 
-        /** Only a successful, verified document can complete the meter. */
+        /** Only a successful operation can complete the meter. */
         fun finish(success: Boolean) {
             synchronized(this@NfcIdentityProgress) {
                 if (active !== this) return

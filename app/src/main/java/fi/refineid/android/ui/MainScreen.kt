@@ -44,7 +44,6 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -65,7 +64,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -193,27 +191,12 @@ internal fun MainScreen(
     val nfcAvailable = nfcSnapshot.availableForTap
     val preferUsb = snapshot.preferUsb(nfcAvailable)
     val hidePassive = preferUsb || preparationActive || rappInbox?.currentTapPrompt != null || travel?.view != null
-    val nfcPercent =
-        travel?.identityProgress?.let { meter ->
-            val frame = meter.display.collectAsState().value
-            if (frame?.complete == true) {
-                LaunchedEffect(frame) {
-                    // Render completion for one frame without delaying the reader.
-                    withFrameNanos {}
-                    meter.rendered(frame)
-                }
-            }
-            frame?.takeUnless { it.passive && hidePassive }?.percent
-        }
+    val nfcPercent = travel?.identityProgress?.displayedPercent(hidePassive)
     val identityPercent = travel?.passportPercent ?: nfcPercent
-    val showingPassport = travel?.passport != null || identityPercent != null
+    val showingPassport = travel?.passport != null || travel?.usbDocument == true || identityPercent != null
     val usbCardAwaitsCan =
-        snapshot.cardPresence == CardPresence.PRESENT &&
-            !CanSessionStore.hasCan &&
-            (
-                snapshot.status == ReaderConnectionStatus.ACCESS_NUMBER_REQUIRED ||
-                    snapshot.status == ReaderConnectionStatus.WRONG_ACCESS_NUMBER
-            )
+        snapshot.cardPresence == CardPresence.PRESENT && !snapshot.accessKnown && !CanSessionStore.hasCan &&
+            snapshot.requestsAccess
 
     val showsUsbCanDialog =
         !preparationActive && !userDismissedUsbCanDialog &&
@@ -836,8 +819,9 @@ internal fun MainScreen(
         )
     }
 
+    NfcScreenCounter(showInitial = browserOpen || wantedDestination != MainDestination.HOME)
     travel?.let { TravelDialog(it, rappInbox?.takeIf { inbox -> inbox.isForeground }?.travel) }
-    if (!showingPassport && showsUsbCanDialog && travel?.view == null) {
+    if (!showingPassport && showsUsbCanDialog && travel?.view == null && rappInbox?.travel == null) {
         ReaderCanDialog(
             status = snapshot.status,
             onDismiss = {
@@ -1139,7 +1123,7 @@ private fun IdentitySection(
 
     Section(stringResource(R.string.section_identity)) {
         NavigationGroup {
-            val document = travel?.takeIf { it.passport != null }
+            val document = travel?.takeIf { it.passport != null || it.usbDocument }
             if (identityPercent != null) {
                 Column(
                     Modifier.fillMaxWidth().padding(ROW_HORIZONTAL_PADDING, ROW_VERTICAL_PADDING),
@@ -1151,11 +1135,11 @@ private fun IdentitySection(
                 }
             } else if (document != null) {
                 SingleIdentityRow(
-                    holderName = document.passport?.data?.displayName,
+                    holderName = document.passport?.data?.displayName ?: stringResource(R.string.travel_title),
                     rowAction = IdentityRowAction.NOTHING,
                     onDetails = document::openPassport,
                     pinCache = null,
-                    onForget = document::clearPassport,
+                    onForget = document::forgetDocument,
                     onOpenActivation = {},
                     onShowNfcRead = {},
                     onRequestUsbCan = null,
@@ -1365,6 +1349,7 @@ private fun ReadCardNfcDialog(
                 modifier = Modifier.fillMaxWidth(),
                 verticalArrangement = Arrangement.spacedBy(16.dp),
             ) {
+                NfcPromptProgress(waitingForTap = true)
                 // The access number is ready before the tap; an organization
                 // card, which has none, is asked for PIN 1 once it answers.
                 when (cardKind) {
@@ -1444,10 +1429,7 @@ private fun NfcCardTapDialog(
                 )
                 NfcCardProblemText(snapshot)
 
-                CircularProgressIndicator(
-                    modifier = Modifier.padding(vertical = 8.dp),
-                    strokeWidth = 3.dp,
-                )
+                NfcPromptProgress(waitingForTap = true)
 
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -1509,6 +1491,7 @@ private fun ReaderCanDialog(
                 modifier = Modifier.fillMaxWidth(),
                 verticalArrangement = Arrangement.spacedBy(16.dp),
             ) {
+                NfcPromptProgress(waitingForTap = true)
                 CanField(
                     state = canState,
                     testTag = UiAutomationIds.READER_CAN_FIELD,
@@ -1885,8 +1868,10 @@ private fun ReaderCard(
     onRequestPermission: () -> Unit,
     onConnect: (CanSubmission) -> Unit,
 ) {
-    val statusColor = readerStatusColor(snapshot.status)
-    val statusTitle = readerStatusTitle(snapshot.status)
+    // A verified travel read resolves a previous wrong-CAN indication without opening an eID.
+    val displayStatus = if (snapshot.showsTravelDocument) ReaderConnectionStatus.READY else snapshot.status
+    val statusColor = readerStatusColor(displayStatus)
+    val statusTitle = readerStatusTitle(displayStatus)
 
     Card(
         modifier =
@@ -1978,10 +1963,7 @@ private fun ReaderCard(
                 }
             }
 
-            if (
-                snapshot.status == ReaderConnectionStatus.ACCESS_NUMBER_REQUIRED ||
-                snapshot.status == ReaderConnectionStatus.WRONG_ACCESS_NUMBER
-            ) {
+            if (snapshot.requestsAccess && !snapshot.accessKnown) {
                 HorizontalDivider()
                 ReaderCanEntry(status = snapshot.status, onConnect = onConnect)
             }

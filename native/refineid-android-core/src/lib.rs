@@ -547,29 +547,39 @@ fn contactless_connect_native<'local>(
     let reader = (!observer.is_null())
         .then(|| travel::PassportReader::new(env, &observer))
         .transpose()?;
-    // The NFC exchange owns the display for this tap. Only bounded transfer
-    // counts cross the callback. USB has no per-tap display.
-    let meter = (!callback.is_null() && owner == ContactlessSessionOwner::Nfc)
-        .then(|| Ok::<_, jni::errors::Error>((env.get_java_vm()?, env.new_global_ref(&callback)?)))
+    // Built-in NFC owns a callback per tap. USB uses the current CCID
+    // worker's transfer. Only bounded byte counts cross this boundary.
+    let vm = env.get_java_vm()?;
+    let target = (!callback.is_null() && owner == ContactlessSessionOwner::Nfc)
+        .then(|| env.new_global_ref(&callback))
         .transpose()?;
     let report = |p: refineid_pkcs15::CertificateProgress| {
-        let Some((vm, target)) = &meter else { return };
         let (Ok(accepted), Ok(total)) = (jint::try_from(p.accepted()), jint::try_from(p.total()))
         else {
             return;
         };
         // A missing display must never restart an NFC operation.
         let _ = vm.attach_current_thread(|env| {
-            env.call_method(
-                target.as_obj(),
-                jni::jni_str!("readProgress"),
-                jni::jni_sig!((jint, jint) -> void),
-                &[
-                    jni::objects::JValue::Int(accepted),
-                    jni::objects::JValue::Int(total),
-                ],
-            )?
-            .v()
+            let args = [
+                jni::objects::JValue::Int(accepted),
+                jni::objects::JValue::Int(total),
+            ];
+            let method = jni::jni_str!("readProgress");
+            let signature = jni::jni_sig!((jint, jint) -> void);
+            match (owner, &target) {
+                (ContactlessSessionOwner::Nfc, Some(target)) => env
+                    .call_method(target.as_obj(), method, signature, &args)?
+                    .v(),
+                (ContactlessSessionOwner::UsbCcid, _) => env
+                    .call_static_method(
+                        jni::jni_str!("fi/refineid/android/usb/ccid/UsbContactlessProgress"),
+                        method,
+                        signature,
+                        &args,
+                    )?
+                    .v(),
+                (ContactlessSessionOwner::Nfc, None) => Ok(()),
+            }
         });
     };
     let Some((result, bridge_failed)) = with_dispatch_transport(env, callback, |transport| {

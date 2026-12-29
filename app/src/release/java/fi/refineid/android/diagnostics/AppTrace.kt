@@ -86,6 +86,8 @@ internal object AppTrace {
         result: NativePin2PreflightResult,
     ) = Unit
 
+    fun travelReadFailed(stage: fi.refineid.android.core.TravelReadFailure) = Unit
+
     fun nativeCardAccessProbeStarted(): Long = 0L
 
     fun nativeCardAccessProbeCompleted(

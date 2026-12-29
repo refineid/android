@@ -105,6 +105,7 @@ internal fun RappAuthorizationDialog(request: RappAuthRequest) {
                 )
 
                 RappDocumentNames(text.listedDocuments)
+                NfcPromptProgress()
 
                 request.wrongPin?.let { RappWrongPinNotice(it) }
 
@@ -324,12 +325,8 @@ internal fun RappCardTapDialog(
                         testTag = "RappCardTapCan",
                         modifier = Modifier.fillMaxWidth(),
                     )
-                } else {
-                    androidx.compose.material3.CircularProgressIndicator(
-                        modifier = Modifier.padding(vertical = 8.dp),
-                        strokeWidth = 3.dp,
-                    )
                 }
+                NfcPromptProgress(waitingForTap = true)
 
                 Row(
                     modifier = Modifier.fillMaxWidth(),

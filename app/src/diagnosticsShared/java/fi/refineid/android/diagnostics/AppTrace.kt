@@ -193,6 +193,10 @@ internal object AppTrace {
         )
     }
 
+    fun travelReadFailed(stage: fi.refineid.android.core.TravelReadFailure) {
+        debug("native:travel-failed stage=" + stage.name)
+    }
+
     fun nativeCardAccessProbeStarted(): Long =
         System.nanoTime().also {
             debug("native:card-access-probe start")

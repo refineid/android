@@ -105,18 +105,37 @@ internal object NfcCardWait {
 internal class NfcTapPrompts(
     private val progress: NfcIdentityProgress = NfcIdentityProgress(),
 ) {
-    private var owner: Any? = null
+    @Volatile
+    private var owner: RemoteTap? = null
+
+    val remoteActive get() = owner != null
+    val progressAllowed get() = owner?.cancelled != true
 
     fun showLocal(requested: Boolean): Boolean = requested && owner == null
 
     /** Leave an existing local wait alone. Otherwise release after queued reader callbacks. */
-    fun beginRemote(localWaiting: Boolean): (() -> Unit)? {
+    fun beginRemote(localWaiting: Boolean): RemoteTap? {
         if (localWaiting) return null
-        val request = Any()
+        val request = RemoteTap()
         owner = request
         progress.prioritize(NfcIdentityProgress.Priority.REMOTE_TAP, true)
-        return {
-            if (owner === request) {
+        return request
+    }
+
+    inner class RemoteTap : () -> Unit {
+        @Volatile
+        var cancelled = false
+            private set
+
+        /** The dialog is already gone while queued reader callbacks drain. */
+        fun cancelProgress(meter: NfcOperationProgress) {
+            if (owner !== this) return
+            cancelled = true
+            meter.clear()
+        }
+
+        override fun invoke() {
+            if (owner === this) {
                 owner = null
                 progress.prioritize(NfcIdentityProgress.Priority.REMOTE_TAP, false)
             }

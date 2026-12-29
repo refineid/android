@@ -37,6 +37,7 @@ internal class NfcTapToSign<Tag>(
     private val card: SignTapCard<Tag>,
     private val accessNumber: () -> ByteArray?,
     private val closeSession: () -> Unit,
+    private val progress: NfcOperationProgress = NfcOperationProgress(),
 ) {
     @Volatile
     var inProgress = false
@@ -140,10 +141,12 @@ internal class NfcTapToSign<Tag>(
             return
         }
         val claim =
-            SignTapClaimer.claim(card, tag) {
-                val number = can ?: accessNumber()
-                can = null
-                number
+            progress.observe(NfcOperationProgress.Work.PROBE, { it is SignTapClaim.Ready && inProgress }) {
+                SignTapClaimer.claim(card, tag) {
+                    val number = can ?: accessNumber()
+                    can = null
+                    number
+                }
             }
         AppTrace.nfcSignTapClaimed(claim)
         when (claim) {

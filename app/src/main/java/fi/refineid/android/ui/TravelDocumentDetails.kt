@@ -91,7 +91,14 @@ internal fun TravelDocumentDetails(
 @Composable
 private fun DocumentFields(data: TravelResult) {
     val locale = LocalConfiguration.current.locales[0]
-    val date = remember(locale) { DateTimeFormatter.ofLocalizedDate(FormatStyle.LONG).withLocale(locale) }
+    val date =
+        remember(locale) {
+            if (locale.language == "fi") {
+                DateTimeFormatter.ofPattern("d.M.yyyy", locale)
+            } else {
+                DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM).withLocale(locale)
+            }
+        }
     val rows = mutableListOf<Pair<Int, String>>()
     data.surname?.let { rows.add(R.string.travel_surname to it) }
     data.givenNames?.let { rows.add(R.string.travel_given_names to it) }
@@ -111,10 +118,6 @@ private fun DocumentFields(data: TravelResult) {
     } else {
         data.nationality?.let { rows.add(R.string.travel_nationality to it) }
         data.issuingCountry?.let { rows.add(R.string.travel_issuer to it) }
-    }
-    data.documentType?.let {
-        val label = if (it == "TD3") R.string.travel_passport else R.string.travel_card
-        rows.add(R.string.travel_type to stringResource(label))
     }
     data.documentNumber?.let { rows.add(R.string.travel_number to it) }
     data.dateOfExpiry?.let { rows.add(R.string.travel_expiry to date.format(LocalDate.parse(it))) }

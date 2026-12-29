@@ -559,6 +559,7 @@ internal fun CardManagementScreen(
                             // A known access number opens the card on the tap.
                             !NfcCardWait.offersAccessNumber(nfcSnapshot?.status, accessNumberKnown, null) -> {
                                 Text(stringResource(R.string.hold_card_against_back))
+                                NfcPromptProgress(waitingForTap = true)
                                 NfcCardProblemText(nfcSnapshot)
                             }
 

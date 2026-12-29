@@ -23,32 +23,76 @@ codes in one row. Load photo requests only DG2, and Load signature
 requests only DG7 if present. Each read checks the issuing country,
 document type and full number from a fresh verified DG1 before displaying
 an image under the existing name. A loaded image offers copy and save.
-A foreground passport CAN stays in volatile memory for these follow-up
-reads. Backgrounding or clearing the result wipes it.
+For built-in NFC, the CAN stays in volatile memory with the open
+passport. Clearing the result, changing registration, switching to a
+USB card or leaving the app wipes that copy.
+
+For a USB contact slot or contactless pad with a removal interrupt,
+the reader owns a volatile CAN for one uninterrupted insertion. A successful card open or verified
+travel read makes it available for subsequent local and paired reads,
+including new connections and a different paired requester. Closing a
+page or ending a connection clears the result and approval. The reader
+can retain access only while it can establish that the same card remains
+present. Removal, unplugging, switching readers, explicit forget, rejected
+access or a conflicting verified document binding invalidates the entry
+and any checkout. A remote scan can leave a travel row on the phone.
+Opening it performs a new local read. The reader never registers a
+travel CAN for login, writes it to storage or sends it to a requester.
+Commit a new travel CAN only after image validation and a final check
+of the original insertion, the view and the approval.
+
+A reader that only polls can miss a swap between polls. If the interrupt
+listener cannot start or fails, retire the pending checkouts, wipe the CAN
+and switch to polling. Each travel read there requires fresh CAN entry, including each requested picture.
+Already verified passport text stays available on the open local page
+until removal is observed or the holder clears it or leaves the app.
+Each picture still requires a matching document on a fresh read.
 
 A paired requester uses RAPP v26.12.29 section 9.4. The phone names the paired
-device and lists each selected field before asking for approval. One
-approval permits one fresh read. A local page or cached passport never
+device and lists each selected field before asking for approval.
+A CAN opens the document. Only the holder can approve sharing.
+A local page or cached passport never
 supplies a remote result. The phone transmits the approved fields only.
 The surname and given names are separate. A personal number requires
 issuer-specific validation and an unambiguous century. The reader never
 passes through a raw optional field or a document-number continuation.
 
-For a standalone scan, the phone keeps the entered CAN in memory for
-image requests from the same foreground RAPP session and reader. Each
-image request must also select the issuing country, type and full
-document number. The phone compares these with the previous verified
-DG1 before releasing anything. The CAN becomes reusable only after
-the previous response has been delivered. Closing the completed prompt
-leaves it available. A new details scan starts a new document.
-Local reads and registered card access remain separate.
+On a USB reader with removal monitoring, approval of all ten text fields
+(4092) explicitly includes the photo and signature on demand. The phone
+reads only text. Permission takes effect after the transport finishes
+sending a verified successful result. A queued or expired response grants
+nothing. A later request for just one image and the three document
+identifiers (1793 or 1794) shows the requesting device, fields, progress
+and Cancel without a second approval tap. A fresh verified DG1 must match
+the original issuer, document type and full number before any release.
+
+This permission requires the same authenticated session, paired device,
+optional certificate fingerprint and continuously monitored insertion
+through the last send. A new decision replaces it. Loss of continuity,
+removal, forgetting the document, lock, backgrounding, cancellation,
+failure, withdrawal or disconnect revokes outstanding use and discards
+unfinished results. Screen-off and unlock events retire the permission
+even if the activity stays visible between session checks. Each USB
+request keeps the original insertion through delivery, including reads
+with their own approval. Built-in NFC and polling readers require a separate
+decision for each request.
+
+For a standalone scan over built-in NFC, a request can borrow the
+open local passport's CAN after approval. No copy survives the approved
+operation outside the local passport. Otherwise, a CAN entered for the
+request can serve repeated details and image requests on the same
+foreground RAPP session and reader after delivery of the previous
+response. Both cases require the issuing country, type and full document
+number in the approved selection. Compare them with the fresh verified
+DG1 before releasing anything. NFC registration remains separate.
 
 ## Control actions and hazards
 
 | Hazard | Unsafe action | Control and feedback |
 | --- | --- | --- |
 | Wrong image under a selected name | Reuse the name after another insertion | Compare the SHA-256 authentication leaf fingerprint on the same PACE channel before selecting the travel application. Fail on any read error or mismatch. |
-| Reuse across documents or peers | An unrelated request consumes a held CAN or receives a replacement document | Require a fresh approval, one checkout and a matching verified DG1. Clear the entry and pending copy on failure, mismatch, cancellation, reader change, different selection, backgrounding, withdrawal or session end. Never fall back to another CAN after invalidation. |
+| Reuse across documents | An unrelated request receives a replacement document | Bind USB access to the live insertion and compare verified DG1 identifiers when selected. Bind standalone NFC reuse to the open passport or foreground session and require all three identifiers. Reject stale checkouts without fallback. |
+| Reuse of consent | A different requester receives the previous result | Require a fresh scan for every request. Scope on-demand images to the approved session, document and uninterrupted insertion. Wipe request-owned copies on completion, failure, cancellation, reader change, backgrounding, withdrawal or session end. |
 | Disclosure beyond consent | Read during setup, send extra fields, or reuse an old approval | Explicit invocation only. Pass the approved selection through JNI and release only the requested fields. Recheck the session, insertion, user decision and lock before sending progress and each result frame. |
 | Incomplete read looks successful | Estimate progress or publish before checking the chip files | Count retained bytes of EF.SOD, DG1 and the selected image files. Require MRZ checks and matching EF.SOD hashes before any result. This checks consistency only. |
 | Disclosure outlives the task | Publish after dismissal, card replacement or loss of activity | Withdraw the request, reject late results and clear the view on pause. A finished NFC result can survive the end of the tap. A USB result ends with its insertion. |
