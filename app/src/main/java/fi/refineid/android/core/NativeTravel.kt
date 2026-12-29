@@ -62,10 +62,19 @@ internal class TravelResult private constructor(
     val documentNumber: String?,
     val dateOfExpiry: String?,
 ) : AutoCloseable {
-    fun sameDocument(other: TravelResult): Boolean =
-        documentType != null && documentType == other.documentType &&
-            issuingCountry != null && issuingCountry == other.issuingCountry &&
-            documentNumber != null && documentNumber == other.documentNumber
+    /** The only fields retained to match a later read, independent of any names and image buffers. */
+    class Binding(
+        private val issuer: String,
+        private val type: String,
+        private val number: String,
+    ) {
+        fun matches(read: TravelResult) =
+            issuer == read.issuingCountry && type == read.documentType && number == read.documentNumber
+    }
+
+    fun binding(): Binding? {
+        return Binding(issuingCountry ?: return null, documentType ?: return null, documentNumber ?: return null)
+    }
 
     val displayName: String? get() = surname?.let { listOfNotNull(it, givenNames).joinToString(" ") }
 

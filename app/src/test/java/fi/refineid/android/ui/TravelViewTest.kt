@@ -13,7 +13,6 @@ import fi.refineid.android.nfc.NfcReaderSnapshot
 import fi.refineid.android.nfc.NfcReaderStatus
 import fi.refineid.android.rapp.RappCardFailure
 import fi.refineid.android.rapp.TravelApproval
-import fi.refineid.android.rapp.TravelDelivery
 import fi.refineid.android.usb.CardPresence
 import fi.refineid.android.usb.ReaderConnectionStatus
 import fi.refineid.android.usb.UsbReaderSnapshot
@@ -185,9 +184,9 @@ class TravelViewTest {
                     progress = { _, _ -> true },
                     complete = {},
                 )
-            val delivery = TravelDelivery { prompt.active }
+            val delivery = prompt.prepareDelivery()
             delivery.onAbort { aborted = true }
-            val answer = async(start = CoroutineStart.UNDISPATCHED) { prompt.deliver(delivery) }
+            val answer = async(start = CoroutineStart.UNDISPATCHED) { delivery.await() }
             prompt.revoke()
             assertTrue(aborted)
             delivery.finish(true)

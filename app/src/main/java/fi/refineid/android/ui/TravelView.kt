@@ -21,6 +21,7 @@ import fi.refineid.android.core.TravelScan
 import fi.refineid.android.nfc.NfcReaderController
 import fi.refineid.android.nfc.NfcReaderSnapshot
 import fi.refineid.android.rapp.TravelApproval
+import fi.refineid.android.rapp.TravelCanSession
 import fi.refineid.android.usb.CardPresence
 import fi.refineid.android.usb.UsbReaderController
 import fi.refineid.android.usb.UsbReaderSnapshot
@@ -85,7 +86,7 @@ internal class TravelDetails private constructor(
         picture: DocumentPicture,
         incoming: TravelDetails,
     ): Boolean {
-        if (!data.sameDocument(incoming.data)) return false
+        if (data.binding()?.matches(incoming.data) != true) return false
         when (picture) {
             DocumentPicture.PORTRAIT -> {
                 if (portrait != null || incoming.signature != null) return false
@@ -124,9 +125,10 @@ internal class TravelView(
     val identity: AuthenticationCardIdentity?,
     val usb: Boolean,
     val canRead: Boolean,
-    val needsEntry: Boolean,
+    val manualAccess: Boolean,
     val remote: TravelApproval?,
 ) {
+    val needsEntry = manualAccess && (remote == null || !remote.access.available(remote))
     var access: CanSubmission? = null
     var loading by mutableStateOf<DocumentPicture?>(null)
     var started by mutableStateOf(false)
@@ -179,6 +181,7 @@ internal class TravelController(
     @Volatile
     private var activeRead: ForegroundDocumentRead? = null
 
+    private var remoteAccess: TravelCanSession? = null
     private var passportAccess: CanSubmission? = null
     var passport by mutableStateOf<TravelDetails?>(null)
         private set
@@ -243,6 +246,7 @@ internal class TravelController(
     fun openPassport() {
         val document = passport ?: return
         if (view != null) return
+        remoteAccess?.clear()
         val usb = passportInsertion != null
         generation = passportInsertion ?: 0
         reader.travelReserved = true
@@ -255,6 +259,7 @@ internal class TravelController(
     }
 
     fun clearPassport() {
+        remoteAccess?.clear()
         val old = activeRead
         activeRead = null
         old?.close()
@@ -275,6 +280,8 @@ internal class TravelController(
         remote: TravelApproval? = null,
     ) {
         closePage()
+        if (remote == null) remoteAccess?.clear()
+        remoteAccess = remote?.access
         val usb = reader.snapshot
         val tap = nfc.snapshot
         val current = travelView(card, remote, usb, tap)
@@ -319,6 +326,7 @@ internal class TravelController(
             current.access?.close()
             current.access = can.copy()
         }
+        var entry = can
         try {
             if (remote != null && !remote.approve()) {
                 if (view === current) closePage()
@@ -326,11 +334,14 @@ internal class TravelController(
             }
             if (view !== current) return
             if (!current.usb && remote != null && !remote.waiting(true)) return closePage()
-            val task = createScan(current, can, picture)
+            if (remote != null && current.manualAccess) {
+                entry = remote.access.checkout(remote, can) ?: return closePage()
+            }
+            val task = createScan(current, entry, picture)
             scan = task
             if (current.usb) reader.travel(task) else nfc.travel(task)
         } finally {
-            if (view !== current || scan == null) can?.close()
+            if (view !== current || scan == null) entry?.close()
         }
     }
 

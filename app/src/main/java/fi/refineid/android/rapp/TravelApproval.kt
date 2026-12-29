@@ -16,26 +16,35 @@ internal class TravelApproval(
     val identity: AuthenticationCardIdentity?,
     val fields: TravelFields,
     val shown: () -> Unit,
-    val approve: suspend () -> Boolean,
+    approve: suspend () -> Boolean,
     val progress: (Int, Int) -> Boolean,
     val authorized: () -> Boolean = { true },
     val waiting: (Boolean) -> Boolean = { true },
+    val access: TravelCanSession = TravelCanSession(),
     private val complete: (TravelResult?) -> Unit,
 ) {
+    private val authorize = approve
     private val revoked = AtomicBoolean()
     private val withdrawal = CompletableDeferred<Unit>()
 
     @Volatile
     private var pending: TravelDelivery? = null
 
-    /** Bind the one pending transport write to this decision. */
-    suspend fun deliver(delivery: TravelDelivery): Boolean {
+    @Volatile
+    var approved = false
+        private set
+
+    suspend fun approve(): Boolean {
+        approved = authorize() && active
+        return approved
+    }
+
+    /** Register before enqueueing so even a writer that starts immediately can be aborted. */
+    fun prepareDelivery(): TravelDelivery {
+        val delivery = TravelDelivery { active && authorized() }
         pending = delivery
-        try {
-            return delivery.await()
-        } finally {
-            pending = null
-        }
+        if (!active) delivery.cancel()
+        return delivery
     }
 
     @Volatile
@@ -46,12 +55,14 @@ internal class TravelApproval(
 
     fun validationFailed() {
         invalid = true
+        access.end(this, delivered = false)
     }
 
     /** Stop the scan immediately. Only the serialized status report may release the worker. */
     fun withdraw() {
         withdrawn = true
         revoked.set(true)
+        access.end(this, delivered = false)
         pending?.cancel()
     }
 
@@ -81,12 +92,33 @@ internal class TravelApproval(
 
     val active: Boolean get() = !revoked.get()
 
+    /** A request may wait in a notification. An approved read requires the foreground. */
+    fun liveIn(foreground: Boolean): Boolean = active && (!approved || foreground)
+
     fun finish(result: TravelResult?) {
-        if (active) complete(result) else result?.close()
+        if (!active) {
+            result?.close()
+            return
+        }
+        if (result != null && !access.accepts(this, result)) {
+            result.close()
+            validationFailed()
+            complete(null)
+        } else {
+            if (result == null) access.end(this, delivered = false)
+            complete(result)
+        }
+    }
+
+    /** Terminal delivery retires the approval before normal UI dismissal. */
+    fun delivered() {
+        pending = null
+        if (revoked.compareAndSet(false, true)) access.end(this, delivered = true)
     }
 
     fun revoke() {
         if (revoked.compareAndSet(false, true)) {
+            access.end(this, delivered = false)
             pending?.cancel()
             complete(null)
         }
