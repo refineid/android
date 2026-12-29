@@ -253,6 +253,8 @@ class RefineIdApplication : Application() {
             if (reports.shouldReport(snapshot, readerController.authenticationSessionGeneration)) {
                 rappProxyDispatcher.cardChanged()
             }
+            // A route change withdraws first so its status still precedes rejection.
+            rappAuthorizationInbox.travelCan.checkUsb()
         }
         nfcReaderController.addStateListener { rappProxyDispatcher.cardChanged() }
         startRappProxyListening()

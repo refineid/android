@@ -430,7 +430,7 @@ internal class TravelController(
         }
         if (remote != null && current.usb) {
             val proof = reader.travelContinuity()
-            remote.images?.observe(generation, !current.needsEntry, reader.monitorsRemoval, proof)
+            remote.access.observeUsb(remote, generation, !current.needsEntry, reader.monitorsRemoval, proof)
             if (!current.authorized) return remote.revoke()
         }
         reader.travelReserved = true
@@ -504,9 +504,10 @@ internal class TravelController(
             }
             if (view !== current) return
             if (!current.eligible) return closePage()
-            if (!current.usb && remote != null && !remote.waiting(true)) return closePage()
-            if (remote != null && !current.usb && current.manualAccess) {
-                entry = remote.access.checkout(remote, can) ?: return closePage()
+            if (current.usb && remote?.reuseImage { current.percent = TravelObserver.FULL_PERCENT } == true) return
+            if (!current.usb && remote != null) {
+                if (!remote.waiting(true)) return closePage()
+                if (current.manualAccess) entry = remote.access.checkout(remote, can) ?: return closePage()
             }
             val task = createScan(current, entry, picture)
             scan = task
@@ -536,7 +537,7 @@ internal class TravelController(
                 main.post {
                     if (view === current) current.percent = percent(accepted, total)
                 }
-                remote?.progress?.invoke(accepted, total) ?: true
+                remote?.progress(accepted, total) ?: true
             },
             onResult = { result, confirmation -> deliver(current, result, confirmation) },
         )

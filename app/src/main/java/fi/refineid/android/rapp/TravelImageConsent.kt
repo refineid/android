@@ -24,11 +24,37 @@ internal class TravelImageConsent(
         val identity: AuthenticationCardIdentity?,
         val document: TravelResult.Binding,
         val present: () -> Boolean,
-    )
+    ) : AutoCloseable {
+        private val images = mutableMapOf<Int, TravelResult.Binding.Image>()
+
+        /** The access monitor serializes copies, final delivery and erasure. Never cache an absent DG7. */
+        fun remember(
+            fields: TravelFields,
+            read: TravelResult,
+            total: Int,
+        ) {
+            if (fields.mask in images || !document.matches(read)) return
+            when (fields.mask) {
+                PORTRAIT -> if (read.portrait == null || read.signature != null) return
+                SIGNATURE -> if (read.signature == null || read.portrait != null) return
+                else -> return
+            }
+            images[fields.mask] = document.Image(read, total)
+        }
+
+        fun copyImage(fields: TravelFields): Pair<TravelResult, Int>? =
+            images[fields.mask]?.let { it.copyForDelivery() to it.total }
+
+        override fun close() {
+            images.values.forEach { it.close() }
+            images.clear()
+        }
+    }
 
     private val prior =
         previous?.takeIf {
-            it.connection === connection && it.source === source && it.identity == identity
+            val image = fields.mask == PORTRAIT || fields.mask == SIGNATURE
+            image && it.connection === connection && it.source === source && it.identity == identity
         }
 
     @Volatile
@@ -57,6 +83,7 @@ internal class TravelImageConsent(
             }
     }
 
+    val continuesGrant: Boolean get() = prior != null
     val includesImages: Boolean get() = reusable && fields.mask == TravelFields.DETAILS
     val covered: Boolean get() = reusable && !includesImages
 
@@ -72,11 +99,16 @@ internal class TravelImageConsent(
     }
 
     /** Called under the same monitor after the final successful transport acknowledgement. */
-    fun delivered(): Grant? {
+    fun delivered(
+        read: TravelResult?,
+        total: Int?,
+    ): Grant? {
         val proof = present ?: return null
         val document = verified ?: return null
         if (!live()) return null
-        return Grant(connection, source, identity, document, proof)
+        if (includesImages) return Grant(connection, source, identity, document, proof)
+        if (read != null && total != null) prior?.remember(fields, read, total)
+        return prior
     }
 
     private companion object {

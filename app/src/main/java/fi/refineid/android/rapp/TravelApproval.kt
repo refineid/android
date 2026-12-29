@@ -17,15 +17,19 @@ internal class TravelApproval(
     val fields: TravelFields,
     val shown: () -> Unit,
     approve: suspend () -> Boolean,
-    val progress: (Int, Int) -> Boolean,
+    progress: (Int, Int) -> Boolean,
     val authorized: () -> Boolean = { true },
     val waiting: (Boolean) -> Boolean = { true },
     val access: TravelCanSession = TravelCanSession(),
     private val complete: (TravelResult?) -> Unit,
 ) {
     private val authorize = approve
+    private val report = progress
     private val revoked = AtomicBoolean()
     private val withdrawal = CompletableDeferred<Unit>()
+
+    @Volatile
+    private var completeCount: Int? = null
 
     @Volatile
     var images: TravelImageConsent? = null
@@ -41,6 +45,38 @@ internal class TravelApproval(
         if (!active || !access.permitted(this)) return false
         approved = authorize() && active && access.permitted(this)
         return approved
+    }
+
+    fun progress(
+        accepted: Int,
+        total: Int,
+    ): Boolean {
+        if (!report(accepted, total)) return false
+        if (accepted == total && total > 0) completeCount = total
+        return true
+    }
+
+    /** A hit consumes this request even if reporting fails. Never fall back to another read on failure. */
+    fun reuseImage(onComplete: () -> Unit): Boolean {
+        if (!active || !approved || !authorized()) return false
+        val (image, total) = access.copyImage(this) ?: return false
+        var completed = false
+        try {
+            if (progress(total, total) && active && authorized()) {
+                onComplete()
+                finish(image)
+            } else {
+                image.close()
+                finish(null)
+            }
+            completed = true
+        } finally {
+            if (!completed) {
+                image.close()
+                revoke()
+            }
+        }
+        return true
     }
 
     /** Register before enqueueing so even a writer that starts immediately can be aborted. */
@@ -116,10 +152,13 @@ internal class TravelApproval(
     }
 
     /** Terminal delivery retires the approval before normal UI dismissal. */
-    fun delivered(success: Boolean = true) {
+    fun delivered(
+        success: Boolean = true,
+        read: TravelResult? = null,
+    ) {
         pending = null
         val released = success && approved && authorized()
-        if (revoked.compareAndSet(false, true)) access.end(this, delivered = released)
+        if (revoked.compareAndSet(false, true)) access.end(this, released, read, completeCount)
     }
 
     fun revoke() {

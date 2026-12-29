@@ -24,18 +24,55 @@ internal class TravelCanSession {
         source: RappCardLifetime.Insertion,
         connection: TravelConnection? = null,
     ) {
-        // Consume once. A failed operation or a different decision never restores a prior grant.
-        val previous = images.takeIf { owner == null }
-        images = null
-        if (connection != null && source.route is RappCardRoute.Usb) {
-            request.images = TravelImageConsent(connection, source, request.identity, request.fields, previous)
-        }
         val bound =
             source.route is RappCardRoute.Nfc && request.identity == null &&
                 request.fields.mask and TravelFields.BINDING == TravelFields.BINDING
-        if (!bound || insertion !== source || owner != null) clear()
+        if (connection != null && source.route is RappCardRoute.Usb) {
+            val previous = images.takeIf { owner == null }
+            val consent = TravelImageConsent(connection, source, request.identity, request.fields, previous)
+            if (!consent.continuesGrant) clear()
+            request.images = consent
+        } else if (!bound || insertion !== source || owner != null) {
+            clear()
+        }
         owner = request
         insertion = if (bound) source else null
+    }
+
+    @Synchronized
+    fun observeUsb(
+        request: TravelApproval,
+        generation: Int,
+        cached: Boolean,
+        monitored: Boolean,
+        current: () -> Boolean,
+    ) {
+        if (owner !== request) return
+        val consent = request.images ?: return
+        consent.observe(generation, cached, monitored, current)
+        if (!consent.covered) clearImages()
+    }
+
+    /** A lost interrupt listener or a forgotten CAN can leave the same reader and card route published. */
+    fun checkUsb(report: RappCardReport? = null) {
+        val request =
+            synchronized(this) {
+                val grant = images ?: return
+                // A standalone passport has no binding to the phone's login identity.
+                val changed = report != null && grant.identity != null && report.identity != grant.identity
+                if (!changed && report?.travel != false && grant.present()) return
+                owner.also { clear() }
+            }
+        // Abort a blocked writer immediately, outside the access monitor.
+        request?.revoke()
+    }
+
+    @Synchronized
+    fun copyImage(request: TravelApproval): Pair<TravelResult, Int>? {
+        if (owner !== request || !request.active || !request.approved) return null
+        val consent = request.images ?: return null
+        if (!consent.covered || !consent.live()) return null
+        return images?.copyImage(request.fields)
     }
 
     @Synchronized
@@ -86,7 +123,7 @@ internal class TravelCanSession {
         return entry?.copy()?.also { pending = it }
     }
 
-    /** Compare only the three fields the holder agreed to share, from the fresh verified DG1. */
+    /** Compare only the three fields the holder agreed to share from verified DG1. */
     @Synchronized
     fun accepts(
         request: TravelApproval,
@@ -104,12 +141,14 @@ internal class TravelCanSession {
     fun end(
         request: TravelApproval,
         delivered: Boolean,
+        read: TravelResult? = null,
+        total: Int? = null,
     ) {
         if (owner !== request) return
         if (!delivered) return clear()
         if (request.images != null) {
-            clear()
-            images = request.images?.delivered()
+            images = request.images?.delivered(read, total) ?: return clear()
+            owner = null
             return
         }
         if (pending == null || document == null || borrowed != null) return clear()
@@ -127,7 +166,7 @@ internal class TravelCanSession {
 
     @Synchronized
     fun clear() {
-        images = null
+        clearImages()
         owner = null
         insertion = null
         document = null
@@ -136,5 +175,10 @@ internal class TravelCanSession {
         pending = null
         entry?.close()
         entry = null
+    }
+
+    private fun clearImages() {
+        images?.close()
+        images = null
     }
 }
