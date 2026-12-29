@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources xmlns:tools="http://schemas.android.com/tools">
     <string name="section_document">Asiakirja</string>
-    <string name="read_identity_card">Lue kortti</string>
+    <string name="read_identity_card">Lue henkilökortti</string>
     <string name="no_card_in_reader">Ei korttia lukijassa</string>
     <string name="usb_reader">USB-lukija</string>
     <string name="not_connected">Ei yhteyttä</string>
@@ -155,10 +155,26 @@ Myöntäjältä saatua koodia voi silti yrittää: kortti päättää eikä kulu
     <string name="browser_forward">Eteenpäin</string>
     <string name="browser_reload">Lataa uudelleen</string>
     <string name="browser_secure">Suojattu</string>
-    <string name="travel_read">Lue matkustusasiakirja</string>
+    <string name="load_portrait">Lataa kuva</string>
+    <string name="load_signature">Lataa allekirjoitus</string>
     <string name="travel_portrait">Kasvokuva</string>
     <string name="travel_signature">Nimikirjoitus</string>
-    <string name="travel_name">Nimi</string>
+    <string name="travel_title">Matkustustiedot</string>
+    <string name="travel_surname">Sukunimi</string>
+    <string name="travel_given_names">Etunimet</string>
+    <string name="travel_birth">Syntymäaika</string>
+    <string name="travel_sex">Sukupuoli</string>
+    <string name="travel_personal_number">Henkilötunnus</string>
+    <string name="travel_nationality_issuer">Kansalaisuus &amp; Myöntäjämaa</string>
+    <string name="travel_nationality">Kansalaisuus</string>
+    <string name="travel_issuer">Myöntäjämaa</string>
+    <string name="travel_type">Asiakirjan tyyppi</string>
+    <string name="travel_expiry">Viimeinen voimassaolopäivä</string>
+    <string name="travel_passport">Passi</string>
+    <string name="travel_card">Henkilökortti</string>
+    <string name="travel_male">Mies</string>
+    <string name="travel_female">Nainen</string>
+    <string name="travel_unspecified">Ei määritelty</string>
     <string name="travel_number">Asiakirjan numero</string>
     <string name="travel_place">Aseta asiakirja puhelimen takaosaa vasten.</string>
     <string name="travel_hold">Pidä paikallaan</string>

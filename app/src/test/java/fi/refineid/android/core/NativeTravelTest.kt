@@ -13,8 +13,8 @@ import java.nio.ByteBuffer
 
 class NativeTravelTest {
     private companion object {
-        const val FIELD_COUNT = 4
-        const val OUTSIDE_MASK = 16
+        const val FIELD_COUNT = 12
+        const val OUTSIDE_MASK = 4096
         const val TOTAL = 1000
         const val HALF = 500
         const val SAME_PERCENT = 501
@@ -23,8 +23,8 @@ class NativeTravelTest {
 
     private fun portrait(): ByteArray {
         val content = "synthetic".encodeToByteArray()
-        val buffer = ByteBuffer.allocate(Short.SIZE_BYTES * FIELD_COUNT + content.size)
-        buffer.putShort(content.size.toShort())
+        val buffer = ByteBuffer.allocate(Int.SIZE_BYTES * FIELD_COUNT + content.size)
+        buffer.putInt(content.size)
         buffer.put(content)
         return buffer.array()
     }
@@ -82,5 +82,62 @@ class NativeTravelTest {
         scan.run(null, { error("unexpected lookup") }) { true }
         scan.finish(result)
         assertTrue(checkNotNull(result.portrait).all { it == 0.toByte() })
+    }
+
+    private fun document(
+        surname: String = "TEST FAMILY",
+        format: String = "TD3",
+        images: Boolean = true,
+    ): ByteArray {
+        val fields =
+            listOf(
+                if (images) "portrait" else "",
+                if (images) "signature" else "",
+                surname,
+                "FIRST SECOND",
+                "1983-05-04",
+                "X",
+                "",
+                "FIN",
+                "FIN",
+                format,
+                "TEST123",
+                "2030-12-01",
+            ).map { it.encodeToByteArray() }
+        val buffer = ByteBuffer.allocate(FIELD_COUNT * Int.SIZE_BYTES + fields.sumOf { it.size })
+        fields.forEach { buffer.putInt(it.size).put(it) }
+        return buffer.array()
+    }
+
+    @Test
+    fun fullReadKeepsEveryNameAndRejectsUnselectedAndMalformedText() {
+        val all = TravelFields(TravelFields.ALL)
+        checkNotNull(TravelResult.decode(document(), all)).use {
+            assertEquals("TEST FAMILY FIRST SECOND", it.displayName)
+            assertEquals("2030-12-01", it.dateOfExpiry)
+            assertNull(it.personalNumber)
+            assertEquals("TEST123", it.documentNumber)
+        }
+        assertNull(TravelResult.decode(document("TEST<FAMILY"), all))
+        assertNull(TravelResult.decode(document(), TravelFields(TravelFields.ALL xor TravelFields.DATE_OF_EXPIRY)))
+        assertNull(TravelResult.decode(document().also { ByteBuffer.wrap(it).putInt(Int.MAX_VALUE) }, all))
+    }
+
+    @Test
+    fun passportRequiresExplicitReadAndCannotBecomeAnAuthenticationSession() {
+        val tag = byteArrayOf(9)
+        val passive = NativeContactlessOpenReply.decode(tag + document(images = false))
+        assertTrue(passive is NativeContactlessOpenResult.Failure)
+        val wrongFormat = tag + document(format = "TD1", images = false)
+        val invalid = NativeContactlessOpenReply.decode(wrongFormat, allowPassport = true)
+        assertTrue(invalid is NativeContactlessOpenResult.Failure)
+        val eager = NativeContactlessOpenReply.decode(tag + document(), allowPassport = true)
+        assertTrue(eager is NativeContactlessOpenResult.Failure)
+        val buffer = tag + document(images = false)
+        val accepted = NativeContactlessOpenReply.decode(buffer, allowPassport = true)
+        (accepted as NativeContactlessOpenResult.Passport).document.use {
+            assertEquals("TEST FAMILY FIRST SECOND", it.displayName)
+        }
+        assertTrue(buffer.all { it == 0.toByte() })
     }
 }

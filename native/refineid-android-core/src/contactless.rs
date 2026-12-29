@@ -44,6 +44,7 @@ use crate::qualified_signer::{
     QualifiedCertificateSource, QualifiedSignFailure, QualifiedSignature,
     QualifiedSigningAlgorithm, QualifiedSigningInput, qualified_sign,
 };
+use crate::travel::{Guarded, PassportReader};
 use refineid_auth::{
     ActivationReport, ActivationScheme, CardActivationNeeds, ManageOutcome, PinSlot,
     UnvalidatedSecret,
@@ -361,6 +362,7 @@ pub(crate) fn refresh_on_card_ca_certificates<T: CardTransport + Pkcs15Ops>(
 }
 
 pub(crate) enum ContactlessOpenOutcome {
+    Passport(Vec<u8>),
     Ready(CardCertificate, PinPreflight),
     /// The card still awaits activation: its scheme, and which PINs. Its
     /// certificate is read for the scheme alone and is not returned.
@@ -371,10 +373,21 @@ pub(crate) enum ContactlessOpenOutcome {
 /// The authentication read selects its own application. Confirm
 /// activation on that channel before discovering an issuer or returning
 /// an identity. A failed probe cannot establish activation.
-fn open_registration<T: CardTransport>(secure: &mut T) -> ContactlessOpenOutcome {
+fn open_registration<T: CardTransport>(
+    secure: &mut T,
+    passport: impl FnOnce(&mut T) -> Option<Vec<u8>>,
+) -> ContactlessOpenOutcome {
     clear_last_read_ca_certificates();
     let certificate = match read_authentication_certificate(secure) {
         Ok(certificate) => certificate,
+        // A missing eID application can leave the authenticated channel
+        // usable for a TD3 passport. Never fall back after finding a leaf.
+        Err(CertificateReadFailure::Rejected) => {
+            return passport(secure).map_or(
+                ContactlessOpenOutcome::Failure(CertificateReadFailure::Rejected),
+                ContactlessOpenOutcome::Passport,
+            );
+        }
         Err(failure) => return ContactlessOpenOutcome::Failure(failure),
     };
     let status =
@@ -410,12 +423,19 @@ pub(crate) fn contactless_connect<T: CardTransport>(
     owner: ContactlessSessionOwner,
     transport: T,
     can_bytes: Vec<u8>,
+    reader: Option<&PassportReader>,
 ) -> (ContactlessOpenOutcome, T) {
     // A fresh connect supersedes any session a prior card left behind on this transport.
     contactless_close(owner);
+    // Guard the underlying transport before PACE, through registration and
+    // every protected read. Ordinary opens have no foreground observer.
+    let live = || reader.is_none_or(PassportReader::live);
+    let transport = Guarded::new(transport, live);
     let (outcome, transport, session) = match open_secure_channel(transport, can_bytes) {
         Ok(mut secure) => {
-            let outcome = open_registration(&mut secure);
+            let outcome = open_registration(&mut secure, |channel| {
+                reader.and_then(|r| r.passport(channel))
+            });
             let (transport, session) = secure.into_parts();
             (outcome, transport, session)
         }
@@ -426,11 +446,25 @@ pub(crate) fn contactless_connect<T: CardTransport>(
         ),
     };
 
+    let transport = transport.into_inner();
+    if !live() {
+        if let ContactlessOpenOutcome::Passport(mut bytes) = outcome {
+            bytes.fill(0);
+        }
+        clear_last_read_ca_certificates();
+        return (
+            ContactlessOpenOutcome::Failure(CertificateReadFailure::CardUnavailable),
+            transport,
+        );
+    }
+
     if let Some(pace) = session {
         let authentication = match &outcome {
             ContactlessOpenOutcome::Ready(leaf, _) => Some(leaf.clone()),
             ContactlessOpenOutcome::ActivationRequired(..) => None,
-            ContactlessOpenOutcome::Failure(_) => return (outcome, transport),
+            ContactlessOpenOutcome::Passport(_) | ContactlessOpenOutcome::Failure(_) => {
+                return (outcome, transport);
+            }
         };
         store_held_session(
             owner,
@@ -1371,6 +1405,70 @@ mod tests {
     }
 
     #[test]
+    fn cancelled_foreground_open_stops_before_reading_card_access() {
+        let exchange = card_access_exchange(refineid_pace::PaceDomain::BrainpoolP384r1);
+        let live = std::cell::Cell::new(true);
+        let guarded = super::Guarded::new(ApduCardTransport::new(exchange), || live.replace(false));
+        let Err((guarded, failure)) =
+            super::open_secure_channel(guarded, SYNTHETIC_CAN_DIGITS.to_vec())
+        else {
+            panic!("a cancelled read cannot open a channel");
+        };
+        assert_eq!(failure, SecureChannelFailure::CardUnavailable);
+        let blocks = guarded.into_inner().into_exchange().blocks;
+        assert_eq!(blocks.len(), 1);
+        assert_eq!(blocks[0][INS_INDEX], INS_SELECT);
+    }
+
+    #[test]
+    fn a_missing_eid_application_allows_only_a_live_passport_selection() {
+        use refineid_emrtd::{EMRTD_APPLET_AID, select_emrtd_application};
+        use refineid_pkcs15::PKCS15_AID;
+
+        #[derive(Default)]
+        struct Passport {
+            requested_eid: bool,
+            requested_passport: bool,
+        }
+
+        impl SingleBlockExchange for Passport {
+            fn exchange_public(&mut self, block: &[u8]) -> SingleExchangeOutcome {
+                assert_eq!(block[INS_INDEX], INS_SELECT);
+                if block.ends_with(PKCS15_AID) {
+                    self.requested_eid = true;
+                    return SingleExchangeOutcome::Response(SW_FILE_NOT_FOUND.to_vec());
+                }
+                assert!(block.ends_with(&EMRTD_APPLET_AID));
+                assert!(self.requested_eid);
+                self.requested_passport = true;
+                SingleExchangeOutcome::Response(SW_SUCCESS.to_vec())
+            }
+
+            fn exchange_credential(&mut self, _: &[u8]) -> SingleExchangeOutcome {
+                panic!("passport selection uses no credential");
+            }
+        }
+
+        for keep_reading in [true, false] {
+            let live = std::cell::Cell::new(true);
+            let card = ApduCardTransport::new(Passport::default());
+            let mut channel = super::Guarded::new(card, || live.get());
+            let outcome = super::open_registration(&mut channel, |transport| {
+                live.set(keep_reading);
+                select_emrtd_application(transport).ok()?;
+                Some(Vec::new())
+            });
+            let card = channel.into_inner().into_exchange();
+            assert!(card.requested_eid);
+            assert_eq!(card.requested_passport, keep_reading);
+            assert_eq!(
+                matches!(outcome, ContactlessOpenOutcome::Passport(_)),
+                keep_reading
+            );
+        }
+    }
+
+    #[test]
     fn a_can_handshake_never_starts_against_an_organization_card() {
         for can_status in [SW_REFERENCE_NOT_FOUND, SW_SUCCESS] {
             for domain in [
@@ -1382,6 +1480,7 @@ mod tests {
                     ContactlessSessionOwner::Nfc,
                     ApduCardTransport::new(exchange),
                     SYNTHETIC_CAN_DIGITS.to_vec(),
+                    None,
                 );
                 assert!(matches!(
                     outcome,
@@ -1407,6 +1506,7 @@ mod tests {
                 ContactlessSessionOwner::Nfc,
                 ApduCardTransport::new(exchange),
                 SYNTHETIC_CAN_DIGITS.to_vec(),
+                None,
             );
             assert!(matches!(
                 outcome,
@@ -1427,6 +1527,7 @@ mod tests {
                 refineid_pace::PaceDomain::BrainpoolP384r1,
             )),
             SYNTHETIC_CAN_DIGITS.to_vec(),
+            None,
         );
         assert!(matches!(
             outcome,
@@ -1464,6 +1565,7 @@ mod tests {
             ContactlessSessionOwner::Nfc,
             ApduCardTransport::new(exchange),
             SYNTHETIC_CAN_DIGITS.to_vec(),
+            None,
         );
         assert!(matches!(
             outcome,

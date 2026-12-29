@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources xmlns:tools="http://schemas.android.com/tools">
     <string name="section_document">Dokument</string>
-    <string name="read_identity_card">Läs kort</string>
+    <string name="read_identity_card">Läs identitetskort</string>
     <string name="no_card_in_reader">Inget kort i läsaren</string>
     <string name="usb_reader">USB-läsare</string>
     <string name="not_connected">Inte ansluten</string>
@@ -155,10 +155,26 @@ En kod från utfärdaren kan ändå prövas: kortet avgör och förbrukar inget.
     <string name="browser_forward">Framåt</string>
     <string name="browser_reload">Ladda om</string>
     <string name="browser_secure">Skyddad</string>
-    <string name="travel_read">Läs resehandling</string>
+    <string name="load_portrait">Läs in foto</string>
+    <string name="load_signature">Läs in underskrift</string>
     <string name="travel_portrait">Porträtt</string>
     <string name="travel_signature">Namnteckning</string>
-    <string name="travel_name">Namn</string>
+    <string name="travel_title">Resedokument</string>
+    <string name="travel_surname">Efternamn</string>
+    <string name="travel_given_names">Förnamn</string>
+    <string name="travel_birth">Födelsedatum</string>
+    <string name="travel_sex">Kön</string>
+    <string name="travel_personal_number">Personnummer</string>
+    <string name="travel_nationality_issuer">Medborgarskap &amp; Utfärdandeland</string>
+    <string name="travel_nationality">Medborgarskap</string>
+    <string name="travel_issuer">Utfärdandeland</string>
+    <string name="travel_type">Dokumenttyp</string>
+    <string name="travel_expiry">Sista giltighetsdag</string>
+    <string name="travel_passport">Pass</string>
+    <string name="travel_card">Identitetskort</string>
+    <string name="travel_male">Man</string>
+    <string name="travel_female">Kvinna</string>
+    <string name="travel_unspecified">Ospecificerat</string>
     <string name="travel_number">Dokumentnummer</string>
     <string name="travel_place">Håll handlingen mot telefonens baksida.</string>
     <string name="travel_hold">Håll stilla</string>

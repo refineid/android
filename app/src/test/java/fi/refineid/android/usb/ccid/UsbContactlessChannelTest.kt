@@ -19,6 +19,7 @@ import fi.refineid.android.core.NativePin1State
 import fi.refineid.android.core.NativePinReferenceScheme
 import fi.refineid.android.core.PIN1_MINIMUM_LENGTH
 import fi.refineid.android.core.Pin1Submission
+import fi.refineid.android.core.TravelObserver
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -27,6 +28,24 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 internal class UsbContactlessChannelTest {
+    @Test
+    fun withdrawnReadDoesNotAdoptTheAccessNumberOrSession() {
+        val success = NativeContactlessOpenResult.Success(syntheticCertificate(), preflightRemaining(RETRIES_PRISTINE))
+        val ops = FakeUsbContactlessOps(ArrayDeque(listOf(success)), ArrayDeque())
+        val channel = UsbContactlessChannel(ops)
+        var live = true
+        val observer = TravelObserver(current = { live.also { live = false } }) { _, _ -> true }
+        val result = channel.open("123456".encodeToByteArray(), observer)
+        assertTrue(result is NativeContactlessOpenResult.Failure)
+        assertFalse(channel.hasHeldSession)
+        assertNull(channel.travelCan())
+        assertEquals(listOf(CONNECT, CLOSE), ops.steps)
+        val unused = "123456".encodeToByteArray()
+        channel.open(unused, observer)
+        assertTrue(unused.all { it == 0.toByte() })
+        assertEquals(1, ops.observedCans.size)
+    }
+
     @Test
     fun failedAuthenticationSignReleasesHeldSessionAndNextSignReopensFreshChannel() {
         val ops =
@@ -300,7 +319,10 @@ internal class UsbContactlessChannelTest {
         val steps = mutableListOf<String>()
         val observedCans = mutableListOf<ByteArray>()
 
-        override fun connect(canCopy: ByteArray): NativeContactlessOpenResult {
+        override fun connect(
+            canCopy: ByteArray,
+            passport: fi.refineid.android.core.TravelObserver?,
+        ): NativeContactlessOpenResult {
             steps += CONNECT
             observedCans += canCopy.copyOf()
             canCopy.fill(0)

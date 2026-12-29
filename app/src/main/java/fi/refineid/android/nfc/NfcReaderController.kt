@@ -23,6 +23,7 @@ import fi.refineid.android.core.CanSubmission
 import fi.refineid.android.core.CardManagementResult
 import fi.refineid.android.core.CardManagementService
 import fi.refineid.android.core.CertificateHolderName
+import fi.refineid.android.core.ForegroundDocumentRead
 import fi.refineid.android.core.NativeCardAccessResult
 import fi.refineid.android.core.NativeCardSessionMaterial
 import fi.refineid.android.core.NativeCertificateReadFailure
@@ -288,6 +289,7 @@ internal class NfcReaderController(
         if (attachedActivity !== activity) {
             return
         }
+        cancelDocument()
         travel(null)
         attachedActivity = null
         if (adapter != null) {
@@ -831,6 +833,62 @@ internal class NfcReaderController(
         }
     }
 
+    @Volatile
+    private var documentRead: ForegroundDocumentRead? = null
+
+    /** A deliberate read may discover a passport. Passive taps never opt in. */
+    fun readDocument(read: ForegroundDocumentRead) {
+        checkMainThread()
+        if (travelReserved || attachedActivity == null || adapter?.isEnabled != true || tapToSign.inProgress) {
+            read.finish(null)
+            return
+        }
+        documentRead?.close()
+        typedOrganizationPin1.drop()
+        suppressAutomaticLogin = true
+        probeGeneration += 1
+        latestIsoDep = null
+        // Publish the read only after advancing the discovery generation.
+        documentRead = read
+        publish(NfcReaderSnapshot(status = NfcReaderStatus.WAITING_FOR_CARD, awaitingCard = true))
+        refreshReaderMode(forceCycle = true, publishWaiting = false)
+    }
+
+    private fun readDocumentTag(
+        read: ForegroundDocumentRead,
+        target: IsoDep,
+        generation: Int,
+    ) {
+        if (generation != probeGeneration || read !== documentRead || !read.observer.isLive()) return
+        val entry = read.take() ?: return
+        feedback.onCardDiscovered()
+        try {
+            probeExecutor.execute {
+                if (generation != probeGeneration || !read.observer.isLive()) {
+                    entry.close()
+                    retireRead(read)
+                    return@execute
+                }
+                isOpeningSession.set(true)
+                latestIsoDep = target
+                openSessionBytes(entry.transfer(), generation, true, null, target, read)
+            }
+        } catch (_: RejectedExecutionException) {
+            entry.close()
+            retireRead(read)
+        }
+    }
+
+    private fun retireRead(read: ForegroundDocumentRead) {
+        mainHandler.post {
+            if (documentRead === read) {
+                documentRead = null
+                if (latestSnapshot.awaitingCard) publish(latestSnapshot.copy(awaitingCard = false))
+                read.finish(null)
+            }
+        }
+    }
+
     private fun refreshReaderMode(
         forceCycle: Boolean = false,
         publishWaiting: Boolean = true,
@@ -976,6 +1034,10 @@ internal class NfcReaderController(
         if (travelReserved) suppressAutomaticLogin = true
         travelScan?.let { scan ->
             readTravel(scan, isoDep)
+            return
+        }
+        documentRead?.takeIf { it.observer.isLive() && !travelReserved && !tapToSign.inProgress }?.let {
+            readDocumentTag(it, isoDep, generation)
             return
         }
         // A resting travel document is re-polled after disconnect. Only a
@@ -1279,6 +1341,7 @@ internal class NfcReaderController(
         material: NativeCardSessionMaterial,
         isoDep: IsoDep,
         organizationCard: Boolean,
+        foregroundRead: Boolean,
     ) {
         currentAuthCertDer = null
         if (organizationCard) {
@@ -1290,11 +1353,13 @@ internal class NfcReaderController(
         }
         if (status == NfcReaderStatus.WRONG_CAN) {
             recognizedKind = NfcCardKind.PERSONAL
-            CanSessionStore.drop()
-            primedCanStore.clear()
-            primedCardStored = false
-            rememberedHolderName = null
-            rememberedDetails = null
+            CanSessionStore.dropRejected(canBytes)
+            if (!foregroundRead) {
+                primedCanStore.clear()
+                primedCardStored = false
+                rememberedHolderName = null
+                rememberedDetails = null
+            }
             feedback.onCardError()
         }
         canBytes.fill(0)
@@ -1347,6 +1412,7 @@ internal class NfcReaderController(
         mintOnSuccess: Boolean,
         pin1: Pin1Submission?,
         isoDepTarget: IsoDep? = latestIsoDep,
+        read: ForegroundDocumentRead? = null,
     ) {
         try {
             AppTrace.nfcOpenSessionStarted(
@@ -1375,8 +1441,40 @@ internal class NfcReaderController(
             }
             val exchange = NfcNativeBlockExchange(IsoDepCardChannel(isoDep))
             val material = NativeCardSessionMaterial()
-            val opened = NativeContactlessSession.connect(canBytes.copyOf(), exchange)
+            val opened = NativeContactlessSession.connect(canBytes.copyOf(), exchange, passport = read?.observer)
+            if (read != null && (!read.observer.isLive() || generation != probeGeneration)) {
+                (opened as? NativeContactlessOpenResult.Passport)?.document?.close()
+                (opened as? NativeContactlessOpenResult.Success)?.certificate?.close()
+                NativeContactlessSession.close()
+                material.close()
+                canBytes.fill(0)
+                dropConnection(isoDep)
+                return
+            }
+            if (read != null && opened !is NativeContactlessOpenResult.Passport) {
+                suppressAutomaticLogin = false
+            }
             when (opened) {
+                is NativeContactlessOpenResult.Passport -> {
+                    material.close()
+                    pin1?.close()
+                    canBytes.fill(0)
+                    dropConnection(isoDep)
+                    if (read != null && generation == probeGeneration) {
+                        mainHandler.post {
+                            if (generation == probeGeneration && documentRead === read) {
+                                publish(NfcReaderSnapshot(status = NfcReaderStatus.WAITING_FOR_CARD))
+                                documentRead = null
+                                read.finish(opened.document)
+                            } else {
+                                opened.document.close()
+                            }
+                        }
+                    } else {
+                        opened.document.close()
+                    }
+                }
+
                 is NativeContactlessOpenResult.Success -> {
                     material.cacheAuthenticationCertificate(opened.certificate)
                     material.cachePin1Preflight(opened.preflight)
@@ -1408,11 +1506,13 @@ internal class NfcReaderController(
                         material = material,
                         isoDep = isoDep,
                         organizationCard = opened.kind == NativeCertificateReadFailure.ORGANIZATION_CARD,
+                        foregroundRead = read != null,
                     )
                 }
             }
         } finally {
             isOpeningSession.set(false)
+            if (read != null) retireRead(read)
         }
     }
 
@@ -1420,6 +1520,7 @@ internal class NfcReaderController(
         val certificate =
             when (opened) {
                 is NativeContactlessOpenResult.Success -> opened.certificate
+                is NativeContactlessOpenResult.Passport -> null
                 is NativeContactlessOpenResult.ActivationRequired -> null
                 is NativeContactlessOpenResult.Failure -> null
             }
@@ -1599,8 +1700,17 @@ internal class NfcReaderController(
         }
     }
 
+    private fun cancelDocument() {
+        val old = documentRead ?: return
+        documentRead = null
+        probeGeneration += 1
+        old.finish(null)
+        if (latestSnapshot.awaitingCard) publish(latestSnapshot.copy(awaitingCard = false))
+    }
+
     fun cancelAwaitingCard() {
         checkMainThread()
+        cancelDocument()
         typedOrganizationPin1.drop()
         if (latestSnapshot.awaitingCard) {
             publish(latestSnapshot.copy(awaitingCard = false))

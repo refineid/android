@@ -2,7 +2,7 @@
 <resources xmlns:tools="http://schemas.android.com/tools">
     <string name="app_name" translatable="false">RefineID</string>
     <string name="section_document">Document</string>
-    <string name="read_identity_card">Read card</string>
+    <string name="read_identity_card">Read identity card</string>
     <string name="no_card_in_reader">No card in reader</string>
     <string name="usb_reader">USB reader</string>
     <string name="not_connected">Not connected</string>
@@ -157,10 +157,26 @@ A code from the issuer can still be tried: the card decides and spends nothing.<
     <string name="browser_forward">Forward</string>
     <string name="browser_reload">Reload</string>
     <string name="browser_secure">Secure</string>
-    <string name="travel_read">Read travel document</string>
+    <string name="load_portrait">Load photo</string>
+    <string name="load_signature">Load signature</string>
     <string name="travel_portrait">Portrait</string>
     <string name="travel_signature">Handwritten signature</string>
-    <string name="travel_name">Name</string>
+    <string name="travel_title">Travel Document</string>
+    <string name="travel_surname">Surname</string>
+    <string name="travel_given_names">Given Names</string>
+    <string name="travel_birth">Date of Birth</string>
+    <string name="travel_sex">Sex</string>
+    <string name="travel_personal_number">Personal Number</string>
+    <string name="travel_nationality_issuer">Nationality &amp; Issuing Country</string>
+    <string name="travel_nationality">Nationality</string>
+    <string name="travel_issuer">Issuing Country</string>
+    <string name="travel_type">Document Type</string>
+    <string name="travel_expiry">Date of Expiry</string>
+    <string name="travel_passport">Passport</string>
+    <string name="travel_card">Identity Card</string>
+    <string name="travel_male">Male</string>
+    <string name="travel_female">Female</string>
+    <string name="travel_unspecified">Unspecified</string>
     <string name="travel_number">Document number</string>
     <string name="travel_place">Hold the document against the back of your phone.</string>
     <string name="travel_hold">Keep still</string>

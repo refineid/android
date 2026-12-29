@@ -21,7 +21,7 @@ internal sealed interface RappCardRoute {
 }
 
 /**
- * What `card.status` says on a session (RAPP v26.12.28 section 8.4 item 1):
+ * What `card.status` says on a session (RAPP v26.12.29 section 8.4 item 1):
  * the card this phone holds, and whether a card reader is connected to it.
  * A session is sent one right after `session.ready` and another whenever
  * either part changes.

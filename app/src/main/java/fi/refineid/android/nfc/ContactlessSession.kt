@@ -147,6 +147,12 @@ internal class ContactlessSession(
                         null
                     }
 
+                    is fi.refineid.android.core.NativeContactlessOpenResult.Passport -> {
+                        opened.document.close()
+                        closeIsoDep()
+                        fi.refineid.android.core.Pin1VerificationResult.SAFETY_REFUSED
+                    }
+
                     is fi.refineid.android.core.NativeContactlessOpenResult.ActivationRequired -> {
                         // The native open retains this channel; nothing here will use it.
                         NativeContactlessSession.close()

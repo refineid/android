@@ -23,7 +23,10 @@ import fi.refineid.android.core.Pin1VerificationResult
  * held-channel teardown and reopen lifecycle is verified without JNI.
  */
 internal interface UsbContactlessOps {
-    fun connect(canCopy: ByteArray): NativeContactlessOpenResult
+    fun connect(
+        canCopy: ByteArray,
+        passport: fi.refineid.android.core.TravelObserver? = null,
+    ): NativeContactlessOpenResult
 
     fun authenticateAndSignOnSession(
         algorithm: AuthenticationSigningAlgorithm,
@@ -56,9 +59,26 @@ internal class UsbContactlessChannel(
     val hasHeldSession: Boolean
         get() = heldSessionActive
 
-    fun open(canBytes: ByteArray): NativeContactlessOpenResult {
+    fun open(
+        canBytes: ByteArray,
+        passport: fi.refineid.android.core.TravelObserver? = null,
+    ): NativeContactlessOpenResult {
+        if (passport?.isLive() == false) {
+            canBytes.fill(0)
+            return NativeContactlessOpenResult.Failure(NativeCertificateReadFailure.CARD_UNAVAILABLE)
+        }
         val candidateCan = canBytes.copyOf()
-        val result = ops.connect(canBytes)
+        val result = ops.connect(canBytes, passport)
+        if (passport?.isLive() == false) {
+            candidateCan.fill(0)
+            (result as? NativeContactlessOpenResult.Success)?.certificate?.close()
+            (result as? NativeContactlessOpenResult.Passport)?.document?.close()
+            can?.fill(0)
+            can = null
+            ops.closeHeldSession()
+            heldSessionActive = false
+            return NativeContactlessOpenResult.Failure(NativeCertificateReadFailure.CARD_UNAVAILABLE)
+        }
         when (result) {
             is NativeContactlessOpenResult.Success,
             is NativeContactlessOpenResult.ActivationRequired,
@@ -68,7 +88,9 @@ internal class UsbContactlessChannel(
                 heldSessionActive = true
             }
 
-            is NativeContactlessOpenResult.Failure -> {
+            is NativeContactlessOpenResult.Passport,
+            is NativeContactlessOpenResult.Failure,
+            -> {
                 candidateCan.fill(0)
                 can?.fill(0)
                 can = null
@@ -105,6 +127,12 @@ internal class UsbContactlessChannel(
                 onPreflightRefreshed(opened.preflight)
                 heldSessionActive = true
                 null
+            }
+
+            is NativeContactlessOpenResult.Passport -> {
+                opened.document.close()
+                ops.closeHeldSession()
+                NativeCertificateReadFailure.BRIDGE_ERROR
             }
 
             is NativeContactlessOpenResult.ActivationRequired -> {

@@ -29,7 +29,7 @@ import java.security.cert.X509Certificate
 
 /**
  * The identifier of one operation: a fresh random value of the size the
- * engine draws (RAPP v26.12.28 section 8.1 item 1).
+ * engine draws (RAPP v26.12.29 section 8.1 item 1).
  */
 internal class RappOperationId private constructor(
     private val bytes: ByteArray,
@@ -66,7 +66,7 @@ internal class RappOperationId private constructor(
     }
 }
 
-/** The SHA-256 digest of a card's authentication certificate in DER (RAPP v26.12.28 section 8.4 item 2). */
+/** The SHA-256 digest of a card's authentication certificate in DER (RAPP v26.12.29 section 8.4 item 2). */
 internal class RappCertificateFingerprint private constructor(
     private val digest: ByteArray,
 ) {
@@ -125,7 +125,7 @@ internal class RappCertificate private constructor(
     }
 }
 
-/** The card a custodian reports on a session (RAPP v26.12.28 section 8.4 item 1). */
+/** The card a custodian reports on a session (RAPP v26.12.29 section 8.4 item 1). */
 internal sealed interface RappCardStatus {
     /** A card can answer now; [fingerprint] names it. */
     class Present(
@@ -137,7 +137,7 @@ internal sealed interface RappCardStatus {
     data object Absent : RappCardStatus
 }
 
-/** The card this custodian can serve now (RAPP v26.12.28 section 8.4 item 1). */
+/** The card this custodian can serve now (RAPP v26.12.29 section 8.4 item 1). */
 internal sealed interface RappOfferedCard {
     /** A card coupled in a reader, or a primed card the holder can present, with its authentication certificate. */
     class Present(
@@ -169,7 +169,7 @@ internal class RappDocument(
     val digest: ByteArray,
 )
 
-/** What a requester asked of the card (RAPP v26.12.28 section 9). */
+/** What a requester asked of the card (RAPP v26.12.29 section 9). */
 internal sealed interface RappRequest {
     data object InspectCard : RappRequest
 
@@ -336,7 +336,7 @@ internal sealed interface RappAnswer {
 }
 
 /**
- * The close a frame carries when it ends the session (RAPP v26.12.28 section
+ * The close a frame carries when it ends the session (RAPP v26.12.29 section
  * 7.1 item 7). A close is acknowledged: the endpoint that receives one acts
  * on it and answers with its echo, and the sender waits for that echo.
  */

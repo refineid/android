@@ -433,7 +433,7 @@ internal class RappPhoneProxyDispatcher(
 
     /**
      * The card this phone holds, or its card reader, may have changed:
-     * reports both on the open session (RAPP v26.12.28 section 8.4 item 1).
+     * reports both on the open session (RAPP v26.12.29 section 8.4 item 1).
      * Present is a card in the reader, from insertion until removal or the
      * reader's detachment, or an NFC card the holder added to the phone,
      * until the holder removes it; a card busy with an operation, or one
@@ -1548,7 +1548,21 @@ internal class RappPhoneProxyDispatcher(
                 return failTravel(bridge, operationId, prompt)
             }
             result.use { read ->
-                val document = RappTravelDocument(read.portrait, read.signature, read.name, read.number)
+                val document =
+                    RappTravelDocument(
+                        read.portrait,
+                        read.signature,
+                        read.surname,
+                        read.givenNames,
+                        read.dateOfBirth,
+                        read.sex,
+                        read.personalNumber,
+                        read.nationality,
+                        read.issuingCountry,
+                        read.documentType,
+                        read.documentNumber,
+                        read.dateOfExpiry,
+                    )
                 sendTravel(bridge, operationId, document, prompt)
             }
         } finally {

@@ -8,21 +8,39 @@ use crate::card_certificate::read_authentication_certificate;
 use crate::ccid_transport::with_dispatch_transport;
 use crate::contactless::{abort_stale_secure_messaging, open_secure_channel};
 use crate::{OwnedSecret, take_secret_bytes};
-use jni::objects::{JByteArray, JClass, JObject, JValue};
+use jni::objects::{Global, JByteArray, JClass, JObject, JValue};
 use jni::sys::jint;
-use jni::{Env, NativeMethod, jni_sig, jni_str};
+use jni::{Env, JavaVM, NativeMethod, jni_sig, jni_str};
 use refineid_apdu::{CardTransport, CommandApdu, CredentialCommand, TransportOutcome};
 use refineid_digest::Sha256;
-use refineid_emrtd::{EmrtdError, TravelDocument, TravelSelection, read_travel_document};
+use refineid_emrtd::{
+    Date, EmrtdError, MrzFormat, TravelDocument, TravelSelection, read_travel_document,
+};
 
-// RAPP v26.12.28 section 9.4. Also used for the local selection.
+// RAPP v26.12.29 section 9.4. Also used for the local selection.
 const PORTRAIT: jint = 1;
 const SIGNATURE: jint = 2;
-const NAME: jint = 4;
-const NUMBER: jint = 8;
-const ALL: jint = PORTRAIT | SIGNATURE | NAME | NUMBER;
+const SURNAME: jint = 4;
+const GIVEN_NAMES: jint = 8;
+const DATE_OF_BIRTH: jint = 16;
+const SEX: jint = 32;
+const PERSONAL_NUMBER: jint = 64;
+const NATIONALITY: jint = 128;
+const ISSUING_COUNTRY: jint = 256;
+const DOCUMENT_TYPE: jint = 512;
+const DOCUMENT_NUMBER: jint = 1024;
+const DATE_OF_EXPIRY: jint = 2048;
+const ALL: jint = 4095;
+const PASSPORT_DETAILS: jint = ALL & !(PORTRAIT | SIGNATURE);
 
-// All successful replies contain four length words. An empty reply
+fn image_selection(fields: jint) -> TravelSelection {
+    TravelSelection {
+        portrait: fields & PORTRAIT != 0,
+        signature: fields & SIGNATURE != 0,
+    }
+}
+
+// All successful replies contain twelve length words. An empty reply
 // means a card failure, one byte distinguishes a failed document check.
 const VALIDATION_FAILED: u8 = 1;
 
@@ -33,9 +51,19 @@ enum Failure {
 
 /// Gate every exchange, including the initial PACE handshake, certificate,
 /// inventory and probes that take place before the first progress callback.
-struct Guarded<T, F> {
+pub(crate) struct Guarded<T, F> {
     inner: T,
     live: F,
+}
+
+impl<T, F: Fn() -> bool> Guarded<T, F> {
+    pub(crate) fn new(inner: T, live: F) -> Self {
+        Self { inner, live }
+    }
+
+    pub(crate) fn into_inner(self) -> T {
+        self.inner
+    }
 }
 
 impl<T: CardTransport, F: Fn() -> bool> CardTransport for Guarded<T, F> {
@@ -88,29 +116,11 @@ fn read_travel_native<'local>(
     if !(1..=ALL).contains(&fields) {
         return env.byte_array_from_slice(&[]);
     }
-    let selection = TravelSelection {
-        portrait: fields & PORTRAIT != 0,
-        signature: fields & SIGNATURE != 0,
-    };
-    let vm = env.get_java_vm()?;
-    let observer = env.new_global_ref(observer)?;
+    let selection = image_selection(fields);
+    let reader = PassportReader::new(env, &observer)?;
     let usb = exchange.is_null();
     let result = with_dispatch_transport(env, exchange, |transport| {
-        let transport = Guarded {
-            inner: transport,
-            live: || {
-                vm.attach_current_thread(|env| {
-                    env.call_method(
-                        observer.as_obj(),
-                        jni_str!("isLive"),
-                        jni_sig!(() -> jboolean),
-                        &[],
-                    )?
-                    .z()
-                })
-                .unwrap_or(false)
-            },
-        };
+        let transport = Guarded::new(transport, || reader.live());
         let Ok(mut secure) = open_secure_channel(transport, can.into_vec()) else {
             return (Err(Failure::Card), true);
         };
@@ -119,27 +129,11 @@ fn read_travel_native<'local>(
                 .is_ok_and(|cert| Sha256::of(&cert.to_der()) == fingerprint)
         });
         let document = if matches {
-            read_travel_document(&mut secure, selection, |progress| {
-                let (Ok(accepted), Ok(total)) = (
-                    jint::try_from(progress.accepted()),
-                    jint::try_from(progress.total()),
-                ) else {
-                    return false;
-                };
-                vm.attach_current_thread(|env| {
-                    env.call_method(
-                        observer.as_obj(),
-                        jni_str!("progress"),
-                        jni_sig!((jint,jint) -> jboolean),
-                        &[JValue::Int(accepted), JValue::Int(total)],
-                    )?
-                    .z()
-                })
-                .unwrap_or(false)
-            })
-            .map_err(|error| match error {
-                EmrtdError::MalformedData | EmrtdError::EmptyFile => Failure::Validation,
-                _ => Failure::Card,
+            read_travel_document(&mut secure, selection, |p| reader.report(p)).map_err(|error| {
+                match error {
+                    EmrtdError::MalformedData | EmrtdError::EmptyFile => Failure::Validation,
+                    _ => Failure::Card,
+                }
             })
         } else {
             Err(Failure::Card)
@@ -153,7 +147,7 @@ fn read_travel_native<'local>(
     });
     let mut reply = match result {
         Some((Ok(document), false)) => {
-            encode(&document, fields).unwrap_or_else(|| vec![VALIDATION_FAILED])
+            encode(&document, fields, reader.reference).unwrap_or_else(|| vec![VALIDATION_FAILED])
         }
         Some((Err(Failure::Validation), false)) => vec![VALIDATION_FAILED],
         _ => Vec::new(),
@@ -163,31 +157,165 @@ fn read_travel_native<'local>(
     value
 }
 
-/// Four length-prefixed fields. Omitted values never cross the boundary.
-fn encode(doc: &TravelDocument, fields: jint) -> Option<Vec<u8>> {
-    let mut reply = Vec::new();
-    let mut append = |data: &[u8]| {
-        reply.extend_from_slice(&u16::try_from(data.len()).ok()?.to_be_bytes());
-        reply.extend_from_slice(data);
-        Some(())
-    };
-    append(doc.portrait().map_or(&[], |image| image.as_bytes()))?;
-    append(doc.signature().map_or(&[], |image| image.as_bytes()))?;
-    let mrz = doc.mrz();
-    if fields & NAME != 0 {
-        let name = format!(
-            "{} {}",
-            mrz.secondary_identifier.as_str(),
-            mrz.primary_identifier.as_str()
-        );
-        append(name.trim().as_bytes())?;
-    } else {
-        append(&[])?;
+/// A foreground document read. Keep registration and RAPP authorization separate.
+pub(crate) struct PassportReader {
+    vm: JavaVM,
+    observer: Global<JObject<'static>>,
+    reference: Option<Date>,
+}
+
+impl PassportReader {
+    pub(crate) fn new(env: &mut Env<'_>, observer: &JObject<'_>) -> jni::errors::Result<Self> {
+        let today = env
+            .call_method(
+                observer,
+                jni_str!("referenceDate"),
+                jni_sig!(() -> jint),
+                &[],
+            )?
+            .i()?;
+        Ok(Self {
+            vm: env.get_java_vm()?,
+            observer: env.new_global_ref(observer)?,
+            reference: today
+                .to_string()
+                .as_bytes()
+                .try_into()
+                .ok()
+                .and_then(|date| Date::from_yyyymmdd(date).ok()),
+        })
     }
-    append(if fields & NUMBER != 0 {
-        mrz.document_number.as_bytes()
+
+    pub(crate) fn live(&self) -> bool {
+        self.vm
+            .attach_current_thread(|env| {
+                env.call_method(
+                    self.observer.as_obj(),
+                    jni_str!("isLive"),
+                    jni_sig!(() -> jboolean),
+                    &[],
+                )?
+                .z()
+            })
+            .unwrap_or(false)
+    }
+
+    fn report(&self, progress: refineid_emrtd::TravelProgress) -> bool {
+        let (Ok(accepted), Ok(total)) = (
+            jint::try_from(progress.accepted()),
+            jint::try_from(progress.total()),
+        ) else {
+            return false;
+        };
+        self.vm
+            .attach_current_thread(|env| {
+                env.call_method(
+                    self.observer.as_obj(),
+                    jni_str!("progress"),
+                    jni_sig!((jint,jint) -> jboolean),
+                    &[JValue::Int(accepted), JValue::Int(total)],
+                )?
+                .z()
+            })
+            .unwrap_or(false)
+    }
+
+    /// Only a TD3 document may replace a missing eID application. Never
+    /// turn a failed ID card registration into a different identity.
+    pub(crate) fn passport<T: CardTransport>(&self, secure: &mut T) -> Option<Vec<u8>> {
+        if !self.live() {
+            return None;
+        }
+        // The identity row needs only DG1 and its EF.SOD hash. Each image
+        // requires a separate selection on the details page or over RAPP.
+        let selection = image_selection(PASSPORT_DETAILS);
+        let document = read_travel_document(secure, selection, |p| self.report(p)).ok()?;
+        if document.mrz().format() != MrzFormat::Td3
+            || !document.mrz().document_type().starts_with('P')
+            || !self.live()
+        {
+            return None;
+        }
+        encode(&document, PASSPORT_DETAILS, self.reference)
+    }
+}
+
+/// Twelve big-endian u32 lengths. An unselected field has no payload.
+fn encode(doc: &TravelDocument, fields: jint, reference: Option<Date>) -> Option<Vec<u8>> {
+    let mrz = doc.mrz();
+    // Resolve fallible fields before copying either image into the reply.
+    let birth = if fields & DATE_OF_BIRTH != 0 {
+        mrz.display_birth_date(reference?).ok()?.to_string()
     } else {
-        &[]
+        String::new()
+    };
+    let number = if fields & PERSONAL_NUMBER != 0 {
+        mrz.display_personal_number(reference?).unwrap_or_default()
+    } else {
+        String::new()
+    };
+    let expiry = if fields & DATE_OF_EXPIRY != 0 {
+        mrz.display_expiry_date().ok()?.to_string()
+    } else {
+        String::new()
+    };
+    let surname = mrz.display_surname();
+    let given = mrz.display_given_names().unwrap_or_default();
+    let format = match mrz.format() {
+        MrzFormat::Td1 => b"TD1",
+        MrzFormat::Td3 => b"TD3",
+    };
+    let nationality = mrz.display_nationality().unwrap_or_default();
+    let issuer = mrz.display_issuing_country().unwrap_or_default();
+    let values: [(jint, &[u8]); ALL.count_ones() as usize] = [
+        (PORTRAIT, doc.portrait().map_or(&[], |i| i.as_bytes())),
+        (SIGNATURE, doc.signature().map_or(&[], |i| i.as_bytes())),
+        (SURNAME, surname.as_bytes()),
+        (GIVEN_NAMES, given.as_bytes()),
+        (DATE_OF_BIRTH, birth.as_bytes()),
+        (SEX, mrz.display_sex().as_bytes()),
+        (PERSONAL_NUMBER, number.as_bytes()),
+        (NATIONALITY, nationality.as_bytes()),
+        (ISSUING_COUNTRY, issuer.as_bytes()),
+        (DOCUMENT_TYPE, format),
+        (DOCUMENT_NUMBER, mrz.document_number.as_bytes()),
+        (DATE_OF_EXPIRY, expiry.as_bytes()),
+    ];
+    let selected = values.map(|(bit, bytes)| if fields & bit == 0 { &[][..] } else { bytes });
+    // Reserve room for the foreground passport discriminator, too. Never
+    // reallocate a partially filled buffer or leave it unwiped on failure.
+    let capacity = selected.iter().try_fold(size_of::<u8>(), |size, field| {
+        size.checked_add(size_of::<u32>())?.checked_add(field.len())
     })?;
-    Some(reply)
+    let mut reply = OwnedSecret(Vec::with_capacity(capacity));
+    for bytes in selected {
+        let length = u32::try_from(bytes.len()).ok()?;
+        reply.0.extend_from_slice(&length.to_be_bytes());
+        reply.0.extend_from_slice(bytes);
+    }
+    Some(reply.into_vec())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{PASSPORT_DETAILS, image_selection};
+
+    #[test]
+    fn passport_details_skip_images_and_follow_up_reads_select_each_independently() {
+        // RAPP v26.12.29 section 9.4. The ten DG1 fields exclude both image bits.
+        const TEXT: i32 = 4092;
+        const PORTRAIT: i32 = 1;
+        const SIGNATURE: i32 = 2;
+        assert_eq!(PASSPORT_DETAILS, TEXT);
+        for (images, portrait, signature) in [
+            (0, false, false),
+            (PORTRAIT, true, false),
+            (SIGNATURE, false, true),
+            (PORTRAIT | SIGNATURE, true, true),
+        ] {
+            let selection = image_selection(TEXT | images);
+            assert_eq!(selection.portrait, portrait);
+            assert_eq!(selection.signature, signature);
+        }
+    }
 }

@@ -69,6 +69,15 @@ class CanSessionStoreTest {
     }
 
     @Test
+    fun rejectingAnUnrelatedDocumentKeepsTheSelectedCardsAccess() {
+        CanSessionStore.remember("123456")
+        CanSessionStore.dropRejected("654321".encodeToByteArray())
+        assertTrue(CanSessionStore.hasCan)
+        CanSessionStore.dropRejected("123456".encodeToByteArray())
+        assertFalse(CanSessionStore.hasCan)
+    }
+
+    @Test
     fun dropClearsRememberedCan() {
         CanSessionStore.remember("123456")
         assertTrue(CanSessionStore.hasCan)
