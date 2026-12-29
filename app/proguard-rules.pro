@@ -74,6 +74,10 @@
     public byte[] exchangeCredential(byte[]);
 }
 
+-keepclassmembers class fi.refineid.android.nfc.NfcNativeBlockExchange {
+    public void readProgress(int, int);
+}
+
 # JNA binds its own classes, and the Structure and Callback subclasses
 # in the generated RAPP binding, from native code by name, and reads
 # each Structure's field order from its runtime annotation. R8 drops

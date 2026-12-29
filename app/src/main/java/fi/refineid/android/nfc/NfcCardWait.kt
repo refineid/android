@@ -102,7 +102,9 @@ internal object NfcCardWait {
 }
 
 /** Main-thread ownership of the local prompt while a paired device waits for a tap. */
-internal class NfcTapPrompts {
+internal class NfcTapPrompts(
+    private val progress: NfcIdentityProgress = NfcIdentityProgress(),
+) {
     private var owner: Any? = null
 
     fun showLocal(requested: Boolean): Boolean = requested && owner == null
@@ -112,6 +114,12 @@ internal class NfcTapPrompts {
         if (localWaiting) return null
         val request = Any()
         owner = request
-        return { if (owner === request) owner = null }
+        progress.prioritize(NfcIdentityProgress.Priority.REMOTE_TAP, true)
+        return {
+            if (owner === request) {
+                owner = null
+                progress.prioritize(NfcIdentityProgress.Priority.REMOTE_TAP, false)
+            }
+        }
     }
 }

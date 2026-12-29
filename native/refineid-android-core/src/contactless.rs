@@ -29,7 +29,7 @@ use crate::authentication_signer::{
 };
 use crate::card_certificate::{
     CardCertificate, CertificateReadFailure, DiscoveredQualifiedCert, IntermediateCaCertificate,
-    RootCaCertificate, map_pkcs15_error, read_authentication_certificate,
+    RootCaCertificate, map_pkcs15_error, read_authentication_certificate_with_discovery,
     read_qualified_certificate, read_qualified_certificate_with_discovery,
 };
 use crate::card_management::{
@@ -228,6 +228,55 @@ pub(crate) fn read_on_card_ca_certificates<T: CardTransport + Pkcs15Ops>(
     clear_last_read_ca_certificates();
     let path = IssuerPath::discover(secure, leaf, LeafSlot::Authentication, &[])
         .map_err(map_pkcs15_error)?;
+    publish_issuers(secure, &path)
+}
+
+/// A cross-signed CA can verify the leaf but lead to a missing root.
+/// Only a complete, current fixed pair can replace the directory search.
+fn citizen_issuers<T: CardTransport>(
+    secure: &mut T,
+    leaf: &OwnedCert,
+) -> Result<Option<IssuerPath>, CertificateReadFailure> {
+    let Some(now) = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .ok()
+    else {
+        return Ok(None);
+    };
+    let mut candidates = Vec::new();
+    for slot in [CertSlot::IssuingCaEcc, CertSlot::RootCa] {
+        let raw = match secure.read_certificate(slot) {
+            Ok(raw) => raw,
+            Err(error @ (Pkcs15Error::Outcome(_) | Pkcs15Error::Transport(_))) => {
+                return Err(map_pkcs15_error(error));
+            }
+            Err(_) => return Ok(None),
+        };
+        let Ok(candidate) = OwnedCert::from_der(raw.as_bytes()) else {
+            return Ok(None);
+        };
+        let view = candidate.view();
+        if now < view.not_before.unix_duration()
+            || now > view.not_after.unix_duration()
+            || candidate.issuer_constraints().is_none()
+        {
+            return Ok(None);
+        }
+        candidates.push(candidate);
+    }
+    let path = IssuerPath::select(leaf, &candidates);
+    match path.complete() {
+        Some((root, [issuer])) if issuer == &candidates[0] && root == &candidates[1] => {
+            Ok(Some(path))
+        }
+        _ => Ok(None),
+    }
+}
+
+fn publish_issuers<T: CardTransport>(
+    secure: &mut T,
+    path: &IssuerPath,
+) -> Result<(), CertificateReadFailure> {
     let root_ca = path
         .complete()
         .and_then(|(root, _)| RootCaCertificate::from_owned(root.clone()).ok());
@@ -375,10 +424,13 @@ pub(crate) enum ContactlessOpenOutcome {
 /// an identity. A failed probe cannot establish activation.
 fn open_registration<T: CardTransport>(
     secure: &mut T,
+    owner: ContactlessSessionOwner,
+    progress: impl FnMut(refineid_pkcs15::CertificateProgress),
     passport: impl FnOnce(&mut T) -> Option<Vec<u8>>,
 ) -> ContactlessOpenOutcome {
     clear_last_read_ca_certificates();
-    let certificate = match read_authentication_certificate(secure) {
+    let certificate = match read_authentication_certificate_with_discovery(secure, false, progress)
+    {
         Ok(certificate) => certificate,
         // A missing eID application can leave the authenticated channel
         // usable for a TD3 passport. Never fall back after finding a leaf.
@@ -406,7 +458,20 @@ fn open_registration<T: CardTransport>(
             ));
         }
     };
-    if let Err(failure) = read_on_card_ca_certificates(secure, certificate.certificate()) {
+    let leaf = certificate.certificate();
+    let direct = if owner == ContactlessSessionOwner::Nfc
+        && preflight.scheme == refineid_auth::PinReferenceScheme::Citizen
+    {
+        citizen_issuers(secure, leaf)
+    } else {
+        Ok(None)
+    };
+    let discovery = match direct {
+        Ok(Some(path)) => publish_issuers(secure, &path),
+        Ok(None) => read_on_card_ca_certificates(secure, leaf),
+        Err(failure) => Err(failure),
+    };
+    if let Err(failure) = discovery {
         return ContactlessOpenOutcome::Failure(failure);
     }
     ContactlessOpenOutcome::Ready(certificate, preflight)
@@ -424,6 +489,7 @@ pub(crate) fn contactless_connect<T: CardTransport>(
     transport: T,
     can_bytes: Vec<u8>,
     reader: Option<&PassportReader>,
+    progress: impl FnMut(refineid_pkcs15::CertificateProgress),
 ) -> (ContactlessOpenOutcome, T) {
     // A fresh connect supersedes any session a prior card left behind on this transport.
     contactless_close(owner);
@@ -433,7 +499,7 @@ pub(crate) fn contactless_connect<T: CardTransport>(
     let transport = Guarded::new(transport, live);
     let (outcome, transport, session) = match open_secure_channel(transport, can_bytes) {
         Ok(mut secure) => {
-            let outcome = open_registration(&mut secure, |channel| {
+            let outcome = open_registration(&mut secure, owner, progress, |channel| {
                 reader.and_then(|r| r.passport(channel))
             });
             let (transport, session) = secure.into_parts();
@@ -565,7 +631,7 @@ pub(crate) fn contactless_read_qualified_certificate<T: CardTransport>(
     transport: T,
     channel: ContactlessChannel,
 ) -> (Result<CardCertificate, CertificateReadFailure>, T) {
-    match open_contactless_channel(transport, channel) {
+    match open_for(transport, channel, ChannelUse::QualifiedFile) {
         Ok(mut open) => {
             let result = read_qualified_certificate(&mut open.secure);
             (result, close_contactless_channel(open))
@@ -686,14 +752,49 @@ enum ChannelOpenFailure<E> {
     Selection(Pkcs15Error<E>),
 }
 
-/// Open `channel` and select the PKCS#15 application inside it. Every
+enum ChannelUse {
+    Credential,
+    Health,
+    QualifiedFile,
+}
+
+impl ChannelUse {
+    fn select<T: CardTransport>(
+        self,
+        secure: &mut T,
+        owner: Option<ContactlessSessionOwner>,
+        just_registered: bool,
+    ) -> Result<(), Pkcs15Error<T::Error>> {
+        if owner == Some(ContactlessSessionOwner::Nfc) {
+            match self {
+                // Issuer discovery restored PKCS#15 before releasing this
+                // channel. Only the first consumer sees the observed leaf.
+                Self::Health if just_registered => return Ok(()),
+                // The signature slot starts by selecting MF and eSign.
+                Self::QualifiedFile => return Ok(()),
+                Self::Credential | Self::Health => {}
+            }
+        }
+        secure.select_pkcs15_application()
+    }
+}
+
+fn open_contactless_channel<T: CardTransport>(
+    transport: T,
+    channel: ContactlessChannel,
+) -> Result<OpenContactlessChannel<T>, (ChannelOpenFailure<SecureTransportError<T>>, T)> {
+    open_for(transport, channel, ChannelUse::Credential)
+}
+
+/// Open `channel` and establish the operation's file context inside it. Every
 /// command of the operation then runs inside secure messaging: a card
 /// opened under PACE refuses a plain command and ends its channel. A
 /// failed re-select drops a held session so the holder reconnects. On
 /// failure the transport is handed back so the JNI border can inspect it.
-fn open_contactless_channel<T: CardTransport>(
+fn open_for<T: CardTransport>(
     transport: T,
     channel: ContactlessChannel,
+    purpose: ChannelUse,
 ) -> Result<OpenContactlessChannel<T>, (ChannelOpenFailure<SecureTransportError<T>>, T)> {
     let mut channel = channel;
     let (mut secure, session_owner, authentication) = match &mut channel {
@@ -717,7 +818,7 @@ fn open_contactless_channel<T: CardTransport>(
             )
         }
     };
-    match secure.select_pkcs15_application() {
+    match purpose.select(&mut secure, session_owner, authentication.is_some()) {
         Ok(()) => Ok(OpenContactlessChannel {
             secure,
             session_owner,
@@ -765,7 +866,7 @@ pub(crate) fn contactless_probe_credential_health<T: CardTransport>(
     channel: ContactlessChannel,
     lengths_read: PinLengthsRead,
 ) -> (Result<CredentialHealthAnswer, CardManagementFailure>, T) {
-    match open_contactless_channel(transport, channel) {
+    match open_for(transport, channel, ChannelUse::Health) {
         Ok(mut open) => {
             let result = probe_health_on_channel(
                 &mut open.secure,
@@ -1176,6 +1277,36 @@ mod tests {
     }
 
     #[test]
+    fn setup_skips_only_redundant_application_selections() {
+        use super::ChannelUse;
+        let nfc = Some(ContactlessSessionOwner::Nfc);
+        let mut card = transport();
+        ChannelUse::Health
+            .select(&mut card, nfc, true)
+            .expect("already selected");
+        ChannelUse::QualifiedFile
+            .select(&mut card, nfc, false)
+            .expect("selects MF itself");
+        assert_eq!(card.into_exchange().blocks, 0);
+
+        for (purpose, owner, registered) in [
+            (ChannelUse::Credential, nfc, true),
+            (ChannelUse::Health, nfc, false),
+            (ChannelUse::Health, None, false),
+            (
+                ChannelUse::Health,
+                Some(ContactlessSessionOwner::UsbCcid),
+                true,
+            ),
+            (ChannelUse::QualifiedFile, None, false),
+        ] {
+            let mut card = transport();
+            assert!(purpose.select(&mut card, owner, registered).is_err());
+            assert_eq!(card.into_exchange().blocks, 1);
+        }
+    }
+
+    #[test]
     fn held_sessions_are_isolated_by_transport_owner() {
         const NFC_SESSION_ID: u32 = 101;
         const USB_SESSION_ID: u32 = 202;
@@ -1453,11 +1584,16 @@ mod tests {
             let live = std::cell::Cell::new(true);
             let card = ApduCardTransport::new(Passport::default());
             let mut channel = super::Guarded::new(card, || live.get());
-            let outcome = super::open_registration(&mut channel, |transport| {
-                live.set(keep_reading);
-                select_emrtd_application(transport).ok()?;
-                Some(Vec::new())
-            });
+            let outcome = super::open_registration(
+                &mut channel,
+                ContactlessSessionOwner::Nfc,
+                |_| {},
+                |transport| {
+                    live.set(keep_reading);
+                    select_emrtd_application(transport).ok()?;
+                    Some(Vec::new())
+                },
+            );
             let card = channel.into_inner().into_exchange();
             assert!(card.requested_eid);
             assert_eq!(card.requested_passport, keep_reading);
@@ -1481,6 +1617,7 @@ mod tests {
                     ApduCardTransport::new(exchange),
                     SYNTHETIC_CAN_DIGITS.to_vec(),
                     None,
+                    |_| {},
                 );
                 assert!(matches!(
                     outcome,
@@ -1507,6 +1644,7 @@ mod tests {
                 ApduCardTransport::new(exchange),
                 SYNTHETIC_CAN_DIGITS.to_vec(),
                 None,
+                |_| {},
             );
             assert!(matches!(
                 outcome,
@@ -1528,6 +1666,7 @@ mod tests {
             )),
             SYNTHETIC_CAN_DIGITS.to_vec(),
             None,
+            |_| {},
         );
         assert!(matches!(
             outcome,
@@ -1566,6 +1705,7 @@ mod tests {
             ApduCardTransport::new(exchange),
             SYNTHETIC_CAN_DIGITS.to_vec(),
             None,
+            |_| {},
         );
         assert!(matches!(
             outcome,
@@ -1963,8 +2103,54 @@ mod tests {
             }
         }
 
+        // Same subject and same public key, but issued under a different
+        // root. It can verify the leaf and still needs directory discovery.
+        let cross_signed = make_cert(
+            "DVV Org RSA CA",
+            "Stale Citizen CA",
+            &org_issuer_key,
+            &stale_key,
+            ca_extensions(),
+        );
+        for (candidate, matches) in [
+            (&org_issuer, true),
+            (&cross_signed, false),
+            (&org_root, false),
+        ] {
+            let mut direct = ApduCardTransport::new(OdfCosmoExchange {
+                mf_files: BTreeMap::from([
+                    (*CertSlot::IssuingCaEcc.fid().as_bytes(), candidate.to_der()),
+                    (*CertSlot::RootCa.fid().as_bytes(), org_root.to_der()),
+                ]),
+                pkcs15_files: BTreeMap::new(),
+                in_pkcs15: true,
+                selected: None,
+                commands: Vec::new(),
+            });
+            let path = super::citizen_issuers(&mut direct, &org_leaf).expect("direct read");
+            assert_eq!(path.is_some(), matches);
+            let commands = direct.into_exchange().commands;
+            const SELECTS_PER_FILE: usize = 2;
+            const SHORT_READ_BYTES: usize = 223;
+            let expected: usize = [candidate, &org_root]
+                .iter()
+                .map(|ca| SELECTS_PER_FILE + ca.to_der().len().div_ceil(SHORT_READ_BYTES))
+                .sum();
+            assert_eq!(commands.len(), expected);
+        }
+        let mut gone = transport();
+        assert!(matches!(
+            super::citizen_issuers(&mut gone, &org_leaf),
+            Err(CertificateReadFailure::CardUnavailable)
+        ));
+        assert_eq!(gone.into_exchange().blocks, 1);
+
         let mut mf_files = BTreeMap::new();
-        // Root CA in EF.4334; EF.4336 (IssuingCaEcc) intentionally absent as on Cosmo X RSA.
+        // The directory leads to the full chain despite a cross-signed EF.4336.
+        mf_files.insert(
+            *CertSlot::IssuingCaEcc.fid().as_bytes(),
+            cross_signed.to_der(),
+        );
         mf_files.insert(*CertSlot::RootCa.fid().as_bytes(), org_root.to_der());
         let mut pkcs15_files = BTreeMap::new();
         pkcs15_files.insert(

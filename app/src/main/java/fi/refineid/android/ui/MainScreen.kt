@@ -65,6 +65,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -188,7 +189,24 @@ internal fun MainScreen(
         }
     }
 
-    val showingPassport = travel?.passport != null || travel?.passportPercent != null
+    val usbCardReady = snapshot.readyWithCard
+    val nfcAvailable = nfcSnapshot.availableForTap
+    val preferUsb = snapshot.preferUsb(nfcAvailable)
+    val hidePassive = preferUsb || preparationActive || rappInbox?.currentTapPrompt != null || travel?.view != null
+    val nfcPercent =
+        travel?.identityProgress?.let { meter ->
+            val frame = meter.display.collectAsState().value
+            if (frame?.complete == true) {
+                LaunchedEffect(frame) {
+                    // Render completion for one frame without delaying the reader.
+                    withFrameNanos {}
+                    meter.rendered(frame)
+                }
+            }
+            frame?.takeUnless { it.passive && hidePassive }?.percent
+        }
+    val identityPercent = travel?.passportPercent ?: nfcPercent
+    val showingPassport = travel?.passport != null || identityPercent != null
     val usbCardAwaitsCan =
         snapshot.cardPresence == CardPresence.PRESENT &&
             !CanSessionStore.hasCan &&
@@ -209,9 +227,6 @@ internal fun MainScreen(
         remoteCardModel?.refresh()
     }
 
-    val usbCardReady = snapshot.readyWithCard
-    val nfcAvailable = nfcSnapshot.availableForTap
-    val preferUsb = snapshot.preferUsb(nfcAvailable)
     if (authenticationPreparation != null && preparationState != null) {
         AuthenticationPreparationDialog(
             authenticationPreparation,
@@ -533,6 +548,7 @@ internal fun MainScreen(
                 preferUsb = preferUsb,
                 isActivationRequired = isActivationRequired,
                 cards = cardItems,
+                identityPercent = identityPercent,
                 travel = travel,
                 onForgetIdentity = forgetIdentity,
                 onWrongPin = onAuthenticationRejected ?: performFullIdentityReset,
@@ -856,6 +872,7 @@ private fun HomeScreen(
     preferUsb: Boolean,
     isActivationRequired: Boolean = false,
     cards: List<CardIdentityItem> = emptyList(),
+    identityPercent: Int?,
     travel: TravelController? = null,
     onForgetIdentity: (() -> Unit)?,
     onWrongPin: (() -> Unit)? = null,
@@ -1042,6 +1059,7 @@ private fun HomeScreen(
                 onOpenActivation = onOpenCardManagement,
                 pinCache = pinCache,
                 cards = cards,
+                identityPercent = identityPercent,
                 travel = travel,
                 onRequestUsbCan = onRequestUsbCan,
             )
@@ -1105,6 +1123,7 @@ private fun IdentitySection(
     onOpenActivation: () -> Unit = {},
     pinCache: AuthenticationPinCache? = null,
     cards: List<CardIdentityItem> = emptyList(),
+    identityPercent: Int?,
     travel: TravelController? = null,
     onRequestUsbCan: (() -> Unit)? = null,
 ) {
@@ -1120,16 +1139,15 @@ private fun IdentitySection(
 
     Section(stringResource(R.string.section_identity)) {
         NavigationGroup {
-            val progress = travel?.passportPercent
             val document = travel?.takeIf { it.passport != null }
-            if (progress != null) {
+            if (identityPercent != null) {
                 Column(
                     Modifier.fillMaxWidth().padding(ROW_HORIZONTAL_PADDING, ROW_VERTICAL_PADDING),
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(SECTION_ITEM_SPACING),
                 ) {
                     Text(stringResource(R.string.travel_hold))
-                    DocumentProgress(progress)
+                    DocumentProgress(identityPercent)
                 }
             } else if (document != null) {
                 SingleIdentityRow(

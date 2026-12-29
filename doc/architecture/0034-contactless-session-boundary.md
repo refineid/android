@@ -39,6 +39,70 @@ again. Returning the session drops the observation. A new channel or a
 different owner cannot use it. Each signing operation still performs its
 own preflight and reads the required evidence.
 
+### Initial NFC read and progress
+
+The identity row starts at 0% on an actual tap. PACE has no file size.
+The meter uses the bytes the reader has kept, never the number of
+seconds elapsed or the size of encrypted traffic. A validated result
+completes the meter. Cancellation, replacement and failure clear it.
+
+| Read | Counted bytes | Other work |
+|---|---|---|
+| Personal card with an EF.4331 leaf | One authentication certificate, including its DER header and excluding padding | Activation, issuer discovery and signing eligibility can still run after the transfer. The counter stays below 100% until the open succeeds. |
+| Basic passport | Encoded DG1 and EF.SOD, including each header once | Check the inventory, hashes and MRZ before display. The first read requests neither DG2 nor DG7. |
+| Discovered certificate with an indirect PKCS#15 path | No fixed total is reported by that reader | Show the start and completion without making up intermediate values. |
+
+Core probes the mandatory DG1 and EF.SOD headers before reading the rest
+of EF.SOD. The next DG1 command resumes by short file identifier at the
+first unread byte. This uses the same number of reads as probing DG1
+after EF.SOD. ISO/IEC 7816-4 section 11.2.3 defines this addressing.
+Images keep separate totals and are read only when requested.
+
+### Comparison with iPhone setup
+
+Both platforms can display a saved registration without a tap and read
+the initial authentication certificate in chunks of up to 223 bytes.
+Both reuse the leaf during setup. On a continuous Android NFC session
+the first health check keeps the application selected by issuer
+discovery. Reading the qualified file starts at MF and selects eSign
+itself. Together these skip two redundant application selections when
+both reads run. A new channel, credential operation or later health
+check still establishes its own context.
+
+The [iPhone flow](https://github.com/refineid/apple/blob/main/Documentation/design/nfc-reads.md)
+can use a cached issuer, read a complete chip serial from a 32-byte
+TokenInfo window and defer signing discovery. Android still reads the
+issuer from the card and can read the qualified certificate at setup.
+For a Finnish citizen card on built-in NFC, the browser needs the
+intermediate for TLS presentation. Android tries EF.4336 and EF.4334
+first. Both CAs must be current and Core must link the live leaf through
+the intermediate to the self-signed root. A complete fixed pair takes
+precedence over other possible directory paths. This saves the directory
+scan and grants no trust. An absent, expired, malformed or unrelated CA
+falls back to directory discovery, as does a cross-signed intermediate
+whose root is missing. Transport failure ends the read. USB, organization
+and Estonian cards keep their existing issuer search.
+
+One Android debug trace before these changes recorded 23 exchanges and
+1,312 ms of card I/O for a basic passport read. A separate successful
+ID open took 133 exchanges and 4,760 ms through issuer discovery, then
+22 exchanges and 687 ms before the ready state. These are individual
+observations. The trace cannot identify each protected file or predict
+latency on another card.
+
+[Android #75](https://github.com/refineid/android/issues/75) tracks
+deferred signing, live recognition and independent phone measurements.
+[Apple #138](https://github.com/refineid/apple/issues/138) tracks the
+related iPhone work. The [extended read experiment](https://github.com/refineid/apple/issues/136)
+is separate. Command counts from scripted tests do not establish device
+timings.
+
+For a read-only device check, start a basic read with the USB reader
+disconnected. Check the identity row during a successful tap and lift
+the document during another transfer. Verify that only the successful
+read reaches 100%. Record only the profile, exchange counts and elapsed
+times. Keep document contents, identifiers and credentials off the log.
+
 A card left inside an earlier secure-messaging session refuses the next
 plain command once: ISO 7816-4 terminates secure messaging when a plain
 APDU arrives, and the production card rejects that terminating command

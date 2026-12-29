@@ -18,6 +18,7 @@ import fi.refineid.android.core.TravelFields
 import fi.refineid.android.core.TravelObserver
 import fi.refineid.android.core.TravelResult
 import fi.refineid.android.core.TravelScan
+import fi.refineid.android.nfc.NfcIdentityProgress
 import fi.refineid.android.nfc.NfcReaderController
 import fi.refineid.android.nfc.NfcReaderSnapshot
 import fi.refineid.android.rapp.TravelApproval
@@ -185,6 +186,7 @@ internal class TravelController(
     private var passportAccess: CanSubmission? = null
     var passport by mutableStateOf<TravelDetails?>(null)
         private set
+    val identityProgress = nfc.identityProgress
     var passportPercent by mutableStateOf<Int?>(null)
         private set
     var passportFailed by mutableStateOf(false)
@@ -197,6 +199,8 @@ internal class TravelController(
         usb: Boolean,
     ) {
         clearPassport()
+        identityProgress.prioritize(NfcIdentityProgress.Priority.DOCUMENT, true)
+        if (usb) identityProgress.clear()
         // This foreground copy is never registered and is discarded on leaving the app.
         passportAccess = can.copy()
         lateinit var read: ForegroundDocumentRead
@@ -205,7 +209,8 @@ internal class TravelController(
                 entry = can,
                 current = { activeRead === read },
                 update = { accepted, total ->
-                    main.post { if (activeRead === read) passportProgress(accepted, total) }
+                    // The NFC worker binds its observer to the particular tap that started reading.
+                    if (usb) main.post { if (activeRead === read) passportProgress(accepted, total) }
                 },
                 complete = { result ->
                     activeRead = null
@@ -261,6 +266,7 @@ internal class TravelController(
     fun clearPassport() {
         remoteAccess?.clear()
         val old = activeRead
+        if (old != null) identityProgress.clear()
         activeRead = null
         old?.close()
         if (passport != null && view?.details === passport) closePage()
@@ -271,6 +277,7 @@ internal class TravelController(
         passport = null
         passportFailed = false
         clearPassportProgress()
+        identityProgress.prioritize(NfcIdentityProgress.Priority.DOCUMENT, false)
     }
 
     fun canOpen(card: CardIdentityItem): Boolean = travelView(card, null, reader.snapshot, nfc.snapshot).canRead
@@ -292,6 +299,7 @@ internal class TravelController(
     }
 
     fun readerChanged() {
+        identityProgress.prioritize(NfcIdentityProgress.Priority.USB, reader.snapshot.preferUsb(nfcAvailable = true))
         val removed = reader.snapshot.cardPresence != CardPresence.PRESENT
         val insertion = passportInsertion
         if (insertion != null && (removed || reader.authenticationSessionGeneration != insertion)) {
@@ -415,6 +423,7 @@ internal class TravelController(
     }
 
     fun dismiss() {
+        identityProgress.clear()
         closePage()
         clearPassport()
     }
