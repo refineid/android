@@ -254,7 +254,7 @@ class RefineIdApplication : Application() {
                 rappProxyDispatcher.cardChanged()
             }
             // A route change withdraws first so its status still precedes rejection.
-            rappAuthorizationInbox.travelCan.checkUsb()
+            rappAuthorizationInbox.travelCan.checkAccess()
         }
         nfcReaderController.addStateListener { rappProxyDispatcher.cardChanged() }
         startRappProxyListening()
@@ -299,18 +299,28 @@ class RefineIdApplication : Application() {
         super.onTerminate()
     }
 
-    private fun travelAvailable(identity: AuthenticationCardIdentity? = null): Boolean =
-        travelScannerAvailable(
-            readerController.snapshot,
-            nfcReaderController.snapshot,
-            nfcReaderController.scannerEnabled,
-            identity,
-        )
+    private fun currentTravel(): TravelAvailability {
+        val usb = readerController.snapshot
+        val tap = nfcReaderController.snapshot
+        val enabled = nfcReaderController.scannerEnabled
+        val sameRegistration =
+            tap.registrationGeneration == primedCanStore.registrationGeneration &&
+                tap.travelRevision == primedCanStore.travelRevision
+        if (usb.cardPresence != CardPresence.PRESENT && !sameRegistration) {
+            return TravelAvailability(enabled, null)
+        }
+        return travelAvailability(usb, tap, enabled)
+    }
 
     /** Capture physical continuity before the dispatcher queues any work on the card. */
     private fun captureTravel(source: RappCardRoute): (AuthenticationCardIdentity?) -> Boolean {
         val inserted = if (source is RappCardRoute.Usb) readerController.travelContinuity() else null
-        return { identity -> inserted?.invoke() != false && travelAvailable(identity) }
+        val profile = primedCanStore.travelRevision
+        return { identity ->
+            val sameProfile =
+                identity == null || source is RappCardRoute.Usb || profile == primedCanStore.travelRevision
+            sameProfile && inserted?.invoke() != false && currentTravel().permits(identity)
+        }
     }
 
     private fun createRappProxyDispatcher(
@@ -376,7 +386,7 @@ class RefineIdApplication : Application() {
                 }
             },
             isCardReady = ::isAnyCardReady,
-            travelAvailable = { travelAvailable() },
+            currentTravel = ::currentTravel,
             captureTravel = ::captureTravel,
             beginRemoteTap = nfcReaderController::beginRemoteTap,
             awaitCardReady = {

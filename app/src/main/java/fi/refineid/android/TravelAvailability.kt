@@ -11,29 +11,31 @@ import fi.refineid.android.usb.CardPresence
 import fi.refineid.android.usb.ReaderConnectionStatus
 import fi.refineid.android.usb.UsbReaderSnapshot
 
+/** RAPP section 9.4. The standalone reader and the eligible identity are independent. */
+internal class TravelAvailability(
+    val standalone: Boolean,
+    val card: AuthenticationCardIdentity?,
+) {
+    fun permits(identity: AuthenticationCardIdentity?): Boolean = if (identity == null) standalone else identity == card
+}
+
 /** A USB insertion owns the remote route even when the phone also has an NFC antenna. */
-internal fun travelScannerAvailable(
+internal fun travelAvailability(
     usb: UsbReaderSnapshot,
     tap: NfcReaderSnapshot,
     scannerEnabled: Boolean,
-    identity: AuthenticationCardIdentity? = null,
-): Boolean =
+): TravelAvailability {
     if (usb.cardPresence == CardPresence.PRESENT) {
-        val matches = usb.status == ReaderConnectionStatus.READY && identity == usb.cardDetails?.authenticationIdentity
-        usb.offersTravel && (identity == null || matches)
-    } else {
-        scannerEnabled && tap.offersTravel(identity)
+        val supported = usb.offersTravel
+        val ready = supported && usb.status == ReaderConnectionStatus.READY
+        return TravelAvailability(supported, if (ready) usb.cardDetails?.authenticationIdentity else null)
     }
-
-/** A registered organization card can be selected before the first tap after startup. */
-internal fun NfcReaderSnapshot.offersTravel(
-    identity: AuthenticationCardIdentity?,
-    localPassport: Boolean = false,
-): Boolean {
-    if (organizationRegistered || cardKind == NfcCardKind.ORGANIZATION) return false
-    val known = cardDetails?.authenticationIdentity
-    return if (identity == null) localPassport || known == null || canTravel else canTravel && identity == known
+    return TravelAvailability(scannerEnabled, if (scannerEnabled) tap.travelCard else null)
 }
+
+/** A separate passport tap does not use or replace the registered login card. */
+internal val NfcReaderSnapshot.travelCard: AuthenticationCardIdentity?
+    get() = travelIdentity?.takeIf { cardKind != NfcCardKind.ORGANIZATION && it == cardDetails?.authenticationIdentity }
 
 private val UsbReaderSnapshot.offersTravel: Boolean
     get() =

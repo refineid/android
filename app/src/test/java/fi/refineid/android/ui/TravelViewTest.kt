@@ -40,7 +40,7 @@ class TravelViewTest {
         NfcReaderSnapshot(
             status = NfcReaderStatus.WAITING_FOR_CARD,
             cardDetails = details,
-            canTravel = true,
+            travelIdentity = details.authenticationIdentity,
         )
     private val wired =
         UsbReaderSnapshot(

@@ -13,6 +13,7 @@ import org.junit.Test
 import uniffi.refineid_rapp.RappBindingException
 import uniffi.refineid_rapp.RappCardKeyProfile
 import uniffi.refineid_rapp.RappCardReader
+import uniffi.refineid_rapp.RappCardTravel
 import uniffi.refineid_rapp.RappCloseReason
 import uniffi.refineid_rapp.RappOperationBridge
 import uniffi.refineid_rapp.RappPairRecord
@@ -149,6 +150,7 @@ class RappPeerWithdrawalTest {
                     RappCardReader.ABSENT,
                     RappSigningAvailability.UNAVAILABLE,
                     travel = false,
+                    cardTravel = RappCardTravel.UNAVAILABLE,
                 )
             }.deliverTo(nextRequester)
         assertTrue(status is RappBridgeOutcome.CardStatus)

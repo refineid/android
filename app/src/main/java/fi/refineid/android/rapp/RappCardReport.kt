@@ -3,10 +3,12 @@
 
 package fi.refineid.android.rapp
 
+import fi.refineid.android.TravelAvailability
 import fi.refineid.android.core.AuthenticationCardIdentity
 import fi.refineid.android.usb.ReaderConnectionStatus
 import fi.refineid.android.usb.UsbReaderSnapshot
 import uniffi.refineid_rapp.RappCardReader
+import uniffi.refineid_rapp.RappCardTravel
 import uniffi.refineid_rapp.RappSigningAvailability
 
 /** USB insertion or NFC registration. Lifting a registered NFC card is not a new registration. */
@@ -21,17 +23,28 @@ internal sealed interface RappCardRoute {
     ) : RappCardRoute
 }
 
-/**
- * What `card.status` says on a session (RAPP v26.12.29 section 8.4 item 1):
- * the card this phone holds, and whether a card reader is connected to it.
- * A session is sent one right after `session.ready` and another whenever
- * either part changes.
- */
+/** RAPP sections 8.4 and 9.4. A change to either travel capability requires a new report. */
 internal data class RappCardReport(
     val card: RappOfferedCard,
     val reader: RappCardReader,
     val travel: Boolean = false,
+    val cardTravel: RappCardTravel = RappCardTravel.UNAVAILABLE,
 ) {
+    init {
+        require(card is RappOfferedCard.Present || cardTravel == RappCardTravel.UNAVAILABLE)
+    }
+
+    fun withTravel(available: TravelAvailability): RappCardReport {
+        val bound = available.card != null && available.card == identity
+        return copy(
+            travel = available.standalone,
+            cardTravel = if (bound) RappCardTravel.AVAILABLE else RappCardTravel.UNAVAILABLE,
+        )
+    }
+
+    fun permits(requested: AuthenticationCardIdentity?): Boolean =
+        if (requested == null) travel else cardTravel == RappCardTravel.AVAILABLE && requested == identity
+
     val signing: RappSigningAvailability
         get() = (card as? RappOfferedCard.Present)?.signing ?: RappSigningAvailability.UNAVAILABLE
 
@@ -104,8 +117,14 @@ internal class RappCardLifetime {
         reader?.takeIf { it.status == status } ?: Reader(status).also { reader = it }
 
     /** Called under the session lock, before a suspending status read. */
-    fun observe(route: RappCardRoute): Insertion =
-        current?.takeIf { it.route == route } ?: Insertion(route).also { current = it }
+    fun observe(route: RappCardRoute): Insertion {
+        val previous = current
+        if (previous?.route == route) return previous
+        // Changing the login registration does not replace the built-in scanner.
+        if (previous?.route !is RappCardRoute.Nfc || route !is RappCardRoute.Nfc) scanner = null
+        binding = null
+        return Insertion(route).also { current = it }
+    }
 
     fun changeTo(insertion: Insertion): RappReaderChange? {
         val previous = published ?: return null
@@ -115,14 +134,15 @@ internal class RappCardLifetime {
     }
 
     @Volatile
-    private var scanner = Any()
+    private var scanner: Any? = null
 
     @Volatile
-    private var binding = Any()
+    private var binding: Any? = null
 
     /** A temporary withdrawal can end before a queued operation next checks the reader. */
     fun withdrawTravel() {
-        scanner = Any()
+        scanner = null
+        binding = null
     }
 
     /** A matching interim report belongs to the new insertion even if no frame changed. */
@@ -134,11 +154,21 @@ internal class RappCardLifetime {
         if (current !== insertion) return false
         if (report != update) {
             if (!send() || current !== insertion) return false
-            if (!update.travel) withdrawTravel()
             val previous = report
-            if (previous != null && previous.identity != update.identity) binding = Any()
-            report = update
+            if (previous?.identity != update.identity) binding = null
+            // The signing selection refers to the published offer. A concurrent recheck can
+            // produce an equal offer while only the travel flags change.
+            val sameReader = published === insertion && previous?.reader == update.reader
+            report =
+                if (sameReader && previous.card == update.card) {
+                    update.copy(card = previous.card)
+                } else {
+                    update
+                }
         }
+        // An unavailable capability has no token to capture, including before the first report.
+        scanner = if (update.travel) scanner ?: Any() else null
+        binding = if (update.cardTravel == RappCardTravel.AVAILABLE) binding ?: Any() else null
         published = insertion
         return true
     }
@@ -150,21 +180,34 @@ internal class RappCardLifetime {
         val source: Insertion,
         private val present: (AuthenticationCardIdentity?) -> Boolean,
     ) {
-        private val offered = scanner
-        private val leaf = binding
+        private val offered = scanner?.takeIf { present(null) }
+        private val leaf = binding?.takeIf { report?.identity?.let(present) == true }
 
         fun live(
             route: RappCardRoute,
             identity: AuthenticationCardIdentity?,
-        ): Boolean =
-            present(identity) && travelSource(route, identity) === source &&
-                offered === scanner && (identity == null || leaf === binding)
+        ): Boolean {
+            if (!present(identity)) return false
+            val live = travelSource(route, identity) ?: return false
+            return if (identity == null) {
+                offered != null && offered === scanner
+            } else {
+                leaf != null && leaf === binding && live === source
+            }
+        }
     }
 
     fun captureTravel(
         route: RappCardRoute,
         capture: (RappCardRoute) -> ((AuthenticationCardIdentity?) -> Boolean),
-    ): TravelAdmission? = current?.takeIf { it.route == route }?.let { TravelAdmission(it, capture(route)) }
+    ): TravelAdmission? {
+        val source = current ?: return null
+        if (source.route != route && !source.sameAntenna(route)) return null
+        return TravelAdmission(source, capture(route))
+    }
+
+    private fun Insertion.sameAntenna(other: RappCardRoute): Boolean =
+        route is RappCardRoute.Nfc && other is RappCardRoute.Nfc
 
     /** The requester can only use the offer actually published for this insertion. */
     fun travelSource(
@@ -172,9 +215,9 @@ internal class RappCardLifetime {
         identity: AuthenticationCardIdentity?,
     ): Insertion? {
         val source = current ?: return null
+        if (report?.permits(identity) != true) return null
+        if (identity == null && source.sameAntenna(route)) return source.takeIf { scanner != null }
         if (source.route != route || !reportedOn(source)) return null
-        val offered = report ?: return null
-        if (!offered.travel || (identity != null && identity != offered.identity)) return null
         return source
     }
 

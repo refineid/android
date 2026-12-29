@@ -9,6 +9,7 @@ import uniffi.refineid_rapp.RappBridgeAction
 import uniffi.refineid_rapp.RappBridgeActionKind
 import uniffi.refineid_rapp.RappCardKeyProfile
 import uniffi.refineid_rapp.RappCardReader
+import uniffi.refineid_rapp.RappCardTravel
 import uniffi.refineid_rapp.RappCloseReason
 import uniffi.refineid_rapp.RappOperationDescriptor
 import uniffi.refineid_rapp.RappOperationKind
@@ -127,14 +128,18 @@ internal class RappCertificate private constructor(
 
 /** The card a custodian reports on a session (RAPP v26.12.29 section 8.4 item 1). */
 internal sealed interface RappCardStatus {
-    /** A card can answer now; [fingerprint] names it. */
+    val travel: Boolean
+
     class Present(
         val fingerprint: RappCertificateFingerprint,
         val signing: RappSigningAvailability,
+        override val travel: Boolean,
+        val cardTravel: RappCardTravel,
     ) : RappCardStatus
 
-    /** No card can answer. */
-    data object Absent : RappCardStatus
+    data class Absent(
+        override val travel: Boolean,
+    ) : RappCardStatus
 }
 
 /** The card this custodian can serve now (RAPP v26.12.29 section 8.4 item 1). */
@@ -585,14 +590,18 @@ internal sealed interface RappBridgeOutcome {
 
         private fun cardStatus(action: RappBridgeAction): RappCardStatus {
             val fingerprint = action.certificateFingerprint
+            val travel = checkNotNull(action.travel)
             return if (checkNotNull(action.cardPresent)) {
                 RappCardStatus.Present(
                     checkNotNull(fingerprint?.let(RappCertificateFingerprint::fromWire)),
                     checkNotNull(action.signing),
+                    travel,
+                    checkNotNull(action.cardTravel),
                 )
             } else {
                 check(fingerprint == null && action.signing == RappSigningAvailability.UNAVAILABLE)
-                RappCardStatus.Absent
+                check(action.cardTravel == null)
+                RappCardStatus.Absent(travel)
             }
         }
     }

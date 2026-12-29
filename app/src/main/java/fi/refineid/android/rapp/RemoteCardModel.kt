@@ -623,7 +623,7 @@ internal class RemoteCardModel(
                 }
             }
 
-            RappCardStatus.Absent -> {
+            is RappCardStatus.Absent -> {
                 lastStatusFingerprint = null
                 // A report of absence is not a different card; the offer
                 // stands through the grace, then is withdrawn.

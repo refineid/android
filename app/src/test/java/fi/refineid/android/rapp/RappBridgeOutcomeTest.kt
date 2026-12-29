@@ -5,7 +5,6 @@ package fi.refineid.android.rapp
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
-import org.junit.Assert.assertSame
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -14,6 +13,7 @@ import uniffi.refineid_rapp.RappBridgeAction
 import uniffi.refineid_rapp.RappBridgeActionKind
 import uniffi.refineid_rapp.RappCardKeyProfile
 import uniffi.refineid_rapp.RappCardReader
+import uniffi.refineid_rapp.RappCardTravel
 import uniffi.refineid_rapp.RappCloseReason
 import uniffi.refineid_rapp.RappOperationDescriptor
 import uniffi.refineid_rapp.RappOperationKind
@@ -60,7 +60,8 @@ class RappBridgeOutcomeTest {
         sessionEnd: RappRequesterSessionEnd? = null,
     ) = RappBridgeAction(
         followUpFrame = null,
-        travel = null,
+        travel = cardPresent?.let { false },
+        cardTravel = if (cardPresent == true) RappCardTravel.UNAVAILABLE else null,
         accepted = null,
         total = null,
         moreTravelFrames = false,
@@ -275,7 +276,7 @@ class RappBridgeOutcomeTest {
             RappBridgeOutcome.from(
                 action(RappBridgeActionKind.CARD_STATUS, cardPresent = false, cardReader = RappCardReader.ABSENT),
             )
-        assertSame(RappCardStatus.Absent, (absent as RappBridgeOutcome.CardStatus).status)
+        assertEquals(RappCardStatus.Absent(travel = false), (absent as RappBridgeOutcome.CardStatus).status)
         assertEquals(RappCardReader.ABSENT, absent.reader)
 
         assertThrows(IllegalStateException::class.java) {
@@ -302,6 +303,26 @@ class RappBridgeOutcomeTest {
                     cardReader = RappCardReader.ABSENT,
                 ),
             )
+        }
+    }
+
+    @Test
+    fun travelIsMandatoryAndTheBridgeExposesCardTravelOnlyOnPresentCards() {
+        val present =
+            action(
+                RappBridgeActionKind.CARD_STATUS,
+                cardPresent = true,
+                certificateFingerprint = digest(FINGERPRINT_ALGORITHM),
+                cardReader = RappCardReader.ATTACHED,
+            )
+        val absent = action(RappBridgeActionKind.CARD_STATUS, cardPresent = false, cardReader = RappCardReader.ABSENT)
+        for (invalid in listOf(
+            present.copy(travel = null),
+            present.copy(cardTravel = null),
+            absent.copy(travel = null),
+            absent.copy(cardTravel = RappCardTravel.AVAILABLE),
+        )) {
+            assertThrows(IllegalStateException::class.java) { RappBridgeOutcome.from(invalid) }
         }
     }
 

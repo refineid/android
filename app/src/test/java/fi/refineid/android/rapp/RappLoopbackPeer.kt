@@ -4,6 +4,7 @@
 package fi.refineid.android.rapp
 
 import uniffi.refineid_rapp.RappCardReader
+import uniffi.refineid_rapp.RappCardTravel
 import uniffi.refineid_rapp.RappCloseReason
 import uniffi.refineid_rapp.RappOperationBridge
 import uniffi.refineid_rapp.RappPairRecord
@@ -94,6 +95,7 @@ internal class RappLoopbackPeer(
                     RappCardReader.ABSENT,
                     RappSigningAvailability.AVAILABLE,
                     travel = false,
+                    cardTravel = RappCardTravel.UNAVAILABLE,
                 ),
             ) as RappBridgeOutcome.Send
         writeFrame(reported.frame)

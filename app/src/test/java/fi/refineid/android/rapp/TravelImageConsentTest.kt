@@ -15,6 +15,8 @@ import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import uniffi.refineid_rapp.RappCardReader
+import uniffi.refineid_rapp.RappCardTravel
+import uniffi.refineid_rapp.RappSigningAvailability
 
 class TravelImageConsentTest {
     private val session = TravelCanSession()
@@ -138,14 +140,54 @@ class TravelImageConsentTest {
             details().delivered()
             deliverImage(PORTRAIT, FACE_TOTAL)
             inserted = false
-            session.checkUsb()
+            session.checkAccess()
             inserted = true
             assertFalse(request(PORTRAIT).images?.covered == true)
 
             details(leaf).delivered()
             deliverImage(PORTRAIT, FACE_TOTAL, identity = leaf)
-            session.checkUsb(RappCardReport(RappOfferedCard.Absent, RappCardReader.ATTACHED, travel = true))
+            session.checkAccess(RappCardReport(RappOfferedCard.Absent, RappCardReader.ATTACHED, travel = true))
             assertFalse(request(PORTRAIT, identity = leaf).images?.covered == true)
+        }
+
+    @Test
+    fun onlyWithdrawalOfTheApprovedCapabilityRetiresItsImages() =
+        runBlocking {
+            val card = RappOfferedCard.Present(RappTestCertificate.certificate(), RappSigningAvailability.UNAVAILABLE)
+            val bound = RappCardReport(card, RappCardReader.ATTACHED, cardTravel = RappCardTravel.AVAILABLE)
+            val standalone = RappCardReport(card, RappCardReader.ATTACHED, travel = true)
+            val identity = checkNotNull(bound.identity)
+            for ((live, withdrawn) in listOf(bound to standalone, standalone to bound)) {
+                val selection = if (live.travel) null else identity
+                details(selection).delivered()
+                deliverImage(PORTRAIT, FACE_TOTAL, identity = selection)
+                session.checkAccess(live)
+                deliverImage(PORTRAIT, FACE_TOTAL, hit = true, identity = selection)
+                session.checkAccess(withdrawn)
+                session.checkAccess(live)
+                assertFalse(request(PORTRAIT, identity = selection).images?.covered == true)
+            }
+        }
+
+    @Test
+    fun lossOfCardTravelAbortsDeliveryEvenWhenStandaloneRemainsAvailable() =
+        runBlocking {
+            val card = RappOfferedCard.Present(RappTestCertificate.certificate(), RappSigningAvailability.UNAVAILABLE)
+            val standalone = RappCardReport(card, RappCardReader.ATTACHED, travel = true)
+            val identity = checkNotNull(standalone.identity)
+            details(identity).delivered()
+            deliverImage(PORTRAIT, FACE_TOTAL, identity = identity)
+            val image = request(PORTRAIT, identity = identity)
+            assertTrue(image.approve())
+            assertTrue(image.reuseImage {})
+            val delivery = image.prepareDelivery()
+            var aborted = false
+            delivery.onAbort { aborted = true }
+            session.checkAccess(standalone)
+            assertTrue(aborted)
+            assertFalse(image.active)
+            assertFalse(delivery.await())
+            assertFalse(request(PORTRAIT, identity = identity).images?.covered == true)
         }
 
     @Test
@@ -161,7 +203,7 @@ class TravelImageConsentTest {
             delivery.onAbort { aborted = true }
             assertFalse(aborted)
             inserted = false
-            session.checkUsb()
+            session.checkAccess()
             assertTrue(aborted)
             assertFalse(image.active)
             assertFalse(delivery.await())

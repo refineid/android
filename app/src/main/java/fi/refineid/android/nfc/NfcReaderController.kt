@@ -114,8 +114,8 @@ internal class NfcReaderController(
             holderName = rememberedHolderName,
             cardDetails = rememberedDetails,
             registrationGeneration = primedCanStore.registrationGeneration,
-            organizationRegistered = primedCanStore.isOrganizationPrimed(),
-            canTravel = primedCanStore.hasAccessNumber() && rememberedDetails?.finnishCertificate == true,
+            travelRevision = primedCanStore.travelRevision,
+            travelIdentity = primedCanStore.travelIdentity,
         )
 
     @Volatile
@@ -1337,7 +1337,9 @@ internal class NfcReaderController(
                 session.probeCredentialHealth(readPinLengths = false),
                 session::readSetupCertificate,
             )
-        if (primedCardStored) primedCanStore.writeAuthCertificateDer(certDer, signing)
+        if (primedCardStored) {
+            primedCanStore.writeAuthCertificateDer(certDer, signing, opened.preflight.referenceScheme)
+        }
         val pin2ChangeRequired = signing.availability == RappSigningAvailability.PIN2_CHANGE_REQUIRED
         feedback.onCardSuccess()
         beforePublication()
@@ -1873,8 +1875,8 @@ internal class NfcReaderController(
                 holderName = holder,
                 cardDetails = details,
                 registrationGeneration = primedCanStore.registrationGeneration,
-                organizationRegistered = primedCanStore.isOrganizationPrimed(),
-                canTravel = primedCanStore.hasAccessNumber() && rememberedDetails?.finnishCertificate == true,
+                travelRevision = primedCanStore.travelRevision,
+                travelIdentity = primedCanStore.travelIdentity,
                 cardKind = kind,
                 pin1AttemptsLeft = organizationPin1Attempts,
                 pin1Answer = organizationPin1Answer,

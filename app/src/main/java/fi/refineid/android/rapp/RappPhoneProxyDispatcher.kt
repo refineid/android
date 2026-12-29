@@ -7,6 +7,7 @@ package fi.refineid.android.rapp
 
 import android.content.Context
 import fi.refineid.android.R
+import fi.refineid.android.TravelAvailability
 import fi.refineid.android.core.AuthenticationCardIdentity
 import fi.refineid.android.core.AuthenticationCardReads
 import fi.refineid.android.core.AuthenticationCardService
@@ -103,7 +104,7 @@ internal class RappPhoneProxyDispatcher(
     private val authCardService: () -> AuthenticationCardService?,
     private val qualifiedCardService: () -> QualifiedCardService?,
     private val isCardReady: () -> Boolean = { false },
-    private val travelAvailable: () -> Boolean,
+    private val currentTravel: () -> TravelAvailability,
     private val captureTravel: (RappCardRoute) -> ((AuthenticationCardIdentity?) -> Boolean),
     private val awaitCardReady: suspend () -> Boolean = { false },
     private val beginRemoteTap: () -> (() -> Unit)?,
@@ -452,10 +453,16 @@ internal class RappPhoneProxyDispatcher(
             val insertion = routes.observe(cardRoute())
             val previousReader = routes.reader
             val reader = routes.observeReader(cardReader())
-            if (previous !== insertion || previousReader !== reader || !travelAvailable()) {
-                routes.withdrawTravel()
-                inbox.travelCan.clear()
-                activeTravel?.withdraw()
+            val changed = previous !== insertion || previousReader !== reader
+            if (changed || (!routes.reportedOn(insertion) && !currentTravel().standalone)) {
+                val sameScanner =
+                    previousReader === reader && previous?.route is RappCardRoute.Nfc &&
+                        insertion.route is RappCardRoute.Nfc && currentTravel().standalone
+                if (!sameScanner) routes.withdrawTravel()
+                if (!sameScanner || !inbox.travelCan.keepStandaloneScan()) {
+                    inbox.travelCan.clear()
+                    activeTravel?.withdraw()
+                }
             }
             if (previous !== insertion) {
                 pin1Custody.revokeRemote()
@@ -463,6 +470,12 @@ internal class RappPhoneProxyDispatcher(
                 restriction = null
             }
             val bridge = operationBridge ?: return
+            // Publish a brief withdrawal before a suspending signing check can miss it.
+            val report = routes.report
+            if (!changed && report != null && routes.reportedOn(insertion) && !publish(bridge, insertion, report)) {
+                if (bridge === operationBridge) dropConnection(RappSessionFailureLog.TRANSPORT_CLOSED)
+                return
+            }
             scope.launch(cardStatusLane) {
                 statusUpdates.withLock { reportCard(bridge, insertion, reader) }
             }
@@ -487,7 +500,7 @@ internal class RappPhoneProxyDispatcher(
             synchronized(sessionLock) {
                 if (!current() || insertion.route != cardRoute()) return
                 if (interim != null &&
-                    !publish(bridge, insertion, RappCardReport(interim, reader.status, travelAvailable()))
+                    !publish(bridge, insertion, RappCardReport(interim, reader.status))
                 ) {
                     return
                 }
@@ -509,9 +522,7 @@ internal class RappPhoneProxyDispatcher(
                 } else {
                     card
                 }
-            val report = RappCardReport(actual, reader.status, travelAvailable())
-            val travel = activeTravel
-            if (travel?.identity != null && travel.identity != report.identity) travel.withdraw()
+            val report = RappCardReport(actual, reader.status)
             if (publish(bridge, insertion, report)) {
                 cardReported?.complete(Unit)
                 activeTravel?.reported()
@@ -524,9 +535,11 @@ internal class RappPhoneProxyDispatcher(
     private fun publish(
         bridge: RappOperationBridge,
         insertion: RappCardLifetime.Insertion,
-        report: RappCardReport,
-    ): Boolean =
-        routes.publish(insertion, report) {
+        base: RappCardReport,
+    ): Boolean {
+        val report = base.withTravel(currentTravel())
+        return routes.publish(insertion, report) {
+            activeTravel?.takeUnless { report.permits(it.identity) }?.withdraw()
             val sent =
                 act(
                     bridge,
@@ -536,13 +549,15 @@ internal class RappPhoneProxyDispatcher(
                         report.reader,
                         report.signing,
                         travel = report.travel,
+                        cardTravel = report.cardTravel,
                     )
                 }
             val sentHere = sent != null && operationBridge === bridge
-            if (sentHere) inbox.travelCan.checkUsb(report)
+            if (sentHere) inbox.travelCan.checkAccess(report)
             if (sentHere && routes.report?.card != report.card) selectedLeaf = null
             sentHere
         }
+    }
 
     private fun currentOffer(): RappOfferedCard.Present? =
         synchronized(sessionLock) {
@@ -1560,6 +1575,7 @@ internal class RappPhoneProxyDispatcher(
         fun live() =
             operation.isActive && bridge === operationBridge && !keyguard.isLocked &&
                 prompt.liveIn(inbox.isForeground) &&
+                (!prompt.requiresRegistration || source.route == cardRoute()) &&
                 sameSource() && RappClock.monotonicMs() < deadline
 
         // Check before sealing. A status already queued must stay ahead of the terminal
@@ -2731,7 +2747,7 @@ internal class RappPhoneProxyDispatcher(
             }
             val bridge = operationBridge ?: return
             val card = RappOfferedCard.Present(expected.offer.certificate, limited.availability)
-            publish(bridge, expected.insertion, RappCardReport(card, cardReader(), travelAvailable()))
+            publish(bridge, expected.insertion, RappCardReport(card, cardReader()))
         }
     }
 

@@ -26,7 +26,7 @@ class TravelScannerTest {
     private val details = PersonCardDetails("Test", "Test", authenticationIdentity = identity)
     private val empty = UsbReaderSnapshot()
     private val scanner = NfcReaderSnapshot(status = NfcReaderStatus.WAITING_FOR_CARD)
-    private val phone = scanner.copy(cardDetails = details, isPrimed = true, canTravel = true)
+    private val phone = scanner.copy(cardDetails = details, isPrimed = true, travelIdentity = identity)
     private val wired = UsbReaderSnapshot(ReaderConnectionStatus.READY, CardPresence.PRESENT, cardDetails = details)
 
     private fun request(
@@ -48,7 +48,7 @@ class TravelScannerTest {
         usb: UsbReaderSnapshot,
         nfc: NfcReaderSnapshot,
     ) {
-        assertFalse(travelScannerAvailable(usb, nfc, scannerEnabled = true))
+        assertFalse(travelAvailability(usb, nfc, scannerEnabled = true).standalone)
         for (binding in listOf(identity, null)) {
             val view = travelView(null, request(binding), usb, nfc)
             assertFalse(view.canRead)
@@ -62,8 +62,8 @@ class TravelScannerTest {
         unavailable(activation, phone)
         unavailable(activation.copy(accessKnown = true), phone)
         val opened = activation.copy(awaitingActivationWithCan = true)
-        assertTrue(travelScannerAvailable(opened, phone, true))
-        assertFalse(travelScannerAvailable(opened, phone, true, identity))
+        assertTrue(travelAvailability(opened, phone, true).standalone)
+        assertFalse(travelAvailability(opened, phone, true).permits(identity))
         unavailable(opened.copy(referenceScheme = NativePinReferenceScheme.ORGANIZATIONAL), phone)
     }
 
@@ -78,15 +78,26 @@ class TravelScannerTest {
     }
 
     @Test
+    fun onlyAnIndependentRemoteScanKeepsItsViewAcrossRegistrationChanges() {
+        val standalone = request(null)
+        val view = travelView(null, standalone, empty, phone)
+        val replaced = phone.copy(registrationGeneration = phone.registrationGeneration + 1)
+        assertTrue(view.stillAvailable(empty, replaced))
+        assertFalse(travelView(null, request(identity), empty, phone).stillAvailable(empty, replaced))
+        standalone.bindToRegistration()
+        assertFalse(view.stillAvailable(empty, replaced))
+    }
+
+    @Test
     fun independentPassportScanDoesNotDependOnTravelSupportOfARememberedPersonalCard() {
-        val unsupported = phone.copy(canTravel = false)
-        unavailable(empty, unsupported)
+        val unsupported = phone.copy(travelIdentity = null)
+        assertTrue(travelView(null, request(null), empty, unsupported).canRead)
         val view = travelView(null, null, empty, unsupported)
         assertTrue(view.canRead)
         assertTrue(view.needsEntry)
-        assertFalse(travelScannerAvailable(empty, unsupported, true, identity))
+        assertFalse(travelAvailability(empty, unsupported, true).permits(identity))
         assertFalse(travelView(null, request(identity), empty, unsupported).canRead)
-        assertFalse(view.stillAvailable(empty, unsupported.copy(organizationRegistered = true)))
+        assertTrue(view.stillAvailable(empty, unsupported.copy(cardKind = NfcCardKind.ORGANIZATION)))
         assertFalse(view.stillAvailable(wired.copy(referenceScheme = NativePinReferenceScheme.CITIZEN), unsupported))
     }
 
@@ -126,16 +137,16 @@ class TravelScannerTest {
         assertFalse(bound.stillAvailable(citizen.copy(cardDetails = null), phone))
         val registered = travelView(null, request(identity), empty, phone)
         assertTrue(registered.stillAvailable(empty, phone))
-        assertFalse(registered.stillAvailable(empty, phone.copy(canTravel = false)))
+        assertFalse(registered.stillAvailable(empty, phone.copy(travelIdentity = null)))
     }
 
     @Test
     fun remoteFingerprintMustMatchTheSelectedReader() {
         val citizen = wired.copy(referenceScheme = NativePinReferenceScheme.CITIZEN)
         val other = checkNotNull(AuthenticationCardIdentity.of("another".encodeToByteArray()))
-        assertTrue(travelScannerAvailable(citizen, phone, true, identity))
-        assertFalse(travelScannerAvailable(citizen, phone, true, other))
-        assertFalse(travelScannerAvailable(empty, phone, true, other))
+        assertTrue(travelAvailability(citizen, phone, true).permits(identity))
+        assertFalse(travelAvailability(citizen, phone, true).permits(other))
+        assertFalse(travelAvailability(empty, phone, true).permits(other))
         val conflicting = citizen.copy(cardDetails = details.copy(authenticationIdentity = other))
         assertFalse(travelView(null, request(identity), conflicting, phone).canRead)
     }
@@ -150,25 +161,45 @@ class TravelScannerTest {
     }
 
     @Test
-    fun organizationOnTheAntennaOrRegisteredBeforeTheFirstTapRefusesBothRequestForms() {
-        unavailable(empty, scanner.copy(cardKind = NfcCardKind.ORGANIZATION))
-        unavailable(empty, phone.copy(organizationRegistered = true))
-        unavailable(empty, phone.copy(cardKind = NfcCardKind.ORGANIZATION))
+    fun aRegisteredOrRecognizedOrganizationDoesNotPreventASeparatePassportTap() {
+        val employee = phone.copy(travelIdentity = null)
+        val recognized = scanner.copy(cardKind = NfcCardKind.ORGANIZATION)
+        for (tap in listOf(employee, recognized, phone.copy(cardKind = NfcCardKind.ORGANIZATION))) {
+            val available = travelAvailability(empty, tap, scannerEnabled = true)
+            assertTrue(available.standalone)
+            assertNull(available.card)
+            val standalone = travelView(null, request(null), empty, tap)
+            assertTrue(standalone.canRead)
+            assertTrue(standalone.needsEntry)
+            assertNull(standalone.identity)
+            assertFalse(travelView(null, request(identity), empty, tap).canRead)
+        }
+    }
+
+    @Test
+    fun boundNfcRequiresTheCurrentProfileAndTheExactRegisteredLeaf() {
+        val other = checkNotNull(AuthenticationCardIdentity.of("another".encodeToByteArray()))
+        for (tap in listOf(phone.copy(travelIdentity = other), phone.copy(cardDetails = null))) {
+            assertNull(travelAvailability(empty, tap, scannerEnabled = true).card)
+        }
+        assertNull(travelAvailability(empty, phone, scannerEnabled = false).card)
+        assertTrue(travelAvailability(empty, phone, scannerEnabled = true).permits(identity))
     }
 
     @Test
     fun citizenAndStandaloneDocumentsKeepTheSelectedReaderRegardlessOfAnotherRegistration() {
-        val employee = scanner.copy(organizationRegistered = true)
+        val employee = phone.copy(travelIdentity = null)
         val citizen = wired.copy(referenceScheme = NativePinReferenceScheme.CITIZEN)
         val factory = citizen.copy(status = ReaderConnectionStatus.ACTIVATION_REQUIRED, cardDetails = null)
         val passport = UsbReaderSnapshot(ReaderConnectionStatus.ACCESS_NUMBER_REQUIRED, CardPresence.PRESENT)
         for (selected in listOf(citizen, factory, passport)) {
-            assertTrue(travelScannerAvailable(selected, employee, scannerEnabled = false))
+            assertTrue(travelAvailability(selected, employee, scannerEnabled = false).standalone)
             assertTrue(travelView(null, null, selected, employee).canRead)
         }
-        assertTrue(travelScannerAvailable(empty, scanner.copy(status = NfcReaderStatus.ACTIVATION_REQUIRED), true))
-        assertTrue(travelScannerAvailable(empty, scanner, true))
-        assertTrue(travelScannerAvailable(empty, phone, true))
-        assertFalse(travelScannerAvailable(empty, scanner, false))
+        val activating = scanner.copy(status = NfcReaderStatus.ACTIVATION_REQUIRED)
+        assertTrue(travelAvailability(empty, activating, true).standalone)
+        assertTrue(travelAvailability(empty, scanner, true).standalone)
+        assertTrue(travelAvailability(empty, phone, true).standalone)
+        assertFalse(travelAvailability(empty, scanner, false).standalone)
     }
 }

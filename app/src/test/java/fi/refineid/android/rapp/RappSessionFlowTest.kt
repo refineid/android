@@ -12,12 +12,15 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
 import org.junit.Before
 import org.junit.Test
+import uniffi.refineid_rapp.RappBindingException
 import uniffi.refineid_rapp.RappCardKeyProfile
 import uniffi.refineid_rapp.RappCardReader
+import uniffi.refineid_rapp.RappCardTravel
 import uniffi.refineid_rapp.RappCloseReason
 import uniffi.refineid_rapp.RappOperationBridge
 import uniffi.refineid_rapp.RappPairRecord
@@ -162,10 +165,9 @@ class RappSessionFlowTest {
         val nameOnly: UShort = 4u
 
         fun report(available: Boolean) =
-            send {
-                custodian.reportCardStatus(null, RappCardReader.ABSENT, RappSigningAvailability.UNAVAILABLE, available)
-            }
-        report(true).deliverTo(requester)
+            report(custodian, RappCardReport(RappOfferedCard.Absent, RappCardReader.ABSENT, travel = available))
+        val initial = report(true).deliverTo(requester) as RappBridgeOutcome.CardStatus
+        assertEquals(RappCardStatus.Absent(travel = true), initial.status)
         send { requester.beginReadTravelDocument(id, nameOnly, null, NOW, LIFETIME_MS) }.deliverTo(custodian)
         assertTrue(send { custodian.prerequisitesComplete(id, NOW) } is RappBridgeOutcome.AwaitApproval)
         val withdrawal = report(false) as RappBridgeOutcome.Send
@@ -180,15 +182,61 @@ class RappSessionFlowTest {
     }
 
     @Test
+    fun aBoundTravelReadSurvivesOnlyUnrelatedScannerChanges() {
+        val (requester, custodian) = establish()
+        val operation = RappOperationId.random(random)
+        val id = operation.toWire()
+        val der = "synthetic authentication leaf".encodeToByteArray()
+        val fingerprint = MessageDigest.getInstance("SHA-256").digest(der)
+        val nameOnly: UShort = 4u
+
+        fun status(
+            standalone: Boolean,
+            bound: RappCardTravel,
+        ) = send {
+            custodian.reportCardStatus(
+                der,
+                RappCardReader.ATTACHED,
+                RappSigningAvailability.UNAVAILABLE,
+                standalone,
+                bound,
+            )
+        }
+
+        fun start(binding: ByteArray?) =
+            send { requester.beginReadTravelDocument(id, nameOnly, binding, NOW, LIFETIME_MS) }
+        val scan = status(true, RappCardTravel.UNAVAILABLE).deliverTo(requester) as RappBridgeOutcome.CardStatus
+        assertTrue(scan.status.travel)
+        assertEquals(RappCardTravel.UNAVAILABLE, (scan.status as RappCardStatus.Present).cardTravel)
+        assertThrows(RappBindingException::class.java) { start(fingerprint) }
+        val bound = status(false, RappCardTravel.AVAILABLE).deliverTo(requester) as RappBridgeOutcome.CardStatus
+        assertFalse(bound.status.travel)
+        assertEquals(RappCardTravel.AVAILABLE, (bound.status as RappCardStatus.Present).cardTravel)
+        assertThrows(RappBindingException::class.java) { start(null) }
+        assertTrue(start(fingerprint).deliverTo(custodian) is RappBridgeOutcome.Admitted)
+        assertTrue(send { custodian.prerequisitesComplete(id, NOW) } is RappBridgeOutcome.AwaitApproval)
+        for (standalone in listOf(true, false)) {
+            val update = status(standalone, RappCardTravel.AVAILABLE) as RappBridgeOutcome.Send
+            assertNull(update.interrupted)
+            assertTrue(update.deliverTo(requester) is RappBridgeOutcome.CardStatus)
+        }
+        val withdrawal = status(true, RappCardTravel.UNAVAILABLE) as RappBridgeOutcome.Send
+        assertEquals(operation, withdrawal.interrupted?.operationId)
+        val responses = mutableListOf<RappBridgeOutcome>()
+        withdrawal.transmit { responses.add(RappBridgeOutcome.from(requester.receiveFrame(it, NOW))) }
+        assertTrue((responses.first() as RappBridgeOutcome.CardStatus).status.travel)
+        assertEquals(operation, (responses.last() as RappBridgeOutcome.Terminal).operationId)
+    }
+
+    @Test
     fun standaloneTravelReadRequiresApprovalAndPublishesOnlyRequestedName() {
         val (requester, custodian) = establish()
         val id = RappOperationId.random(random).toWire()
         val name = "SYNTHETIC"
         val nameOnly: UShort = 4u
         val fileSize = 700UL
-        send {
-            custodian.reportCardStatus(null, RappCardReader.ABSENT, RappSigningAvailability.UNAVAILABLE, travel = true)
-        }.deliverTo(requester)
+        val scanner = RappCardReport(RappOfferedCard.Absent, RappCardReader.ABSENT, travel = true)
+        report(custodian, scanner).deliverTo(requester)
         val admitted =
             send {
                 requester.beginReadTravelDocument(id, nameOnly, null, NOW, LIFETIME_MS)
@@ -247,6 +295,7 @@ class RappSessionFlowTest {
                     RappCardReader.ABSENT,
                     RappSigningAvailability.AVAILABLE,
                     travel = false,
+                    cardTravel = RappCardTravel.UNAVAILABLE,
                 )
             }.deliverTo(requester)
         val status = (present as RappBridgeOutcome.CardStatus).status as RappCardStatus.Present
@@ -259,6 +308,7 @@ class RappSessionFlowTest {
                     RappCardReader.ABSENT,
                     RappSigningAvailability.ON_DEMAND,
                     travel = false,
+                    cardTravel = RappCardTravel.UNAVAILABLE,
                 )
             }.deliverTo(requester)
         val pending = (deferred as RappBridgeOutcome.CardStatus).status as RappCardStatus.Present
@@ -271,6 +321,7 @@ class RappSessionFlowTest {
                     RappCardReader.ABSENT,
                     RappSigningAvailability.PIN2_CHANGE_REQUIRED,
                     travel = false,
+                    cardTravel = RappCardTravel.UNAVAILABLE,
                 )
             }.deliverTo(requester)
         val changed = (restricted as RappBridgeOutcome.CardStatus).status as RappCardStatus.Present
@@ -284,9 +335,10 @@ class RappSessionFlowTest {
                     RappCardReader.ABSENT,
                     RappSigningAvailability.UNAVAILABLE,
                     travel = false,
+                    cardTravel = RappCardTravel.UNAVAILABLE,
                 )
             }.deliverTo(requester)
-        assertSame(RappCardStatus.Absent, (absent as RappBridgeOutcome.CardStatus).status)
+        assertEquals(RappCardStatus.Absent(travel = false), (absent as RappBridgeOutcome.CardStatus).status)
     }
 
     @Test
@@ -340,7 +392,7 @@ class RappSessionFlowTest {
             assertEquals(RappCardReader.ATTACHED, before.reader)
 
             val after = report(custodian, detached).deliverTo(requester) as RappBridgeOutcome.CardStatus
-            assertSame(RappCardStatus.Absent, after.status)
+            assertEquals(RappCardStatus.Absent(travel = false), after.status)
             assertEquals(RappCardReader.ABSENT, after.reader)
         }
     }
@@ -368,7 +420,13 @@ class RappSessionFlowTest {
         report: RappCardReport,
     ): RappBridgeOutcome =
         send {
-            custodian.reportCardStatus(report.certificateWire(), report.reader, report.signing, travel = false)
+            custodian.reportCardStatus(
+                report.certificateWire(),
+                report.reader,
+                report.signing,
+                report.travel,
+                report.cardTravel,
+            )
         }
 
     @Test
