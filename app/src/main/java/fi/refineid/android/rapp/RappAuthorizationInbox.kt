@@ -87,6 +87,8 @@ internal class RappAuthorizationInbox(
     var isForeground by mutableStateOf(false)
         private set
 
+    val travelCan = TravelCanSession()
+
     var travel by mutableStateOf<TravelApproval?>(null)
         private set
 
@@ -124,6 +126,10 @@ internal class RappAuthorizationInbox(
 
     fun updateForeground(foreground: Boolean) {
         isForeground = foreground
+        if (!foreground) {
+            travelCan.background()
+            if (travel != null) cancelTravel()
+        }
         if (foreground && currentUnlockWait == null) {
             notificationManager.dismissNotification()
         } else {

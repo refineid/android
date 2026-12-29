@@ -268,6 +268,7 @@ internal class RappPhoneProxyDispatcher(
     }
 
     private fun dismissInbox() {
+        inbox.travelCan.clear()
         scope.launch(Dispatchers.Main) { inbox.dismissAll() }
     }
 
@@ -444,14 +445,17 @@ internal class RappPhoneProxyDispatcher(
             if (isClosed) return
             val previous = routes.current
             val insertion = routes.observe(cardRoute())
-            if (previous !== insertion) {
+            val previousReader = routes.reader
+            val reader = routes.observeReader(cardReader())
+            if (previous !== insertion || previousReader !== reader || !travelAvailable()) {
+                inbox.travelCan.clear()
                 activeTravel?.withdraw()
+            }
+            if (previous !== insertion) {
                 selectedLeaf = null
                 restriction = null
             }
             val bridge = operationBridge ?: return
-            if (!travelAvailable()) activeTravel?.withdraw()
-            val reader = cardReader()
             scope.launch(cardStatusLane) {
                 statusUpdates.withLock { reportCard(bridge, insertion, reader) }
             }
@@ -461,11 +465,12 @@ internal class RappPhoneProxyDispatcher(
     private suspend fun reportCard(
         bridge: RappOperationBridge,
         insertion: RappCardLifetime.Insertion,
-        reader: RappCardReader,
+        reader: RappCardLifetime.Reader,
     ) {
+        fun current() = bridge === operationBridge && routes.current === insertion && routes.reader === reader
         val change =
             synchronized(sessionLock) {
-                if (bridge !== operationBridge || routes.current !== insertion) return
+                if (!current()) return
                 routes.changeTo(insertion)
             }
         // Confirm the identity outside the lock. A new route cannot sign
@@ -473,9 +478,9 @@ internal class RappPhoneProxyDispatcher(
         val interim = change?.beforeSigningCheck { currentCard() }
         val before =
             synchronized(sessionLock) {
-                if (bridge !== operationBridge || routes.current !== insertion || insertion.route != cardRoute()) return
+                if (!current() || insertion.route != cardRoute()) return
                 if (interim != null &&
-                    !publish(bridge, insertion, RappCardReport(interim, reader, travelAvailable()))
+                    !publish(bridge, insertion, RappCardReport(interim, reader.status, travelAvailable()))
                 ) {
                     return
                 }
@@ -483,7 +488,7 @@ internal class RappPhoneProxyDispatcher(
             }
         val card = currentCard(includeSigning = true)
         synchronized(sessionLock) {
-            if (bridge !== operationBridge || routes.current !== insertion || insertion.route != cardRoute()) return
+            if (!current() || insertion.route != cardRoute()) return
             // Only a new positive read started after a restriction can clear it.
             if (before != null && before === restriction && card is RappOfferedCard.Present &&
                 card.qualified?.let(card::admits) == true
@@ -497,7 +502,7 @@ internal class RappPhoneProxyDispatcher(
                 } else {
                     card
                 }
-            val report = RappCardReport(actual, reader, travelAvailable())
+            val report = RappCardReport(actual, reader.status, travelAvailable())
             if (publish(bridge, insertion, report)) {
                 cardReported?.complete(Unit)
                 activeTravel?.reported()
@@ -1274,6 +1279,7 @@ internal class RappPhoneProxyDispatcher(
     /** The engine already sealed the terminal. Withdraw only that operation's prompt and worker. */
     private fun interruptReportedOperation(id: RappOperationId) {
         if (runningOperation != id) return
+        inbox.travelCan.clear()
         operationJob?.cancel()
         operationJob = null
         runningOperation = null
@@ -1381,10 +1387,13 @@ internal class RappPhoneProxyDispatcher(
                             }
 
                             is RappBridgeOutcome.ExecuteRead -> {
+                                inbox.travelCan.clear()
                                 read(bridge, operationId, next.request)
                             }
 
-                            else -> {}
+                            else -> {
+                                inbox.travelCan.clear()
+                            }
                         }
                     }
                 } catch (e: CancellationException) {
@@ -1417,6 +1426,11 @@ internal class RappPhoneProxyDispatcher(
         cardHolder = bridge
         try {
             block()
+        } catch (failure: Exception) {
+            // Prerequisites or unlock can fail before the prompt takes ownership.
+            // The next operation must not inherit that entry once we release the card.
+            inbox.travelCan.clear()
+            throw failure
         } finally {
             cardHolder = null
             card.unlock()
@@ -1429,6 +1443,7 @@ internal class RappPhoneProxyDispatcher(
         request: RappRequest,
     ) {
         AppTrace.rappOperationReceived(request.javaClass.simpleName)
+        if (request !is RappRequest.ReadTravel) inbox.travelCan.clear()
         when (request) {
             is RappRequest.ReadTravel -> {
                 readTravel(bridge, operationId, request)
@@ -1497,7 +1512,8 @@ internal class RappPhoneProxyDispatcher(
 
         fun live() =
             operation.isActive && bridge === operationBridge && !keyguard.isLocked &&
-                prompt.active && routes.current === source && source.route == cardRoute() &&
+                prompt.liveIn(inbox.isForeground) &&
+                routes.current === source && source.route == cardRoute() &&
                 travelAvailable() && RappClock.monotonicMs() < deadline
         prompt =
             TravelApproval(
@@ -1505,6 +1521,7 @@ internal class RappPhoneProxyDispatcher(
                 requester,
                 request.identity,
                 request.fields,
+                access = inbox.travelCan,
                 shown = {
                     if (!live()) {
                         prompt.revoke()
@@ -1514,7 +1531,7 @@ internal class RappPhoneProxyDispatcher(
                     }
                 },
                 approve = {
-                    if (!live() || !shown.await()) {
+                    if (!inbox.isForeground || !live() || !shown.await()) {
                         false
                     } else {
                         val command = approve(bridge, operationId) as? RappRequest.ReadTravel
@@ -1539,6 +1556,7 @@ internal class RappPhoneProxyDispatcher(
         try {
             synchronized(sessionLock) {
                 check(live())
+                prompt.access.begin(prompt, source)
                 activeTravel = prompt
             }
             withContext(Dispatchers.Main) { if (prompt.active) inbox.askTravel(prompt) }
@@ -1605,7 +1623,7 @@ internal class RappPhoneProxyDispatcher(
         val wire = operationId.toWire()
         var first = true
         do {
-            val delivery = TravelDelivery(live)
+            val delivery = prompt.prepareDelivery()
             val action =
                 act(bridge, delivery) {
                     check(live())
@@ -1616,7 +1634,7 @@ internal class RappPhoneProxyDispatcher(
                 if (live()) prompt.validationFailed()
                 return failTravel(bridge, operationId, prompt)
             }
-            if (!prompt.deliver(delivery)) {
+            if (!delivery.await()) {
                 // A sealed but undelivered sequence number cannot be skipped.
                 synchronized(sessionLock) {
                     if (operationBridge === bridge) dropConnection(RappSessionFailureLog.TRANSPORT_CLOSED)
@@ -1625,6 +1643,7 @@ internal class RappPhoneProxyDispatcher(
             }
             first = false
         } while (action.moreTravelFrames)
+        prompt.delivered()
     }
 
     /** Ends the operation with [failure], telling the holder when the retry floor refused (section 10.2). */

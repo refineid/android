@@ -34,11 +34,21 @@ The surname and given names are separate. A personal number requires
 issuer-specific validation and an unambiguous century. The reader never
 passes through a raw optional field or a document-number continuation.
 
+For a standalone scan, the phone keeps the entered CAN in memory for
+image requests from the same foreground RAPP session and reader. Each
+image request must also select the issuing country, type and full
+document number. The phone compares these with the previous verified
+DG1 before releasing anything. The CAN becomes reusable only after
+the previous response has been delivered. Closing the completed prompt
+leaves it available. A new details scan starts a new document.
+Local reads and registered card access remain separate.
+
 ## Control actions and hazards
 
 | Hazard | Unsafe action | Control and feedback |
 | --- | --- | --- |
 | Wrong image under a selected name | Reuse the name after another insertion | Compare the SHA-256 authentication leaf fingerprint on the same PACE channel before selecting the travel application. Fail on any read error or mismatch. |
+| Reuse across documents or peers | An unrelated request consumes a held CAN or receives a replacement document | Require a fresh approval, one checkout and a matching verified DG1. Clear the entry and pending copy on failure, mismatch, cancellation, reader change, different selection, backgrounding, withdrawal or session end. Never fall back to another CAN after invalidation. |
 | Disclosure beyond consent | Read during setup, send extra fields, or reuse an old approval | Explicit invocation only. Pass the approved selection through JNI and release only the requested fields. Recheck the session, insertion, user decision and lock before sending progress and each result frame. |
 | Incomplete read looks successful | Estimate progress or publish before checking the chip files | Count retained bytes of EF.SOD, DG1 and the selected image files. Require MRZ checks and matching EF.SOD hashes before any result. This checks consistency only. |
 | Disclosure outlives the task | Publish after dismissal, card replacement or loss of activity | Withdraw the request, reject late results and clear the view on pause. A finished NFC result can survive the end of the tap. A USB result ends with its insertion. |

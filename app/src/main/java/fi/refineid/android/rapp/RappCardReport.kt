@@ -83,8 +83,19 @@ internal class RappCardLifetime {
         private set
 
     private var published: Insertion? = null
+
+    class Reader(
+        val status: RappCardReader,
+    )
+
+    var reader: Reader? = null
+        private set
     var report: RappCardReport? = null
         private set
+
+    /** Compare consecutive observations under the session lock, even while publication is suspended. */
+    fun observeReader(status: RappCardReader): Reader =
+        reader?.takeIf { it.status == status } ?: Reader(status).also { reader = it }
 
     /** Called under the session lock, before a suspending status read. */
     fun observe(route: RappCardRoute): Insertion =
