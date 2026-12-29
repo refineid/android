@@ -92,34 +92,31 @@ transport.
   answer ends with `card_error` and leaves presence unchanged; the next
   operation asks the holder to present the card again (section 8.4 item 1;
   core STPA CC-81).
-- Reads ask the holder nothing. Authentication and document signing ask for
-  their PIN on the phone, and entering it is the holder's consent; every PIN
-  prompt on screen reports `consent_shown`. There is no other consent view
-  (section 8.2 item 3). The prompt names the paired computer.
-- For Web eID (RAPP v26.12.29 section 9.2) the unlocked phone also shows
-  the complete HTTPS origin reported by the computer. The Core engine
-  checks the digest against the origin and nonce hash. The phone matches
-  the selected certificate again on the live card before sending PIN 1.
-  Each attempt requires fresh input. A wrong PIN can prompt again locally
-  with at least two tries left. Cancellation, a card switch or a lost
-  response never causes an automatic retry. The phone neither takes a
-  PIN from the TLS cache nor puts the Web eID entry there.
-- For TLS, PIN 1 is asked once and held only in memory, never in storage, bound to
-  the card that accepted it, named by its authentication certificate. It is
-  held only when that card's PIN 1 counter read pristine before the VERIFY;
-  otherwise it serves its one operation. A PIN 1 held for one card is never
-  presented to another: that card has no held PIN and the holder is asked.
-  It ends when the reader card is removed, the NFC card is removed from the
-  phone or another card replaces it, the card rejects it, the card's counter
-  reads below pristine or cannot be read, the holder clears it, or the
-  process ends; while it is held a browser authentication runs with no
-  prompt, on a locked phone once the holder has unlocked it (ADR 0040). A
-  card in the reader whose status reads "verified" from the last
-  VERIFY is at its try limit (FINEID S1 v4.2 section 3.5), so it keeps the
-  hold. Opening Remote Access or starting to serve never asks for PIN 1; the
-  first authentication a computer requests does. PIN 2 is asked for every
-  signature or batch and never held (section 11 item 2; credential
-  custody).
+- The first TLS or Web eID authentication on a paired computer asks the
+  holder for PIN 1 on the unlocked phone. The prompt names the computer.
+  Web eID also shows the full HTTPS origin. A visible PIN prompt reports
+  `consent_shown` (RAPP v26.12.29 section 8.2 item 3).
+- Successful authentication lets that same pairing authenticate again,
+  including at another origin, while the same card remains in the same
+  USB reader or continuously in the NFC field. A reconnect of the paired
+  computer can use the same approval. A second computer, a new pairing
+  or a local browser must obtain its own approval. A locked phone waits
+  for unlock. There is no idle timeout.
+- The phone binds the in-memory PIN 1 to the authenticated pairing,
+  authentication certificate and reader insertion. Reuse requires a full
+  counter for the card's numbering or an already verified card. The
+  operation checks out the sole remote copy. Only a verified signature
+  for a request that is still current can restore it. A card removal,
+  unplug, NFC field loss, new tap, reader switch, revocation or refusal
+  ends reuse. A saved NFC identity alone grants no permission.
+- USB reuse requires a working card removal interrupt. Polling alone
+  permits one authentication at a time. Losing the interrupt or receiving
+  a slot change ends reuse even when a card is still present.
+- Each Web eID request independently checks its origin and nonce hash,
+  authentication certificate, live activation and PIN status. The phone
+  verifies each returned signature. No PIN 1 command is replayed after
+  cancellation or a lost response. PIN 2 is entered for each signature
+  or approved batch (section 11 item 2).
 - The native card session reads the PIN status with a header-only VERIFY
   before every verification and, without sending one, refuses one
   remaining attempt (the last try) and an out-of-range or unreadable
@@ -131,12 +128,10 @@ transport.
   the PUK resets it. A wrong PIN
   with at least two attempts left re-prompts on the phone with the count;
   the requester learns nothing of it (section 10.2).
-- Outside Web eID, a PIN command the card did not answer is sent again, once the card is
-  back, only when the PIN's attempts read before and after, from the same
-  card, show the card did not count it. Attempts that fell mean the card counted the PIN wrong: it is
-  forgotten and the holder asked again, subject to the floor. Without both
-  counts the PIN is not sent again and the operation ends with `card_error`;
-  a held PIN 1 outlives the failure.
+- For a lost PIN 2 response, the phone can repeat the command once
+  after the same card returns and the same retry count confirms the
+  previous command spent no attempt. A lower count requires a new entry
+  subject to the retry floor. Missing counts end the operation.
 - Forgetting a pairing closes any open session with a best-effort
   `pairing_revoked` close and destroys the record and catalog entry at once.
   A received `pairing_revoked` close destroys the record at once; a computer

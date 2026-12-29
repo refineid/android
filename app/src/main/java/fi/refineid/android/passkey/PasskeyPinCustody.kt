@@ -20,28 +20,37 @@ import kotlinx.coroutines.runBlocking
 internal class PasskeyPinCustody(
     private val cache: AuthenticationPinCache,
 ) {
-    /** The card present now and the leave its counter gives, read before a PIN goes to it. */
-    fun retention(service: AuthenticationCardService): Pin1Retention? =
+    class Approval(
+        val retention: Pin1Retention,
+        val generation: Long,
+        val live: () -> Boolean,
+    )
+
+    /** Bind the eligibility check to the presence that supplied both answers. */
+    fun retention(service: AuthenticationCardService): Approval? =
         runBlocking {
-            Pin1Retention.of(
-                AuthenticationCardReads.identity(service),
-                AuthenticationCardReads.pin1AttemptsLeft(service),
-            )
+            val generation = cache.generation
+            val card = AuthenticationCardReads.identity(service) ?: return@runBlocking null
+            val attempts = AuthenticationCardReads.pin1AttemptsLeft(service)
+            val retention = Pin1Retention.of(card, attempts) ?: return@runBlocking null
+            if (generation == cache.generation) Approval(retention, generation) { service.hasLiveCard } else null
         }
 
-    /** A PIN 1 already held for the card behind [retention], or null when none is held. */
-    fun held(retention: Pin1Retention): Pin1Submission? = cache.take(retention.card)
+    fun held(approval: Approval): Pin1Submission? {
+        if (!approval.live() || approval.generation != cache.generation) return null
+        return cache.take(approval.retention.card)
+    }
 
     /** Keeps digits the card just accepted; takes ownership of [digits]. */
     fun keep(
-        retention: Pin1Retention?,
+        approval: Approval?,
         digits: ByteArray,
     ) {
-        if (retention == null) {
+        if (approval == null || !approval.live()) {
             digits.fill(0)
             return
         }
-        cache.recordVerified(digits, retention)
+        cache.recordVerified(digits, approval.retention, approval.generation)
     }
 
     /** Remembers digits the card rejected; takes ownership of [digits]. */

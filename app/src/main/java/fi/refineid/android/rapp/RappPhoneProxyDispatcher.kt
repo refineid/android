@@ -18,6 +18,7 @@ import fi.refineid.android.core.CertificateIdentity
 import fi.refineid.android.core.NativeCertificateReadFailure
 import fi.refineid.android.core.NativeCertificateReadResult
 import fi.refineid.android.core.NativeQualifiedCertificate
+import fi.refineid.android.core.Pin1Lease
 import fi.refineid.android.core.Pin1Retention
 import fi.refineid.android.core.Pin1Submission
 import fi.refineid.android.core.Pin2Submission
@@ -119,7 +120,7 @@ internal class RappPhoneProxyDispatcher(
     private var vault: AndroidRappVault? = null
     private val catalog = RappPairCatalog(context)
     private val dialGate = RappSessionDialGate(RappPreAuthenticationLimiter())
-    private val pin1Custody = RappPin1Custody(pinCache)
+    private val pin1Custody = RappPin1Custody(pinCache, ::liveRequester)
 
     @Volatile
     private var isClosed = false
@@ -176,6 +177,7 @@ internal class RappPhoneProxyDispatcher(
 
     private var livenessJob: Job? = null
     private var operationJob: Job? = null
+    private var operationDeadline = 0UL
     private var travelConnection = TravelConnection()
     private var runningOperation: RappOperationId? = null
 
@@ -399,6 +401,7 @@ internal class RappPhoneProxyDispatcher(
      */
     fun closePairingRevoked(pairId: RappPairId): Boolean {
         synchronized(sessionLock) {
+            pin1Custody.revokePairing(pairId)
             val pair = routed
             if (pair?.pairing?.id != pairId) return false
             val bridge = operationBridge
@@ -453,6 +456,7 @@ internal class RappPhoneProxyDispatcher(
                 activeTravel?.withdraw()
             }
             if (previous !== insertion) {
+                pin1Custody.revokeRemote()
                 selectedLeaf = null
                 restriction = null
             }
@@ -624,6 +628,7 @@ internal class RappPhoneProxyDispatcher(
 
     fun stopListening() {
         synchronized(sessionLock) {
+            pin1Custody.revokeRemote()
             RappCustodianService.stop(context)
             sessionRouting?.close()
             sessionRouting = null
@@ -1094,12 +1099,19 @@ internal class RappPhoneProxyDispatcher(
                 }
             if (outcome is RappBridgeOutcome.Send) {
                 outcome.interrupted?.let { interruptReportedOperation(it.operationId) }
-                try {
-                    outcome.transmit { transportSend(it, delivery) }
-                } catch (_: IOException) {
-                    delivery?.finish(false)
-                    if (outcome.interrupted != null) dropConnection(RappSessionFailureLog.TRANSPORT_CLOSED)
-                }
+                val queued =
+                    outcome.transmit(
+                        failed = { echo ->
+                            delivery?.finish(false)
+                            if (echo != null) {
+                                sessionClosed(echo.reason)
+                            } else {
+                                dropConnection(RappSessionFailureLog.TRANSPORT_CLOSED)
+                            }
+                        },
+                        send = { transportSend(it, delivery) },
+                    )
+                if (!queued) return null
             }
             when (outcome) {
                 is RappBridgeOutcome.Closed -> {
@@ -1165,7 +1177,7 @@ internal class RappPhoneProxyDispatcher(
     /**
      * The session closed, and with it its operation and any prompt for it.
      * A requester that forgot this phone closes it with `pairing_revoked`,
-     * and the pairing is revoked here at once, after the echo went out
+     * and the pairing is revoked here at once, even if its echo failed
      * (RAPP v26.11.2 section 4.6 item 4). One that withdrew closes it with
      * `service_withdrawn` and the pairing stays (section 4.5 item 9).
      */
@@ -1192,7 +1204,10 @@ internal class RappPhoneProxyDispatcher(
             else -> {}
         }
         val pair = routed.takeIf { reason == RappCloseReason.PAIRING_REVOKED }
-        if (pair != null) routed = null
+        if (pair != null) {
+            pin1Custody.revokePairing(pair.pairing.id)
+            routed = null
+        }
         dropConnection()
         val vlt = vault ?: return
         if (pair != null) {
@@ -1217,6 +1232,7 @@ internal class RappPhoneProxyDispatcher(
             }
 
             is RappBridgeOutcome.Admitted -> {
+                operationDeadline = received + MAXIMUM_OPERATION_LIFETIME_MS
                 startOperation(bridge, outcome.operationId)
             }
 
@@ -1881,35 +1897,6 @@ internal class RappPhoneProxyDispatcher(
         }
     }
 
-    /**
-     * Runs one card [command] that presents a PIN; when [cardLeft] says the
-     * card did not answer, waits for the card and runs it again only when
-     * [attemptsLeft] reads [before] again, showing the card did not count the
-     * PIN (section 10.2). [waitFailure] receives why a wait ended without a
-     * card.
-     */
-    private suspend fun <T : Any> withPin(
-        bridge: RappOperationBridge,
-        operationId: RappOperationId,
-        action: RappAuthAction,
-        before: Int?,
-        attemptsLeft: suspend () -> Int?,
-        command: suspend () -> T?,
-        cardLeft: (T) -> Boolean,
-        waitFailure: (RappCardFailure) -> Unit,
-    ): RappCardRetry.Run<T> =
-        RappCardRetry.run(
-            before,
-            attemptsLeft,
-            command = command,
-            cardLeft = cardLeft,
-            awaitUnlock = { awaitUnlock(bridge, operationId, action) },
-        ) { forcePrompt ->
-            val failure = awaitCard(bridge, operationId, action, forcePrompt)
-            if (failure != null) waitFailure(failure)
-            failure == null
-        }
-
     // --- Reads (section 8.2 item 6) -------------------------------------------
 
     private suspend fun read(
@@ -2093,7 +2080,7 @@ internal class RappPhoneProxyDispatcher(
     private suspend fun heldCard(): AuthenticationCardIdentity? =
         (currentCard() as? RappOfferedCard.Present)?.certificate?.toWire()?.let(AuthenticationCardIdentity::of)
 
-    /** Each submission belongs to this request only. Never replay it after transport loss. */
+    /** One checked-out submission per attempt. A lost answer never triggers a replay. */
     private suspend fun webEidAuthenticate(
         bridge: RappOperationBridge,
         operationId: RappOperationId,
@@ -2105,89 +2092,85 @@ internal class RappPhoneProxyDispatcher(
         if (leaf == null || RappCertificateFingerprint.of(leaf) != request.fingerprint) {
             return fail(bridge, operationId, RappCardFailure.CARD_ERROR)
         }
-        val card = AuthenticationCardIdentity.of(leaf.toWire())
-        val command by lazy {
-            approve(bridge, operationId) as? RappRequest.WebEidAuthenticate
-                ?: throw CancellationException("Operation ended")
-        }
+        val card =
+            AuthenticationCardIdentity.of(leaf.toWire()) ?: return fail(bridge, operationId, RappCardFailure.CARD_ERROR)
+        val command =
+            lazy {
+                approve(bridge, operationId) as? RappRequest.WebEidAuthenticate
+                    ?: throw CancellationException("Operation ended")
+            }
         var wrongPin: RappCardAnswer.WrongPin? = null
+        var firstPrompt = true
+        var held = heldPin1(card)
         while (true) {
+            val checkout = held
+            held = null
             val pin =
-                askPin1(bridge, operationId, wrongPin, firstPrompt = wrongPin == null, origin = request.origin)
+                checkout?.submission ?: askPin1(bridge, operationId, wrongPin, firstPrompt, request.origin)
                     ?: return fail(bridge, operationId, RappCardFailure.USER_CANCELLED)
-            wrongPin =
+            if (checkout == null) firstPrompt = false
+            val answer =
                 pin.use {
-                    awaitCard(bridge, operationId, RappAuthAction.BROWSER_AUTH)?.let {
-                        return fail(bridge, operationId, it)
-                    }
-                    val checked =
-                        when (val read = authenticationPreflight(bridge, operationId)) {
-                            is CardRun.Answered -> read.result
-                            is CardRun.Missing -> return fail(bridge, operationId, read.failure)
-                        }
-                    if (checked.identity != card || authCardService() !== checked.service) {
-                        return fail(bridge, operationId, RappCardFailure.CARD_ERROR)
-                    }
-                    if (checked.attempts == null || checked.attempts < RappCardAnswer.MINIMUM_REMAINING_ATTEMPTS) {
-                        pin1Custody.invalidate()
-                        return fail(bridge, operationId, RappCardFailure.RETRY_FLOOR)
-                    }
-                    if (pin1Custody.refused(pin, card)) return@use RappCardAnswer.WrongPin.ALREADY_REJECTED
-                    val context = currentCoroutineContext()
-                    val live = {
-                        context.isActive && !keyguard.isLocked &&
-                            synchronized(sessionLock) { bridge === operationBridge }
-                    }
-                    requireLive(bridge)
-                    if (!live()) return fail(bridge, operationId, RappCardFailure.USER_CANCELLED)
-                    if (!request.matches(command)) return fail(bridge, operationId, RappCardFailure.CARD_ERROR)
-                    val startedNs = System.nanoTime()
-                    val result =
-                        checked.service.signWebEid(
-                            algorithm = algorithm,
-                            pin1 = Pin1Submission.fromOwnedBytes(pin.copyBytes()),
-                            boundDigest = command.fingerprint.bind(command.digest),
-                            isLive = live,
-                        )
-                    when (result) {
-                        is AuthenticationSignResult.Success -> {
-                            authenticated(
-                                bridge,
-                                operationId,
-                                startedNs,
-                                Custody(null, null),
-                                pin,
-                                checked.service,
-                                result,
-                            )
-                            return
-                        }
-
-                        is AuthenticationSignResult.Failure -> {
-                            when (val answer = webEidFailure(result, pin, card)) {
-                                is RappCardAnswer.WrongPin -> {
-                                    answer
-                                }
-
-                                else -> {
-                                    val reason = (answer as? RappCardAnswer.Ends)?.failure
-                                    return fail(bridge, operationId, reason ?: RappCardFailure.OPERATION_FAILED)
-                                }
-                            }
-                        }
-                    }
+                    webEidAttempt(bridge, operationId, request, command, card, algorithm, pin, checkout?.generation)
                 }
+            when (answer) {
+                RappCardAnswer.Done -> return
+                is RappCardAnswer.Ends -> return fail(bridge, operationId, answer.failure)
+                is RappCardAnswer.WrongPin -> wrongPin = answer
+                RappCardAnswer.NotHeld -> wrongPin = null
+            }
         }
     }
 
-    private fun webEidFailure(
-        result: AuthenticationSignResult.Failure,
-        pin: Pin1Submission,
+    private suspend fun webEidAttempt(
+        bridge: RappOperationBridge,
+        operationId: RappOperationId,
+        request: RappRequest.WebEidAuthenticate,
+        command: Lazy<RappRequest.WebEidAuthenticate>,
         card: AuthenticationCardIdentity,
+        algorithm: AuthenticationSigningAlgorithm,
+        pin: Pin1Submission,
+        heldGeneration: Long?,
     ): RappCardAnswer {
-        if (result.kind == AuthenticationSignFailure.WRONG_PIN) pin1Custody.refuse(pin, card)
-        pin1Custody.invalidate()
-        return RappCardAnswer.of(result.kind, result.remainingRetries)
+        if (pin.isHeld && !pin1Custody.holds(pin, card)) return RappCardAnswer.NotHeld
+        val checked =
+            when (val read = authenticationPreflight(bridge, operationId, pin, card)) {
+                is CardRun.Answered -> read.result
+                is CardRun.Missing -> return RappCardAnswer.Ends(read.failure)
+            }
+        if (checked.identity != card || authCardService() !== checked.service) {
+            return RappCardAnswer.Ends(RappCardFailure.CARD_ERROR)
+        }
+        if (checked.attempts == null || checked.attempts < RappCardAnswer.MINIMUM_REMAINING_ATTEMPTS) {
+            pin1Custody.invalidate(checked.attempt.lease)
+            return RappCardAnswer.Ends(RappCardFailure.RETRY_FLOOR)
+        }
+        if (!pin1Custody.admits(card, card.takeIf { pin.isHeld }, checked.retention, checked.attempt.lease)) {
+            return RappCardAnswer.NotHeld
+        }
+        if (pin1Custody.refused(pin, card)) return RappCardAnswer.WrongPin.ALREADY_REJECTED
+        val custody =
+            custody(checked, heldGeneration) ?: return RappCardAnswer.Ends(RappCardFailure.CARD_ERROR)
+        requireLive(bridge)
+        if (!custody.commandAllowed()) return RappCardAnswer.Ends(RappCardFailure.USER_CANCELLED)
+        if (!request.matches(command.value)) return RappCardAnswer.Ends(RappCardFailure.CARD_ERROR)
+        val startedNs = System.nanoTime()
+        val result =
+            checked.service.signWebEid(
+                algorithm = algorithm,
+                pin1 = pin.copy(),
+                boundDigest = command.value.fingerprint.bind(command.value.digest),
+                isLive = custody.commandAllowed,
+            )
+        return when (result) {
+            is AuthenticationSignResult.Success -> {
+                authenticated(bridge, operationId, startedNs, custody, pin, checked.service, result)
+            }
+
+            is AuthenticationSignResult.Failure -> {
+                authenticationAnswer(result.kind, result.remainingRetries, pin, card, custody.lease)
+            }
+        }
     }
 
     private suspend fun authenticate(
@@ -2225,7 +2208,7 @@ internal class RappPhoneProxyDispatcher(
                         algorithm,
                         command,
                         pin.submission,
-                        heldFor,
+                        card,
                         heldGeneration,
                     )
                 when (answer) {
@@ -2239,7 +2222,8 @@ internal class RappPhoneProxyDispatcher(
                     }
 
                     is RappCardAnswer.WrongPin, RappCardAnswer.NotHeld -> {
-                        // Only a held PIN can come before the operation's first prompt.
+                        // Drop the previous attempt before the next prompt can wait.
+                        pin.submission.close()
                         val next =
                             askPin1(
                                 bridge,
@@ -2317,6 +2301,17 @@ internal class RappPhoneProxyDispatcher(
             },
         )
 
+    /** Reconnection to the same pairing preserves approval only during this insertion. */
+    private fun requester(): RappPin1Requester? {
+        val pairing = routed?.pairing?.id ?: return null
+        val insertion = routes.current ?: return null
+        if (insertion.route != cardRoute()) return null
+        return RappPin1Requester(pairing, insertion)
+    }
+
+    private fun liveRequester(): RappPin1Requester? =
+        requester()?.takeIf { isCardReady() && authCardService()?.hasLiveCard == true }
+
     private fun heldPin1(card: AuthenticationCardIdentity): HeldPinWithGeneration? {
         val generation = pin1Custody.generation
         val verified = pin1Custody.held(card) ?: return null
@@ -2346,197 +2341,129 @@ internal class RappPhoneProxyDispatcher(
             pin1Custody.holds(pin, card)
     }
 
-    private suspend fun verifyAuthenticationPinIfNeeded(
-        bridge: RappOperationBridge,
-        operationId: RappOperationId,
-        card: AuthenticationCardIdentity,
-        pin: Pin1Submission,
-        heldFor: AuthenticationCardIdentity?,
-        before: Int?,
-        attemptsLeft: suspend () -> Int?,
-        service: AuthenticationCardService,
-        approval: Lazy<RappRequest.BrowserAuthenticate>,
-    ): Pair<RappCardAnswer?, Pair<AuthenticationCardService, Int?>> {
-        if (pin1Custody.holds(pin, card)) return null to (service to before)
-        if (heldFor != null) return RappCardAnswer.NotHeld to (service to before)
-        var waitFailure = RappCardFailure.CARD_ERROR
-        val verification =
-            when (
-                val run =
-                    withPin(
-                        bridge,
-                        operationId,
-                        RappAuthAction.BROWSER_AUTH,
-                        before,
-                        attemptsLeft,
-                        command = {
-                            if (keyguard.isLocked) return@withPin null
-                            check(approval.value.digest.isNotEmpty())
-                            check(!keyguard.isLocked)
-                            (authCardService() ?: service).verifyAuthenticationPin(
-                                Pin1Submission.fromOwnedBytes(pin.copyBytes()),
-                            )
-                        },
-                        cardLeft = { it.result.authenticationFailure()?.meansCardLeft() == true },
-                        waitFailure = { waitFailure = it },
-                    )
-            ) {
-                is RappCardRetry.Run.Answered -> run.result
-                else -> return unanswered(run, waitFailure, pin, card) to (service to before)
-            }
-        verification.result.authenticationFailure()?.let { failure ->
-            return authenticationAnswer(failure, verification.remainingRetries, pin, card) to (service to before)
-        }
-        val currentService = authCardService() ?: service
-        return null to (currentService to attemptsLeft())
-    }
-
     private class AuthenticationPreflight(
         val service: AuthenticationCardService,
-        val identity: AuthenticationCardIdentity,
-        val attempts: Int?,
-    )
+        val attempt: RappPin1Attempt,
+        observed: RappPin1Attempt.Observation,
+    ) {
+        val identity = observed.identity
+        val attempts = observed.attempts
+        val retention = observed.retention
+    }
 
-    /** Repeat preflight on the same card if the keyguard interrupted the reads. */
+    /** Bind the service, reader insertion, pairing and lease before reading either the identity or the counter. */
     private suspend fun authenticationPreflight(
         bridge: RappOperationBridge,
         operationId: RappOperationId,
+        pin: Pin1Submission,
+        expected: AuthenticationCardIdentity?,
     ): CardRun<AuthenticationPreflight> {
-        var initialService: AuthenticationCardService?
-        var card: AuthenticationCardIdentity? = null
-        var before: Int?
-        do {
+        if (!pin.isHeld) {
+            awaitCard(bridge, operationId, RappAuthAction.BROWSER_AUTH)?.let { return CardRun.Missing(it) }
             if (authCardService() == null) {
                 awaitUnlock(bridge, operationId, RappAuthAction.BROWSER_AUTH)
                 awaitCard(bridge, operationId, RappAuthAction.BROWSER_AUTH, forcePrompt = true)?.let {
                     return CardRun.Missing(it)
                 }
             }
-            initialService = authCardService()
-            val observed = initialService?.let { AuthenticationCardReads.identity(it) }
-            if (card != null && observed != card) return CardRun.Missing(RappCardFailure.CARD_ERROR)
-            card = observed
-            before = card?.let { pin1AttemptsLeft(it) }
-        } while (awaitUnlock(bridge, operationId, RappAuthAction.BROWSER_AUTH))
-        if (initialService == null || card == null) {
-            AppTrace.rappCardStepFailed(if (initialService == null) "no-card-service" else "identity-unreadable")
-            return CardRun.Missing(RappCardFailure.CARD_ERROR)
         }
-        return CardRun.Answered(AuthenticationPreflight(initialService, card, before))
+        val missing = CardRun.Missing(RappCardFailure.CARD_ERROR)
+        val service = authCardService() ?: return missing
+        val source = requester() ?: return missing
+        val present = service.capturePresence()
+        val context = currentCoroutineContext()
+        val attempt =
+            RappPin1Attempt(pin1Custody, source) {
+                context.isActive && operationBridge === bridge && closing == null &&
+                    requester() == source && authCardService() === service && present() &&
+                    pin.isLive() && (!pin.isHeld || service.hasLiveCard)
+            }
+        val observed =
+            attempt.read(
+                expected = expected,
+                held = pin.isHeld,
+                identity = { AuthenticationCardReads.identity(service) },
+                preflight = { AuthenticationCardReads.pin1Preflight(service) },
+                fallback = { AuthenticationCardReads.pin1AttemptsLeft(service) },
+                unlock = { awaitUnlock(bridge, operationId, RappAuthAction.BROWSER_AUTH) },
+            ) ?: return missing
+        return CardRun.Answered(AuthenticationPreflight(service, attempt, observed))
     }
 
-    /**
-     * Verifies [pin] on the card unless this phone already holds it as the
-     * card's verified PIN, then signs the digest released by [approval].
-     * [pin] goes only to the card it was asked for: a PIN held for [heldFor]
-     * is not sent to another card, nor once that card's PIN 1 counter reads
-     * below pristine, nor after the hold ended during a
-     * card wait, and every resend reads the counter from the same card
-     * (credential custody; `security-review#84` A19).
-     */
+    /** A fresh entry must be verified even when a previous requester left the card authenticated. */
     private suspend fun signAuthentication(
         bridge: RappOperationBridge,
         operationId: RappOperationId,
         algorithm: AuthenticationSigningAlgorithm,
         approval: Lazy<RappRequest.BrowserAuthenticate>,
         pin: Pin1Submission,
-        heldFor: AuthenticationCardIdentity?,
+        expected: AuthenticationCardIdentity?,
         heldGeneration: Long?,
     ): RappCardAnswer {
         awaitUnlock(bridge, operationId, RappAuthAction.BROWSER_AUTH)
-        awaitCard(bridge, operationId, RappAuthAction.BROWSER_AUTH)?.let { return RappCardAnswer.Ends(it) }
+        if (pin.isHeld && !pin.isLive()) return RappCardAnswer.NotHeld
         val startedNs = System.nanoTime()
         val preflight =
-            when (val read = authenticationPreflight(bridge, operationId)) {
+            when (val read = authenticationPreflight(bridge, operationId, pin, expected)) {
                 is CardRun.Answered -> read.result
                 is CardRun.Missing -> return RappCardAnswer.Ends(read.failure)
             }
-        val initialService = preflight.service
+        val service = preflight.service
         val card = preflight.identity
-        val before = preflight.attempts
+        val heldFor = expected.takeIf { pin.isHeld }
         if (pin1Custody.refused(pin, card)) return RappCardAnswer.WrongPin.ALREADY_REJECTED
-        val attemptsLeft: suspend () -> Int? = { pin1AttemptsLeft(card) }
-        val retention = Pin1Retention.of(card, before)
-        if (!heldPinStillValid(pin, card, heldFor, heldGeneration) || !pin1Custody.admits(card, heldFor, retention)) {
+        if (!heldPinStillValid(pin, card, heldFor, heldGeneration) ||
+            !pin1Custody.admits(card, heldFor, preflight.retention, preflight.attempt.lease)
+        ) {
             return RappCardAnswer.NotHeld
         }
-        val cacheGeneration = heldGeneration ?: pin1Custody.generation
-        val (verifyStop, verifiedState) =
-            verifyAuthenticationPinIfNeeded(
-                bridge,
-                operationId,
-                card,
-                pin,
-                heldFor,
-                before,
-                attemptsLeft,
-                initialService,
-                approval,
+        val custody =
+            custody(preflight, heldGeneration)
+                ?: return RappCardAnswer.Ends(RappCardFailure.CARD_ERROR)
+        if (!custody.commandAllowed()) return RappCardAnswer.Ends(RappCardFailure.CARD_ERROR)
+        val digest = approval.value.digest
+        if (digest.isEmpty() || !custody.commandAllowed()) return RappCardAnswer.Ends(RappCardFailure.CARD_ERROR)
+        if (!pin.isHeld) {
+            val verification = service.verifyAuthenticationPin(pin.copy(custody.commandAllowed))
+            verification.result.authenticationFailure()?.let { failure ->
+                return authenticationAnswer(failure, verification.remainingRetries, pin, card, custody.lease)
+            }
+        }
+        val ready =
+            custody.attempt.readyToSign(
+                deadline = operationDeadline,
+                now = RappClock::monotonicMs,
+                locked = { keyguard.isLocked },
+                unlock = { awaitUnlock(bridge, operationId, RappAuthAction.BROWSER_AUTH) },
+                recheck = { recheckAuthentication(preflight) },
             )
-        if (verifyStop != null) return verifyStop
-        var signing = verifiedState.first
-        val signBefore = verifiedState.second
-        var waitFailure = RappCardFailure.CARD_ERROR
-        var holdLostBeforeSign = false
-        val run =
-            withPin(
-                bridge,
-                operationId,
-                RappAuthAction.BROWSER_AUTH,
-                signBefore,
-                attemptsLeft,
-                command = {
-                    if (!heldPinStillValid(pin, card, heldFor, heldGeneration)) {
-                        holdLostBeforeSign = true
-                        AuthenticationSignResult.Failure(AuthenticationSignFailure.TRANSPORT_ERROR)
-                    } else {
-                        if (keyguard.isLocked) return@withPin null
-                        val digest = approval.value.digest
-                        check(!keyguard.isLocked)
-                        signing = authCardService() ?: signing
-                        signing.signAuthenticationDigest(
-                            algorithm = algorithm,
-                            pin1 = Pin1Submission.fromOwnedBytes(pin.copyBytes()),
-                            digest = digest,
-                        )
-                    }
-                },
-                cardLeft = {
-                    !holdLostBeforeSign && it is AuthenticationSignResult.Failure && it.kind.meansCardLeft()
-                },
-                waitFailure = { waitFailure = it },
-            )
-        return when {
-            holdLostBeforeSign -> {
-                RappCardAnswer.NotHeld
+        if (!ready || !custody.commandAllowed()) {
+            pin1Custody.invalidate(custody.lease)
+            return RappCardAnswer.Ends(RappCardFailure.CARD_ERROR)
+        }
+        val result = service.signAuthenticationDigest(algorithm, pin.copy(custody.commandAllowed), digest)
+        return when (result) {
+            is AuthenticationSignResult.Success -> {
+                authenticated(bridge, operationId, startedNs, custody, pin, service, result)
             }
 
-            run !is RappCardRetry.Run.Answered -> {
-                unanswered(run, waitFailure, pin, card)
-            }
-
-            run.result is AuthenticationSignResult.Success -> {
-                authenticated(
-                    bridge,
-                    operationId,
-                    startedNs,
-                    Custody(retention, cacheGeneration),
-                    pin,
-                    signing,
-                    run.result,
-                )
-            }
-
-            else -> {
-                val failure = run.result as AuthenticationSignResult.Failure
-                authenticationAnswer(failure.kind, failure.remainingRetries, pin, card)
+            is AuthenticationSignResult.Failure -> {
+                authenticationAnswer(result.kind, result.remainingRetries, pin, card, custody.lease)
             }
         }
     }
 
-    /** The PIN 1 attempts [card] allows when it is the card served now; null otherwise. */
-    private suspend fun pin1AttemptsLeft(card: AuthenticationCardIdentity): Int? =
-        authCardService()?.let { service -> AuthenticationCardReads.pin1AttemptsLeft(service, card) }
+    /** A post-VERIFY unlock may re-read the same card and counter, never replay a credential command. */
+    private suspend fun recheckAuthentication(checked: AuthenticationPreflight): Boolean {
+        val service = checked.service
+        if (AuthenticationCardReads.identity(service) != checked.identity || !checked.attempt.live()) return false
+        val state = AuthenticationCardReads.pin1Preflight(service)
+        if (state != null) return Pin1Retention.fromPreflight(checked.identity, state) != null
+        // Some one-shot channels only provide the counter, never authorization for reuse.
+        if (checked.retention != null || !checked.attempt.live()) return false
+        val attempts = AuthenticationCardReads.pin1AttemptsLeft(service) ?: return false
+        return attempts >= RappCardAnswer.MINIMUM_REMAINING_ATTEMPTS
+    }
 
     /**
      * What a refused authentication command means; a wrong PIN is remembered
@@ -2547,49 +2474,33 @@ internal class RappPhoneProxyDispatcher(
         remainingRetries: Int?,
         pin: Pin1Submission,
         card: AuthenticationCardIdentity,
+        lease: Pin1Lease?,
     ): RappCardAnswer {
         if (failure == AuthenticationSignFailure.WRONG_PIN) {
-            pin1Custody.refuse(pin, card)
+            pin1Custody.refuse(pin, card, lease)
         }
+        pin1Custody.invalidate(lease)
         return RappCardAnswer.of(failure, remainingRetries)
     }
 
-    /**
-     * A PIN 1 command the card did not answer. When the attempts fell, the
-     * card counted the PIN wrong: it is forgotten and the holder asked again,
-     * subject to the floor. Without a count that shows otherwise it is not
-     * sent again; a held PIN outlives the failure (credential custody).
-     */
-    private fun unanswered(
-        run: RappCardRetry.Run<*>,
-        waitFailure: RappCardFailure,
-        pin: Pin1Submission,
-        card: AuthenticationCardIdentity,
-    ): RappCardAnswer =
-        when (run) {
-            is RappCardRetry.Run.Counted -> {
-                authenticationAnswer(
-                    AuthenticationSignFailure.WRONG_PIN,
-                    run.attemptsLeft,
-                    pin,
-                    card,
-                )
-            }
-
-            RappCardRetry.Run.CardMissing -> {
-                RappCardAnswer.Ends(waitFailure)
-            }
-
-            RappCardRetry.Run.Unproven, is RappCardRetry.Run.Answered -> {
-                RappCardAnswer.Ends(RappCardFailure.CARD_ERROR)
-            }
-        }
-
-    /** The leave to hold an accepted PIN 1, if any, and the custody generation it was read under. */
     private class Custody(
         val retention: Pin1Retention?,
-        val generation: Long?,
-    )
+        val attempt: RappPin1Attempt,
+        val commandAllowed: () -> Boolean,
+    ) {
+        val lease = attempt.lease
+    }
+
+    private fun custody(
+        checked: AuthenticationPreflight,
+        heldGeneration: Long?,
+    ): Custody? {
+        val attempt = checked.attempt
+        if (heldGeneration != null && heldGeneration != attempt.lease?.generation) return null
+        return Custody(checked.retention?.forRequester(attempt.source, attempt.lease), attempt) {
+            attempt.commandAllowed(keyguard.isLocked)
+        }
+    }
 
     /**
      * Holds the accepted PIN 1 in memory when [custody] gives leave, and
@@ -2606,16 +2517,6 @@ internal class RappPhoneProxyDispatcher(
         result: AuthenticationSignResult.Success,
     ): RappCardAnswer {
         try {
-            val retention = custody.retention
-            val generation = custody.generation
-            if (retention != null && onAuthenticationVerified != null && generation != null) {
-                if (!onAuthenticationVerified.invoke(pin.copyBytes(), retention, generation)) {
-                    return RappCardAnswer.Ends(RappCardFailure.CARD_ERROR)
-                }
-            } else if (retention != null) {
-                pin1Custody.hold(pin, retention, generation)
-            }
-            ensureAuthCertCached(service)
             val rawSignature = result.signature.copyBytes()
             val coordinateBytes = RappEcdsaWireSignature.coordinateBytes(result.signature.algorithm.keyProfile)
             val wireSignature =
@@ -2624,12 +2525,36 @@ internal class RappPhoneProxyDispatcher(
                 } else {
                     rawSignature
                 }
-            act(bridge) { it.completeSignature(operationId.toWire(), wireSignature) }
+            synchronized(sessionLock) {
+                if (!custody.attempt.mayComplete(pin.isHeld, result.nfcPresence)) {
+                    pin1Custody.invalidate(custody.lease)
+                    return RappCardAnswer.Ends(RappCardFailure.CARD_ERROR)
+                }
+                val sent = act(bridge) { it.completeSignature(operationId.toWire(), wireSignature) }
+                if (!custody.attempt.queued(sent)) return RappCardAnswer.Ends(RappCardFailure.CARD_ERROR)
+                retainAfterAuthentication(custody, pin, service, result)
+            }
+            ensureAuthCertCached(service)
             AppTrace.rappOperationCompleted("browser_auth", elapsedMicros(startedNs))
             return RappCardAnswer.Done
         } finally {
             result.signature.close()
         }
+    }
+
+    private fun retainAfterAuthentication(
+        custody: Custody,
+        pin: Pin1Submission,
+        service: AuthenticationCardService,
+        result: AuthenticationSignResult.Success,
+    ) {
+        val retention = custody.retention ?: return
+        val generation = custody.lease?.generation ?: return
+        if (!custody.commandAllowed() || !service.hasLiveCard || !custody.attempt.continuous(result.nfcPresence)) return
+        val stored =
+            onAuthenticationVerified?.invoke(pin.copyBytes(), retention, generation)
+                ?: pin1Custody.hold(pin, retention, generation)
+        if (!stored) pin1Custody.invalidate(custody.lease)
     }
 
     private fun ensureAuthCertCached(service: AuthenticationCardService) {
@@ -2985,6 +2910,7 @@ internal class RappPhoneProxyDispatcher(
     override fun close() {
         synchronized(sessionLock) {
             isClosed = true
+            pin1Custody.revokeRemote()
             RappCustodianService.stop(context)
             withdrawalJob?.cancel()
             withdrawalJob = null
@@ -3000,12 +2926,3 @@ internal class RappPhoneProxyDispatcher(
         cardStatusLane.close()
     }
 }
-
-/**
- * Whether a failure means the card was not in the field for the command, so
- * the request waits for the card and tries once more instead of failing.
- */
-private fun AuthenticationSignFailure.meansCardLeft(): Boolean =
-    this == AuthenticationSignFailure.CARD_UNAVAILABLE ||
-        this == AuthenticationSignFailure.TRANSPORT_ERROR ||
-        this == AuthenticationSignFailure.BRIDGE_ERROR

@@ -140,7 +140,7 @@ class RefineIdApplication : Application() {
                 .uncaughtException(thread, throwable)
             defaultHandler?.uncaughtException(thread, throwable)
         }
-        readerController = UsbReaderController(this)
+        readerController = UsbReaderController(this, authenticationPinCache::clear)
         // Remove any legacy disk-persisted on-card CA cache from earlier versions.
         File(filesDir, LEGACY_CA_CERTIFICATES_DIRECTORY).deleteRecursively()
         val trustedListsDirectory = File(cacheDir, TRUSTED_LISTS_DIRECTORY).apply { mkdirs() }
@@ -236,7 +236,11 @@ class RefineIdApplication : Application() {
             )
         val readerCardPresence = ReaderCardPresenceWatch()
         readerController.addStateListener { snapshot ->
-            if (readerCardPresence.presenceEnded(snapshot)) forgetReaderPin1()
+            if (snapshot.cardPresence == CardPresence.PRESENT) nfcReaderController.pinPresence.usbPresent(true)
+            if (readerCardPresence.presenceEnded(snapshot)) {
+                forgetReaderPin1()
+                nfcReaderController.pinPresence.usbPresent(false)
+            }
         }
         readerController.start()
         rappProxyDispatcher = createRappProxyDispatcher(primedStore)

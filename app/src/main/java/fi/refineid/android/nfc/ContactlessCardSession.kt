@@ -9,6 +9,7 @@ import fi.refineid.android.core.AuthenticationSigningAlgorithm
 import fi.refineid.android.core.AuthenticationSigningInputMode
 import fi.refineid.android.core.CardManagementSessionOps
 import fi.refineid.android.core.NativeAuthenticationCertificate
+import fi.refineid.android.core.NativePin1Preflight
 import fi.refineid.android.core.Pin1Submission
 import fi.refineid.android.core.Pin1Verification
 import fi.refineid.android.core.QualifiedCardSessionOps
@@ -24,6 +25,14 @@ internal interface ContactlessCardSession :
     CardManagementSessionOps,
     QualifiedCardSessionOps,
     AutoCloseable {
+    val tag: IsoDep
+
+    /** Progress decorators must preserve which operations keep the same NFC field open. */
+    val keepsFieldAfterVerify: Boolean
+    val hasHeldChannel: Boolean
+
+    fun pin1Preflight(): NativePin1Preflight? = null
+
     /** Replace the tag handle after the stack re-polled the resting card. */
     fun adopt(freshIsoDep: IsoDep)
 

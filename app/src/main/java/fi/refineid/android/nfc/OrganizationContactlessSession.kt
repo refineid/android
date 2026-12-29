@@ -64,6 +64,9 @@ internal class OrganizationContactlessSession(
     private val onUnlocked: () -> Unit = {},
     private val caCustody: CardCaCustody = CardCaCustody.NONE,
 ) : ContactlessCardSession {
+    override val tag: IsoDep get() = isoDep
+    override val keepsFieldAfterVerify: Boolean get() = false
+    override val hasHeldChannel: Boolean get() = false
     private val ownerThread = Thread.currentThread()
     private var isClosed = false
 

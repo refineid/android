@@ -499,9 +499,7 @@ internal class PasskeyCeremonyActivity : Activity() {
         // an assertion verifies PIN 1 before it reads the card, as registration does.
         val verification =
             try {
-                Pin1Submission
-                    .fromOwnedBytes(digits.copyOf())
-                    .use { copy -> service.verifyAuthenticationPin(copy) }
+                submission.copy().use { copy -> service.verifyAuthenticationPin(copy) }
             } catch (failure: RuntimeException) {
                 digits.fill(0)
                 throw failure

@@ -125,9 +125,9 @@ internal sealed interface AuthenticationPreparationState {
  * [AuthenticationPurpose.needsPin1], are asked once per preparation and
  * held in memory until the card accepts them, answers about them, or the
  * preparation ends; a card that was not seen or lost
- * contact is waited for again. A VERIFY whose answer was lost may have
- * spent an attempt, so the held PIN goes to the card again only after the
- * attempts the card allows are read back unchanged.
+ * contact is waited for again. A cached PIN never survives a failed
+ * exchange. An entered PIN with a lost answer can be tried again only
+ * with uninterrupted custody and unchanged attempts remaining.
  *
  * A PIN 1 goes only to one card: a held one to the card it was verified
  * on, while that card's counter reads pristine, and an entered one to the
@@ -162,6 +162,7 @@ internal class AuthenticationPreparation(
 
     /** True while a VERIFY may have reached the card without an answer. */
     private var answerLost = false
+    private var attemptedGeneration: Long? = null
 
     fun start(
         purpose: AuthenticationPurpose,
@@ -246,6 +247,7 @@ internal class AuthenticationPreparation(
      */
     private suspend fun attempt(): Boolean {
         mutableState.value = AuthenticationPreparationState.WaitingForCard
+        if (answerLost && attemptedGeneration != pinCache.generation) releasePin()
         when (reachCard()) {
             CardReach.NONE -> {
                 return true
@@ -279,18 +281,37 @@ internal class AuthenticationPreparation(
         }
         if (heldFor == null) heldFor = card
         if (answerLost && !pinMayGoAgain(held, attempts)) return false
+        return verifyReadyCard(held, card, attempts)
+    }
+
+    /** Retry only a freshly entered PIN whose card presence is uninterrupted. */
+    private suspend fun verifyReadyCard(
+        held: Pin1Submission,
+        card: AuthenticationCardIdentity?,
+        attempts: Int?,
+    ): Boolean {
         attemptsBeforeVerify = attempts
         mutableState.value = AuthenticationPreparationState.Verifying
         answerLost = true
+        attemptedGeneration = pinCache.generation
         val answer = verifyHeld(held, card)
         val result = answer.result
         coroutineContext.ensureActive()
         when (result) {
             Pin1VerificationResult.CARD_UNAVAILABLE, Pin1VerificationResult.TRANSPORT_ERROR -> {
-                return true
+                if (!held.isHeld && attemptedGeneration == pinCache.generation) return true
+                if (held.isHeld && held.isLive()) pinCache.clear()
+                releasePin()
+                mutableState.value = AuthenticationPreparationState.Credentials(false, true)
+                return false
             }
 
             Pin1VerificationResult.VERIFIED -> {
+                if (!held.isLive()) {
+                    releasePin()
+                    fail(Pin1VerificationResult.CARD_UNAVAILABLE)
+                    return false
+                }
                 answerLost = false
                 val retention = Pin1Retention.of(card, attempts)
                 if (retention == null) {
@@ -363,7 +384,8 @@ internal class AuthenticationPreparation(
      */
     private suspend fun openOrganization(): Boolean {
         val held = heldPin
-        if (held == null) {
+        if (held == null || held.isHeld || (answerLost && attemptedGeneration != pinCache.generation)) {
+            releasePin()
             mutableState.value = AuthenticationPreparationState.Credentials(false, true)
             return false
         }
@@ -391,6 +413,7 @@ internal class AuthenticationPreparation(
     ): Pin1Submission? {
         val bound = heldFor
         if (bound != null && bound != card) releasePin()
+        if (answerLost && attemptedGeneration != pinCache.generation) releasePin()
         heldPin?.let { return it }
         val retention = Pin1Retention.of(card, attempts)
         if (retention == null) {
@@ -413,15 +436,15 @@ internal class AuthenticationPreparation(
         card: AuthenticationCardIdentity?,
     ): Pin1Verification {
         val candidate = held.copyBytes()
-        val submitted = held.copyBytes()
+        val submitted = held.copy()
         return try {
             backend.verify(
-                Pin1Submission.fromOwnedBytes(submitted),
+                submitted,
                 Pin1VerificationOutcome(candidate, pinCache, card, backend::invalidate),
             )
         } finally {
             candidate.fill(0)
-            submitted.fill(0)
+            submitted.close()
         }
     }
 
@@ -492,7 +515,7 @@ internal class AuthenticationPreparation(
         result: Pin1VerificationResult,
         attemptsLeft: Int? = null,
     ) {
-        if (result in PIN_ANSWERS) releasePin()
+        if (heldPin?.isHeld == true || result in PIN_ANSWERS) releasePin()
         mutableState.value = AuthenticationPreparationState.Failed(result, attemptsLeft)
     }
 
@@ -501,6 +524,7 @@ internal class AuthenticationPreparation(
         heldPin = null
         heldFor = null
         attemptsBeforeVerify = null
+        attemptedGeneration = null
         answerLost = false
     }
 

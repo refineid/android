@@ -16,16 +16,46 @@ class NativeAuthenticationSignReplyTest {
         val mode = AuthenticationSigningInputMode.WEB_EID
         var live = true
         assertFalse(WebEidCommandGuard.isLive())
-        assertThrows(IllegalStateException::class.java) {
-            WebEidCommandGuard.during(mode, { live }) {
-                assertTrue(WebEidCommandGuard.isLive())
-                live = false
-                assertFalse(WebEidCommandGuard.isLive())
-                error("cancelled")
+        Pin1Submission.from("0".repeat(PIN1_MINIMUM_LENGTH)).use { pin ->
+            assertThrows(IllegalStateException::class.java) {
+                WebEidCommandGuard.during(mode, { live }, pin) {
+                    assertTrue(WebEidCommandGuard.isLive())
+                    assertFalse(WebEidCommandGuard.isHeld())
+                    live = false
+                    assertFalse(WebEidCommandGuard.isLive())
+                    error("cancelled")
+                }
             }
         }
         live = true
         assertFalse(WebEidCommandGuard.isLive())
+    }
+
+    @Test
+    fun nativeGuardKeepsTheCheckoutTypeEvenWhenTheCardLeavesDuringACommand() {
+        for (mode in listOf(AuthenticationSigningInputMode.WEB_EID, AuthenticationSigningInputMode.PREHASHED)) {
+            val cache = AuthenticationPinCache()
+            val card = checkNotNull(AuthenticationCardIdentity.of("synthetic card".encodeToByteArray()))
+            val retention = checkNotNull(Pin1Retention.of(card, FINEID_PIN_TRY_LIMIT))
+            Pin1Submission.from("0".repeat(PIN1_MINIMUM_LENGTH)).use {
+                assertTrue(cache.recordVerified(it.copyBytes(), retention))
+            }
+            checkNotNull(cache.take(card)).use { checkedOut ->
+                checkedOut.copy().use { moved ->
+                    WebEidCommandGuard.during(mode, { true }, moved) {
+                        moved.consume {
+                            assertTrue(WebEidCommandGuard.isHeld())
+                            assertTrue(WebEidCommandGuard.isLive())
+                            cache.clear()
+                            assertFalse(WebEidCommandGuard.isLive())
+                            assertTrue(WebEidCommandGuard.isHeld())
+                        }
+                    }
+                }
+            }
+            assertFalse(WebEidCommandGuard.isHeld())
+            assertFalse(WebEidCommandGuard.isLive())
+        }
     }
 
     @Test

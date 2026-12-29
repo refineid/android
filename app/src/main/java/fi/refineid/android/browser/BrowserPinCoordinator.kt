@@ -164,19 +164,14 @@ internal class BrowserPinCoordinator(
             )
         }
 
-    /**
-     * The PIN 1 held for the card in [state]. A counter that reads below
-     * pristine leaves nothing held. A contactless card may not be in the
-     * field yet, so an unread counter keeps the held PIN; the card's own
-     * count before the VERIFY still refuses two or one attempts, and a
-     * blocked card answers for itself.
-     */
+    /** Only an active card with the full retry allowance may use a held submission. */
     private fun heldPin(
         cache: AuthenticationPinCache,
         state: CardState,
     ): Pin1Submission? {
+        if (!cardService.hasLiveCard) return null
         val card = state.card ?: return null
-        if (state.attemptsLeft != null && state.retention == null) {
+        if (state.retention == null) {
             cache.clear()
             return null
         }
@@ -192,12 +187,11 @@ internal class BrowserPinCoordinator(
         // Copy for the cache decision before the card call consumes the PIN.
         val cacheGeneration = pinCache?.generation
         val pinCopy = pin1.copyBytes()
-        val held = state.card?.let { card -> pinCache?.isVerified(pin1, card) } == true
         publishStatus(BrowserSignatureStatus.SIGNING)
         try {
             return when (
                 val result =
-                    if (cardService.requiresLocalPin && !held) {
+                    if (cardService.requiresLocalPin && !pin1.isHeld) {
                         val checked = Pin1Submission.fromOwnedBytes(pinCopy.copyOf())
                         val failure = cardService.verifyAuthenticationPin(checked).result.authenticationFailure()
                         if (failure == null) {
@@ -211,7 +205,9 @@ internal class BrowserPinCoordinator(
                     }
             ) {
                 is AuthenticationSignResult.Success -> {
-                    retainOutcome(pinCopy, PinOutcome.VERIFIED, cacheGeneration, state.retention, state.card)
+                    if (cardService.hasLiveCard) {
+                        retainOutcome(pinCopy, PinOutcome.VERIFIED, cacheGeneration, state.retention, state.card)
+                    }
                     publishStatus(BrowserSignatureStatus.SUCCEEDED)
                     result.signature
                 }

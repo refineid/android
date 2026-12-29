@@ -193,6 +193,22 @@ class BrowserPinCoordinatorTest {
     }
 
     @Test
+    fun aRememberedCertificateWithoutLivePresenceCannotSupplyOrRetainAPin() {
+        val cache = AuthenticationPinCache()
+        val card = ScriptedCardService(CERTIFICATE_A, FINEID_PIN_TRY_LIMIT)
+        val entered = ArrayDeque(listOf(SYNTHETIC_PIN1, OTHER_SYNTHETIC_PIN1))
+        val coordinator = scriptedCoordinator(card, cache, entered)
+        coordinator.sign(AuthenticationSigningAlgorithm.RSA_PKCS1_SHA256, SYNTHETIC_MESSAGE.copyOf()).close()
+        assertTrue(cache.hasPin)
+        card.hasLiveCard = false
+        cache.clear()
+        coordinator.sign(AuthenticationSigningAlgorithm.RSA_PKCS1_SHA256, SYNTHETIC_MESSAGE.copyOf()).close()
+        assertTrue(entered.isEmpty())
+        assertFalse(cache.hasPin)
+        coordinator.close()
+    }
+
+    @Test
     fun aPinAcceptedBelowAPristineCounterServesOnlyItsSignature() {
         val cache = AuthenticationPinCache()
         val card = ScriptedCardService(CERTIFICATE_A, ONE_ATTEMPT_SPENT)
@@ -225,6 +241,7 @@ class BrowserPinCoordinatorTest {
         var certificate: String,
         private val attempts: Int,
     ) : AuthenticationCardService {
+        override var hasLiveCard = true
         private val presented = mutableListOf<Pair<String, String>>()
 
         fun presentedTo(certificate: String): List<String> =
