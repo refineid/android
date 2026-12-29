@@ -36,6 +36,7 @@ use crate::card_management::{
     CardManagementFailure, CredentialHealthAnswer, InitialProbe, PinLengthsRead, PinManageOp,
     RegistrationStatus, activate_card, manage_pin, probe_health_on_channel,
 };
+use crate::citizen_issuers::{CitizenIssuerCache, current_ca, select_pair};
 use crate::organization_card::{
     CardClassificationFailure, ContactlessCardKind, classify_contactless_card,
 };
@@ -172,10 +173,10 @@ pub(crate) fn contactless_close(owner: ContactlessSessionOwner) {
     }
 }
 
-/// The latest on-card root CA certificate extracted from EF.4334.
+/// The root CA selected for the current card presence.
 static LAST_READ_ROOT_CA: Mutex<Option<RootCaCertificate>> = Mutex::new(None);
 
-/// The latest on-card intermediate CA certificate extracted from EF.4336.
+/// The issuing CA selected for the current card presence.
 static LAST_READ_INTERMEDIATE_CA: Mutex<Option<IntermediateCaCertificate>> = Mutex::new(None);
 
 pub(crate) fn get_last_read_root_ca() -> Option<RootCaCertificate> {
@@ -226,9 +227,52 @@ pub(crate) fn read_on_card_ca_certificates<T: CardTransport + Pkcs15Ops>(
     leaf: &OwnedCert,
 ) -> Result<(), CertificateReadFailure> {
     clear_last_read_ca_certificates();
-    let path = IssuerPath::discover(secure, leaf, LeafSlot::Authentication, &[])
+    let path = restore_after_discovery(secure, leaf, None)?;
+    publish_issuers(&path);
+    Ok(())
+}
+
+fn restore_after_discovery<T: CardTransport>(
+    secure: &mut T,
+    leaf: &OwnedCert,
+    fixed: Option<IssuerPath>,
+) -> Result<IssuerPath, CertificateReadFailure> {
+    let path = match fixed {
+        Some(path) => path,
+        None => IssuerPath::discover(secure, leaf, LeafSlot::Authentication, &[])
+            .map_err(map_pkcs15_error)?,
+    };
+    // Fixed files are under the MF and directory discovery can also leave
+    // PKCS#15. Restore it even when no CAs are present (e.g. EstEID 2025).
+    secure
+        .select_pkcs15_application()
         .map_err(map_pkcs15_error)?;
-    publish_issuers(secure, &path)
+    Ok(path)
+}
+
+/// Only a confirmed Finnish citizen profile on built-in NFC can use this
+/// shortcut. The authentication read selected PKCS#15 and the activation
+/// probes do not leave it, so a cache hit needs no further card commands.
+fn registration_issuers<T: CardTransport>(
+    secure: &mut T,
+    leaf: &OwnedCert,
+    owner: ContactlessSessionOwner,
+    scheme: refineid_auth::PinReferenceScheme,
+    cache: Option<&CitizenIssuerCache>,
+) -> Result<IssuerPath, CertificateReadFailure> {
+    if owner != ContactlessSessionOwner::Nfc || scheme != refineid_auth::PinReferenceScheme::Citizen
+    {
+        return restore_after_discovery(secure, leaf, None);
+    }
+    if let Some(path) = cache.and_then(|cache| cache.load(leaf)) {
+        return Ok(path);
+    }
+    let fixed = citizen_issuers(secure, leaf)?;
+    let path = restore_after_discovery(secure, leaf, fixed)?;
+    if let Some(cache) = cache {
+        cache.stage(leaf, &path);
+    }
+    Ok(path)
 }
 
 /// A cross-signed CA can verify the leaf but lead to a missing root.
@@ -255,28 +299,15 @@ fn citizen_issuers<T: CardTransport>(
         let Ok(candidate) = OwnedCert::from_der(raw.as_bytes()) else {
             return Ok(None);
         };
-        let view = candidate.view();
-        if now < view.not_before.unix_duration()
-            || now > view.not_after.unix_duration()
-            || candidate.issuer_constraints().is_none()
-        {
+        if !current_ca(&candidate, now) {
             return Ok(None);
         }
         candidates.push(candidate);
     }
-    let path = IssuerPath::select(leaf, &candidates);
-    match path.complete() {
-        Some((root, [issuer])) if issuer == &candidates[0] && root == &candidates[1] => {
-            Ok(Some(path))
-        }
-        _ => Ok(None),
-    }
+    Ok(select_pair(leaf, &candidates))
 }
 
-fn publish_issuers<T: CardTransport>(
-    secure: &mut T,
-    path: &IssuerPath,
-) -> Result<(), CertificateReadFailure> {
+fn publish_issuers(path: &IssuerPath) {
     let root_ca = path
         .complete()
         .and_then(|(root, _)| RootCaCertificate::from_owned(root.clone()).ok());
@@ -284,16 +315,8 @@ fn publish_issuers<T: CardTransport>(
         .intermediates()
         .first()
         .and_then(|ca| IntermediateCaCertificate::from_owned(ca.clone()).ok());
-    // `IssuerPath::discover` may select the MF for fallback CA files or follow
-    // an ODF/CDF path outside the PKCS#15 DF, so restore the PKCS#15
-    // application even when no CA files are present (e.g., on EstEID 2025).
-    // Publish the discovered CAs only after PKCS#15 restoration succeeds.
-    secure
-        .select_pkcs15_application()
-        .map_err(map_pkcs15_error)?;
     set_last_read_root_ca(root_ca);
     set_last_read_intermediate_ca(intermediate_ca);
-    Ok(())
 }
 
 /// The command of a CA certificate read that the card answered last.
@@ -424,11 +447,9 @@ pub(crate) enum ContactlessOpenOutcome {
 /// an identity. A failed probe cannot establish activation.
 fn open_registration<T: CardTransport>(
     secure: &mut T,
-    owner: ContactlessSessionOwner,
     progress: impl FnMut(refineid_pkcs15::CertificateProgress),
     passport: impl FnOnce(&mut T) -> Option<Vec<u8>>,
 ) -> ContactlessOpenOutcome {
-    clear_last_read_ca_certificates();
     let certificate = match read_authentication_certificate_with_discovery(secure, false, progress)
     {
         Ok(certificate) => certificate,
@@ -458,22 +479,6 @@ fn open_registration<T: CardTransport>(
             ));
         }
     };
-    let leaf = certificate.certificate();
-    let direct = if owner == ContactlessSessionOwner::Nfc
-        && preflight.scheme == refineid_auth::PinReferenceScheme::Citizen
-    {
-        citizen_issuers(secure, leaf)
-    } else {
-        Ok(None)
-    };
-    let discovery = match direct {
-        Ok(Some(path)) => publish_issuers(secure, &path),
-        Ok(None) => read_on_card_ca_certificates(secure, leaf),
-        Err(failure) => Err(failure),
-    };
-    if let Err(failure) = discovery {
-        return ContactlessOpenOutcome::Failure(failure);
-    }
     ContactlessOpenOutcome::Ready(certificate, preflight)
 }
 
@@ -489,6 +494,7 @@ pub(crate) fn contactless_connect<T: CardTransport>(
     transport: T,
     can_bytes: Vec<u8>,
     reader: Option<&PassportReader>,
+    issuer_cache: Option<&CitizenIssuerCache>,
     progress: impl FnMut(refineid_pkcs15::CertificateProgress),
 ) -> (ContactlessOpenOutcome, T) {
     // A fresh connect supersedes any session a prior card left behind on this transport.
@@ -497,11 +503,24 @@ pub(crate) fn contactless_connect<T: CardTransport>(
     // every protected read. Ordinary opens have no foreground observer.
     let live = || reader.is_none_or(PassportReader::live);
     let transport = Guarded::new(transport, live);
+    let mut issuers = None;
     let (outcome, transport, session) = match open_secure_channel(transport, can_bytes) {
         Ok(mut secure) => {
-            let outcome = open_registration(&mut secure, owner, progress, |channel| {
+            let mut outcome = open_registration(&mut secure, progress, |channel| {
                 reader.and_then(|r| r.passport(channel))
             });
+            if let ContactlessOpenOutcome::Ready(certificate, preflight) = &outcome {
+                match registration_issuers(
+                    &mut secure,
+                    certificate.certificate(),
+                    owner,
+                    preflight.scheme,
+                    issuer_cache,
+                ) {
+                    Ok(path) => issuers = Some(path),
+                    Err(failure) => outcome = ContactlessOpenOutcome::Failure(failure),
+                }
+            }
             let (transport, session) = secure.into_parts();
             (outcome, transport, session)
         }
@@ -517,13 +536,17 @@ pub(crate) fn contactless_connect<T: CardTransport>(
         if let ContactlessOpenOutcome::Passport(mut bytes) = outcome {
             bytes.fill(0);
         }
-        clear_last_read_ca_certificates();
         return (
             ContactlessOpenOutcome::Failure(CertificateReadFailure::CardUnavailable),
             transport,
         );
     }
 
+    // A cached pair never becomes visible through NativeCardCa before the
+    // foreground observer has confirmed that this open is still current.
+    if let Some(path) = issuers {
+        publish_issuers(&path);
+    }
     if let Some(pace) = session {
         let authentication = match &outcome {
             ContactlessOpenOutcome::Ready(leaf, _) => Some(leaf.clone()),
@@ -1586,7 +1609,6 @@ mod tests {
             let mut channel = super::Guarded::new(card, || live.get());
             let outcome = super::open_registration(
                 &mut channel,
-                ContactlessSessionOwner::Nfc,
                 |_| {},
                 |transport| {
                     live.set(keep_reading);
@@ -1617,6 +1639,7 @@ mod tests {
                     ApduCardTransport::new(exchange),
                     SYNTHETIC_CAN_DIGITS.to_vec(),
                     None,
+                    None,
                     |_| {},
                 );
                 assert!(matches!(
@@ -1644,6 +1667,7 @@ mod tests {
                 ApduCardTransport::new(exchange),
                 SYNTHETIC_CAN_DIGITS.to_vec(),
                 None,
+                None,
                 |_| {},
             );
             assert!(matches!(
@@ -1665,6 +1689,7 @@ mod tests {
                 refineid_pace::PaceDomain::BrainpoolP384r1,
             )),
             SYNTHETIC_CAN_DIGITS.to_vec(),
+            None,
             None,
             |_| {},
         );
@@ -1704,6 +1729,7 @@ mod tests {
             ContactlessSessionOwner::Nfc,
             ApduCardTransport::new(exchange),
             SYNTHETIC_CAN_DIGITS.to_vec(),
+            None,
             None,
             |_| {},
         );
@@ -1882,6 +1908,191 @@ mod tests {
             timeout_idx + 1,
             "no further APDU should follow an uncertain timeout"
         );
+    }
+
+    #[test]
+    fn only_a_current_pair_for_the_live_nfc_citizen_leaf_skips_issuer_commands() {
+        use std::fs;
+
+        use refineid_auth::PinReferenceScheme::{Citizen, Estonian, Organizational};
+        use refineid_cms::testkit::{
+            CertificateSpec, TestCurve, TestKey, ca_extensions, certificate,
+        };
+        use refineid_cms::x509::{DateTime, OwnedCert};
+        use refineid_pkcs15::fs::MAX_OBJECT_BYTES;
+
+        use super::ContactlessSessionOwner::{Nfc, UsbCcid};
+        use super::{CitizenIssuerCache, IssuerPath, registration_issuers};
+
+        const JANUARY: u8 = 1;
+        const FIRST_DAY: u8 = 1;
+        const START: u16 = 2020;
+        const END: u16 = 2040;
+        const EXPIRED: u16 = 2021;
+        const FUTURE: u16 = 2039;
+        let date = |year| DateTime::new(year, JANUARY, FIRST_DAY, 0, 0, 0).expect("date");
+        let issue = |subject: &str,
+                     issuer: &str,
+                     key: &TestKey,
+                     signer: &TestKey,
+                     extensions: Vec<Vec<u8>>,
+                     start,
+                     end| {
+            let der = certificate(
+                &CertificateSpec {
+                    serial: SYNTHETIC_CERT_SERIAL,
+                    subject,
+                    issuer,
+                    not_before: date(start),
+                    not_after: date(end),
+                    extensions,
+                },
+                key,
+                signer,
+            );
+            OwnedCert::from_der(&der).expect("synthetic certificate")
+        };
+        let root_key = TestKey::derive(TestCurve::P256, b"cache root");
+        let issuer_key = TestKey::derive(TestCurve::P256, b"cache issuer");
+        let leaf_key = TestKey::derive(TestCurve::P256, b"cache leaf");
+        let other_key = TestKey::derive(TestCurve::P256, b"other issuer");
+        let root = |start, end| {
+            issue(
+                "Root",
+                "Root",
+                &root_key,
+                &root_key,
+                ca_extensions(),
+                start,
+                end,
+            )
+        };
+        let issuer = |start, end| {
+            issue(
+                "CA",
+                "Root",
+                &issuer_key,
+                &root_key,
+                ca_extensions(),
+                start,
+                end,
+            )
+        };
+        let leaf = |signer, end| issue("Holder", "CA", &leaf_key, signer, Vec::new(), START, end);
+        let live = leaf(&issuer_key, END);
+        let ca = issuer(START, END);
+        let anchor = root(START, END);
+        let path = IssuerPath::select(&live, &[ca.clone(), anchor.clone()]);
+
+        let directory = std::env::temp_dir().join(format!("nfc-issuers-{}", std::process::id()));
+        fs::create_dir(&directory).expect("test directory");
+        CitizenIssuerCache::new(directory.join("pair")).stage(&live, &path);
+        fs::rename(directory.join("pair.pending"), directory.join("pair"))
+            .expect("accept live pair");
+        let mut files = fs::read_dir(&directory).expect("cache directory");
+        let file = files.next().expect("pair").expect("file").path();
+        assert!(files.next().is_none());
+        let pair = [ca.to_der(), anchor.to_der()].concat();
+        let stored = fs::read(&file).expect("public CAs with binding");
+        assert_eq!(&stored[refineid_digest::SHA256_LEN..], pair);
+
+        // A new instance has no in-memory state. Any APDU would fail.
+        let cache = CitizenIssuerCache::new(directory.join("pair"));
+        let mut card = transport();
+        let hit = registration_issuers(&mut card, &live, Nfc, Citizen, Some(&cache));
+        assert_eq!(hit, Ok(path));
+        assert_eq!(card.into_exchange().blocks, 0);
+
+        let miss = |leaf: &OwnedCert, owner, scheme| {
+            let mut card = transport();
+            let result = registration_issuers(&mut card, leaf, owner, scheme, Some(&cache));
+            assert_eq!(result, Err(CertificateReadFailure::CardUnavailable));
+            assert_eq!(card.into_exchange().blocks, 1);
+        };
+        miss(&live, UsbCcid, Citizen);
+        miss(&live, Nfc, Estonian);
+        miss(&live, Nfc, Organizational);
+        miss(&leaf(&other_key, END), Nfc, Citizen);
+        // Same signing key and issuer name could be cross-signed to a different root.
+        let replacement = issue(
+            "Replacement",
+            "CA",
+            &leaf_key,
+            &issuer_key,
+            Vec::new(),
+            START,
+            END,
+        );
+        miss(&replacement, Nfc, Citizen);
+        miss(&leaf(&issuer_key, EXPIRED), Nfc, Citizen);
+
+        // A same-name issuer without CA constraints cannot serve the leaf.
+        let non_ca = issue("CA", "Root", &issuer_key, &root_key, Vec::new(), START, END);
+        let mut corrupt = pair.clone();
+        *corrupt.last_mut().expect("root signature") ^= 1;
+        for invalid in [
+            [issuer(START, EXPIRED).to_der(), anchor.to_der()].concat(),
+            [issuer(FUTURE, END).to_der(), anchor.to_der()].concat(),
+            [ca.to_der(), root(START, EXPIRED).to_der()].concat(),
+            [ca.to_der(), root(FUTURE, END).to_der()].concat(),
+            [non_ca.to_der(), anchor.to_der()].concat(),
+            [anchor.to_der(), ca.to_der()].concat(),
+            [pair, ca.to_der()].concat(),
+            ca.to_der(),
+            corrupt,
+            vec![0; MAX_OBJECT_BYTES + MAX_OBJECT_BYTES + 1],
+            Vec::new(),
+        ] {
+            let mut record = refineid_digest::Sha256::of(&live.to_der())
+                .as_bytes()
+                .to_vec();
+            record.extend_from_slice(&invalid);
+            fs::write(&file, record).expect("replace test pair");
+            miss(&live, Nfc, Citizen);
+        }
+        fs::remove_dir_all(directory).expect("remove synthetic cache");
+        miss(&live, Nfc, Citizen);
+    }
+
+    /// Reuse a scripted fixed pair. Losing the field exactly at PKCS#15
+    /// restoration must fail the open and leave nothing for a later tap.
+    fn check_cold_citizen_cache(
+        card: impl refineid_apdu::CardTransport,
+        leaf: &refineid_cms::x509::OwnedCert,
+        reads: usize,
+    ) {
+        use std::{cell::Cell, fs};
+
+        use refineid_auth::PinReferenceScheme::Citizen;
+
+        use super::{CitizenIssuerCache, Guarded, registration_issuers};
+
+        let directory = std::env::temp_dir().join(format!("cold-issuers-{}", std::process::id()));
+        fs::create_dir(&directory).expect("test directory");
+        let cache = CitizenIssuerCache::new(directory.join("pair"));
+        let remaining = Cell::new(reads);
+        let mut interrupted = Guarded::new(card, || {
+            let count = remaining.get();
+            remaining.set(count.saturating_sub(1));
+            count > 0
+        });
+        let owner = ContactlessSessionOwner::Nfc;
+        assert_eq!(
+            registration_issuers(&mut interrupted, leaf, owner, Citizen, Some(&cache)),
+            Err(CertificateReadFailure::CardUnavailable)
+        );
+        assert!(fs::read_dir(&directory).expect("empty").next().is_none());
+
+        let mut connected = interrupted.into_inner();
+        let path = registration_issuers(&mut connected, leaf, owner, Citizen, Some(&cache))
+            .expect("restored channel");
+        assert!(cache.load(leaf).is_none());
+        fs::rename(directory.join("pair.pending"), directory.join("pair"))
+            .expect("accept live pair");
+        assert_eq!(cache.load(leaf), Some(path));
+        fs::remove_dir_all(directory).expect("remove synthetic cache");
+        registration_issuers(&mut connected, leaf, owner, Citizen, Some(&cache))
+            .expect("unwritable cache cannot fail an open");
     }
 
     #[test]
@@ -2129,14 +2340,17 @@ mod tests {
             });
             let path = super::citizen_issuers(&mut direct, &org_leaf).expect("direct read");
             assert_eq!(path.is_some(), matches);
-            let commands = direct.into_exchange().commands;
+            let exchange = direct.into_exchange();
             const SELECTS_PER_FILE: usize = 2;
             const SHORT_READ_BYTES: usize = 223;
             let expected: usize = [candidate, &org_root]
                 .iter()
                 .map(|ca| SELECTS_PER_FILE + ca.to_der().len().div_ceil(SHORT_READ_BYTES))
                 .sum();
-            assert_eq!(commands.len(), expected);
+            assert_eq!(exchange.commands.len(), expected);
+            if matches {
+                check_cold_citizen_cache(ApduCardTransport::new(exchange), &org_leaf, expected);
+            }
         }
         let mut gone = transport();
         assert!(matches!(

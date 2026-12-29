@@ -27,7 +27,7 @@ internal object RappCardRead {
     const val TIMEOUT_MS = AuthenticationCardReads.TIMEOUT_MS
 
     /** Allow a full NFC exchange and session setup before giving up on a read. */
-    private const val QUALIFIED_READ_TIMEOUT_MS = 20_000L
+    const val QUALIFIED_READ_TIMEOUT_MS = 20_000L
 
     /** The count of a blocked PIN. */
     private const val BLOCKED_ATTEMPTS = 0

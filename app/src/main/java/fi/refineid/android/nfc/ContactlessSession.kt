@@ -24,6 +24,7 @@ import fi.refineid.android.core.NativeCardSessionMaterial
 import fi.refineid.android.core.NativeCertificateReadFailure
 import fi.refineid.android.core.NativeCertificateReadResult
 import fi.refineid.android.core.NativeContactlessCore
+import fi.refineid.android.core.NativeContactlessOpenResult
 import fi.refineid.android.core.NativeContactlessSession
 import fi.refineid.android.core.NativePin2PreflightFailure
 import fi.refineid.android.core.NativePin2PreflightResult
@@ -39,6 +40,8 @@ import fi.refineid.android.core.verifiedAuthenticationResult
 import fi.refineid.android.core.verifiedQualifiedResult
 import fi.refineid.android.core.verifyPin1OnHeldChannel
 import fi.refineid.android.diagnostics.AppTrace
+import fi.refineid.android.rapp.RappSigningEvidence
+import fi.refineid.android.rapp.RappSigningRead
 import java.io.IOException
 
 /**
@@ -52,7 +55,8 @@ import java.io.IOException
  * across operations. If the field drops and the stack re-polls the card
  * ([adopt]), the held session is dropped and signing falls back to the
  * resting-tag path that reconnects ISO-DEP and re-runs PACE per operation.
- * Qualified (PIN2) operations always take that per-operation path.
+ * PIN2 operations take that per-operation path. Public signing discovery
+ * may reuse the original authenticated channel while it stays live.
  */
 internal class ContactlessSession(
     private var isoDep: IsoDep,
@@ -65,6 +69,7 @@ internal class ContactlessSession(
     override val hasHeldChannel: Boolean get() = pin1Channel.isLive
     private val ownerThread = Thread.currentThread()
     private var isClosed = false
+    private var openingChannel = heldSession
 
     /**
      * Replace the tag handle after the stack re-polled the resting
@@ -145,27 +150,27 @@ internal class ContactlessSession(
                             NfcNativeBlockExchange(IsoDepCardChannel(isoDep)),
                         )
                 ) {
-                    is fi.refineid.android.core.NativeContactlessOpenResult.Success -> {
+                    is NativeContactlessOpenResult.Success -> {
                         opened.certificate.close()
                         material.cachePin1Preflight(opened.preflight)
                         heldSession = true
                         null
                     }
 
-                    is fi.refineid.android.core.NativeContactlessOpenResult.Passport -> {
+                    is NativeContactlessOpenResult.Passport -> {
                         opened.document.close()
                         closeIsoDep()
                         fi.refineid.android.core.Pin1VerificationResult.SAFETY_REFUSED
                     }
 
-                    is fi.refineid.android.core.NativeContactlessOpenResult.ActivationRequired -> {
+                    is NativeContactlessOpenResult.ActivationRequired -> {
                         // The native open retains this channel; nothing here will use it.
                         NativeContactlessSession.close()
                         closeIsoDep()
                         fi.refineid.android.core.Pin1VerificationResult.SAFETY_REFUSED
                     }
 
-                    is fi.refineid.android.core.NativeContactlessOpenResult.Failure -> {
+                    is NativeContactlessOpenResult.Failure -> {
                         // A bridge fault can follow a native open that kept its channel.
                         NativeContactlessSession.close()
                         closeIsoDep()
@@ -196,6 +201,7 @@ internal class ContactlessSession(
         if (heldSession) {
             NativeContactlessSession.close()
             heldSession = false
+            openingChannel = false
         }
     }
 
@@ -274,15 +280,75 @@ internal class ContactlessSession(
         )
     }
 
-    /** Reuse the setup channel only if the health probe left it open. */
-    fun readSetupCertificate(): NativeCertificateReadResult<NativeQualifiedCertificate> {
+    /** Health for a named identity must never fall back to another channel after a lost field. */
+    fun signingHealth(): CardManagementResult<CredentialHealth> {
         checkOwnerThread()
-        if (heldSession && tagReachable { isoDep.isConnected }) {
-            return NativeContactlessSession.readQualifiedCertificateOnSession(
+        check(!isClosed)
+        val result =
+            NativeCardManagement.contactlessProbeCredentialHealthOnSession(
+                readPinLengths = false,
                 exchange = NfcNativeBlockExchange(IsoDepCardChannel(isoDep)),
             )
+        if (result is CardManagementResult.Failure && heldSession) {
+            releaseHeldSession()
+            closeIsoDep()
         }
-        return readQualifiedCertificate()
+        return result
+    }
+
+    /** RAPP section 8.4. Bind the live identity, credential health and public file to one PACE channel. */
+    fun discoverSigning(expected: RappSigningRead): RappSigningEvidence? {
+        checkOwnerThread()
+        check(!isClosed)
+        val exchange = NfcNativeBlockExchange(IsoDepCardChannel(isoDep))
+
+        fun leaf() = NativeContactlessSession.readQualifiedCertificateOnSession(exchange)
+
+        if (openingChannel && hasHeldChannel) {
+            return expected.discover(
+                material.requireAuthenticationCertificate(),
+                material.requirePin1Preflight().referenceScheme,
+                ::signingHealth,
+                ::leaf,
+            )
+        }
+        // A re-polled handle can belong to another card. The session's cached identity no longer suffices.
+        if (heldSession) {
+            releaseHeldSession()
+            closeIsoDep()
+        }
+        if (!reconnect()) return RappSigningEvidence.interrupted()
+        return try {
+            when (val live = NativeContactlessSession.connect(can.copyOf(), exchange)) {
+                is NativeContactlessOpenResult.Success -> {
+                    live.certificate.use {
+                        expected.discover(it, live.preflight.referenceScheme, ::signingHealth, ::leaf)
+                    }
+                }
+
+                is NativeContactlessOpenResult.Failure -> {
+                    when (live.kind) {
+                        NativeCertificateReadFailure.CARD_UNAVAILABLE,
+                        NativeCertificateReadFailure.TRANSPORT_ERROR,
+                        -> RappSigningEvidence.interrupted()
+
+                        else -> null
+                    }
+                }
+
+                is NativeContactlessOpenResult.ActivationRequired -> {
+                    null
+                }
+
+                is NativeContactlessOpenResult.Passport -> {
+                    live.document.close()
+                    null
+                }
+            }
+        } finally {
+            NativeContactlessSession.close()
+            closeIsoDep()
+        }
     }
 
     /**

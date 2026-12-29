@@ -4,6 +4,7 @@
 package fi.refineid.android.rapp
 
 import fi.refineid.android.core.AuthenticationCardIdentity
+import fi.refineid.android.core.NativePinReferenceScheme
 import fi.refineid.android.core.TravelFields
 import uniffi.refineid_rapp.RappBridgeAction
 import uniffi.refineid_rapp.RappBridgeActionKind
@@ -149,16 +150,53 @@ internal sealed interface RappOfferedCard {
         val certificate: RappCertificate,
         val signing: RappSigningAvailability,
         val qualified: RappCertificate? = null,
+        val deferredProfile: NativePinReferenceScheme? = null,
     ) : RappOfferedCard {
-        /** The leaf is local evidence and is never part of card.status. */
-        fun admits(leaf: RappCertificate): Boolean =
-            signing == RappSigningAvailability.AVAILABLE &&
-                qualified == leaf &&
-                RappSigningEvidence.assess(leaf.toWire()) == RappSigningAvailability.AVAILABLE
+        /** An unchecked file may be requested only on the built-in reader of the registered personal card. */
+        fun permitsRead(route: RappCardRoute): Boolean =
+            when (signing) {
+                RappSigningAvailability.AVAILABLE -> {
+                    qualified != null
+                }
 
-        override fun equals(other: Any?): Boolean =
-            other is Present && certificate == other.certificate && signing == other.signing &&
-                qualified == other.qualified
+                RappSigningAvailability.ON_DEMAND -> {
+                    route is RappCardRoute.Nfc && qualified == null &&
+                        deferredProfile != null && deferredProfile != NativePinReferenceScheme.ORGANIZATIONAL
+                }
+
+                else -> {
+                    false
+                }
+            }
+
+        /** A new positive health check can restore discovery, but cannot clear a known file failure. */
+        fun restoresSigning(
+            route: RappCardRoute,
+            restriction: RappSigningEvidence,
+        ): Boolean =
+            if (signing == RappSigningAvailability.ON_DEMAND) {
+                !restriction.rejectedLeaf && permitsRead(route)
+            } else {
+                qualified?.let(::admits) == true
+            }
+
+        /** The leaf is local evidence and is never part of card.status. */
+        fun admits(leaf: RappCertificate): Boolean {
+            val matches =
+                when (signing) {
+                    RappSigningAvailability.AVAILABLE -> qualified == leaf
+                    RappSigningAvailability.ON_DEMAND -> qualified == null && deferredProfile != null
+                    else -> false
+                }
+            return matches && certificate != leaf &&
+                RappSigningEvidence.assess(leaf.toWire()) == RappSigningAvailability.AVAILABLE
+        }
+
+        override fun equals(other: Any?): Boolean {
+            if (other !is Present) return false
+            return certificate == other.certificate && signing == other.signing &&
+                qualified == other.qualified && deferredProfile == other.deferredProfile
+        }
 
         override fun hashCode(): Int = certificate.hashCode()
     }

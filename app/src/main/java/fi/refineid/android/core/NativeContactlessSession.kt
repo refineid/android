@@ -4,6 +4,7 @@
 package fi.refineid.android.core
 
 import fi.refineid.android.diagnostics.AppTrace
+import java.io.File
 
 /**
  * Which physical contactless transport owns a retained native PACE session.
@@ -30,6 +31,21 @@ internal enum class ContactlessSessionOwner(
  * the session's whole lifetime, such as a USB PICC reader.
  */
 internal object NativeContactlessSession {
+    /** Serialize the final probe generation check and rename with generation changes, never with NFC I/O. */
+    val issuerPublication = Any()
+
+    @Volatile
+    private var citizenIssuers: CitizenIssuerFiles? = null
+
+    /** Native code reads only public issuer candidates, after a live NFC citizen preflight. */
+    fun configureCitizenIssuerCache(directory: File?) {
+        citizenIssuers = directory?.let(::CitizenIssuerFiles)
+    }
+
+    fun forgetCitizenIssuers() {
+        citizenIssuers?.forget()
+    }
+
     /**
      * Runs one PACE handshake with the transferred CAN, reads the PKCS#15
      * authentication certificate and counter-safe PIN1 preflight inside secure
@@ -43,6 +59,8 @@ internal object NativeContactlessSession {
         owner: ContactlessSessionOwner = ContactlessSessionOwner.NFC,
         passport: TravelObserver? = null,
         extendedPassport: Boolean = false,
+        // Reconnects may reuse a public issuer pair, but only identity discovery may replace it.
+        currentProbe: () -> Boolean = { false },
     ): NativeContactlessOpenResult {
         val extended = extendedPassport && owner == ContactlessSessionOwner.NFC && exchange != null && passport != null
         val startedAt = AppTrace.nativeContactlessOpenStarted()
@@ -51,24 +69,35 @@ internal object NativeContactlessSession {
                 canCopy.fill(0)
                 NativeContactlessOpenResult.Failure(NativeCertificateReadFailure.BRIDGE_ERROR)
             } else {
+                var issuers: CitizenIssuerFiles.Open? = null
+                var accepted = false
                 try {
-                    NativeContactlessOpenReply.decode(
-                        contactlessConnectNative(
-                            owner = owner.wireValue,
-                            can = canCopy,
-                            callback = exchange,
-                            observer = passport,
-                            extendedPassport = extended,
-                        ),
-                        allowPassport = passport != null,
-                        allowPassportImages = extended,
-                    )
+                    if (owner == ContactlessSessionOwner.NFC) issuers = citizenIssuers?.begin()
+                    NativeContactlessOpenReply
+                        .decode(
+                            contactlessConnectNative(
+                                owner = owner.wireValue,
+                                can = canCopy,
+                                callback = exchange,
+                                observer = passport,
+                                extendedPassport = extended,
+                                issuerFile = issuers?.path,
+                            ),
+                            allowPassport = passport != null,
+                            allowPassportImages = extended,
+                        ).also {
+                            accepted =
+                                it is NativeContactlessOpenResult.Success && passport?.isLive() != false
+                        }
                 } catch (_: LinkageError) {
                     NativeContactlessOpenResult.Failure(NativeCertificateReadFailure.BRIDGE_ERROR)
                 } catch (_: RuntimeException) {
                     NativeContactlessOpenResult.Failure(NativeCertificateReadFailure.BRIDGE_ERROR)
                 } finally {
                     canCopy.fill(0)
+                    synchronized(issuerPublication) {
+                        issuers?.finish(accepted && currentProbe())
+                    }
                 }
             }
         AppTrace.nativeContactlessOpenCompleted(
@@ -302,6 +331,7 @@ internal object NativeContactlessSession {
         callback: Any?,
         observer: Any?,
         extendedPassport: Boolean,
+        issuerFile: ByteArray?,
     ): ByteArray
 
     @JvmStatic

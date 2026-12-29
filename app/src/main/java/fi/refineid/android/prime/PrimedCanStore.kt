@@ -9,6 +9,7 @@ import android.security.keystore.KeyProperties
 import androidx.core.content.edit
 import fi.refineid.android.core.AuthenticationCardIdentity
 import fi.refineid.android.core.CanSubmission
+import fi.refineid.android.core.NativeContactlessSession
 import fi.refineid.android.core.NativePinReferenceScheme
 import fi.refineid.android.rapp.RappSigningEvidence
 import uniffi.refineid_rapp.RappSigningAvailability
@@ -169,6 +170,8 @@ internal class PrimedCanStore(
                     ).remove(ENTRY_ORGANIZATION)
                     .remove(ENTRY_CITIZEN_TRAVEL)
                     .remove(ENTRY_SIGNING_READY)
+                    .remove(ENTRY_DEFERRED_PROFILE)
+                    .remove(ENTRY_REJECTED_LEAF)
                     .remove(ENTRY_INITIAL_PIN2)
                     .remove(ENTRY_QUALIFIED_CERT)
                     .commit()
@@ -226,19 +229,34 @@ internal class PrimedCanStore(
                 remove(ENTRY_CITIZEN_TRAVEL)
                 remove(ENTRY_QUALIFIED_CERT)
                 remove(ENTRY_SIGNING_READY)
+                remove(ENTRY_DEFERRED_PROFILE)
+                remove(ENTRY_REJECTED_LEAF)
                 remove(ENTRY_INITIAL_PIN2)
             }
             if (der != null && profile != null) {
                 putBoolean(ENTRY_CITIZEN_TRAVEL, citizen)
             }
-            if (der != null && signing != null && (changed || !signing.interrupted)) {
-                putBoolean(ENTRY_SIGNING_READY, signing.availability == RappSigningAvailability.AVAILABLE)
-                putBoolean(ENTRY_INITIAL_PIN2, signing.availability == RappSigningAvailability.PIN2_CHANGE_REQUIRED)
-                val leaf = signing.qualified
-                if (leaf == null) {
-                    remove(ENTRY_QUALIFIED_CERT)
-                } else {
-                    putString(ENTRY_QUALIFIED_CERT, Base64.getEncoder().encodeToString(leaf))
+            if (der != null && signing != null && !signing.interrupted) {
+                val deferred = signing.deferredProfile
+                // An expired cache entry cannot suppress discovery on a healthy registration.
+                val keepLeaf = !changed && deferred != null && signingAvailability == RappSigningAvailability.AVAILABLE
+                val rejected = !changed && preferences.getBoolean(ENTRY_REJECTED_LEAF, false)
+                if (!keepLeaf) {
+                    putBoolean(ENTRY_SIGNING_READY, signing.qualified != null)
+                    putBoolean(ENTRY_INITIAL_PIN2, signing.availability == RappSigningAvailability.PIN2_CHANGE_REQUIRED)
+                    if (deferred != null && deferred == profile && !rejected) {
+                        putString(ENTRY_DEFERRED_PROFILE, deferred.name)
+                    } else {
+                        remove(ENTRY_DEFERRED_PROFILE)
+                    }
+                    val leaf = signing.qualified
+                    if (leaf == null) {
+                        remove(ENTRY_QUALIFIED_CERT)
+                        if (signing.rejectedLeaf) putBoolean(ENTRY_REJECTED_LEAF, true)
+                    } else {
+                        remove(ENTRY_REJECTED_LEAF)
+                        putString(ENTRY_QUALIFIED_CERT, Base64.getEncoder().encodeToString(leaf))
+                    }
                 }
             }
             if (der != null) {
@@ -258,21 +276,39 @@ internal class PrimedCanStore(
             return readAuthCertificateDer()?.let(AuthenticationCardIdentity::of)
         }
 
+    val deferredSigningProfile: NativePinReferenceScheme?
+        @Synchronized get() {
+            if (!hasAccessNumber() || isOrganizationPrimed() || !hasAuthCertificate()) return null
+            val name = preferences.getString(ENTRY_DEFERRED_PROFILE, null)
+            return NativePinReferenceScheme.entries.firstOrNull {
+                it != NativePinReferenceScheme.ORGANIZATIONAL && it.name == name
+            }
+        }
+
     val signingAvailability: RappSigningAvailability
         @Synchronized get() =
             when {
-                preferences.getBoolean(ENTRY_INITIAL_PIN2, false) -> RappSigningAvailability.PIN2_CHANGE_REQUIRED
+                preferences.getBoolean(ENTRY_INITIAL_PIN2, false) -> {
+                    RappSigningAvailability.PIN2_CHANGE_REQUIRED
+                }
 
-                preferences.getBoolean(
-                    ENTRY_SIGNING_READY,
-                    false,
-                ) -> RappSigningEvidence.assess(readQualifiedCertificateDer())
+                preferences.getBoolean(ENTRY_SIGNING_READY, false) -> {
+                    val leaf = readQualifiedCertificateDer()
+                    RappSigningEvidence.assess(leaf?.takeUnless { it.contentEquals(readAuthCertificateDer()) })
+                }
 
-                else -> RappSigningAvailability.UNAVAILABLE
+                deferredSigningProfile != null -> {
+                    RappSigningAvailability.ON_DEMAND
+                }
+
+                else -> {
+                    RappSigningAvailability.UNAVAILABLE
+                }
             }
 
     @Synchronized
     fun clear() {
+        if (preferenceName == DEFAULT_PREFERENCE_NAME) NativeContactlessSession.forgetCitizenIssuers()
         registrationGeneration++
         val cleared = preferences.edit().clear().commit()
         if (!cleared) {
@@ -322,6 +358,8 @@ internal class PrimedCanStore(
         const val ENTRY_HOLDER_NAME = "holder_name"
         const val ENTRY_AUTH_CERT = "auth_cert_der"
         const val ENTRY_CITIZEN_TRAVEL = "citizen_travel"
+        const val ENTRY_DEFERRED_PROFILE = "deferred_signing_profile"
+        const val ENTRY_REJECTED_LEAF = "rejected_signing_leaf"
         const val ENTRY_SIGNING_READY = "signing_ready"
         const val ENTRY_INITIAL_PIN2 = "initial_pin2"
         const val ENTRY_QUALIFIED_CERT = "qualified_cert_der"

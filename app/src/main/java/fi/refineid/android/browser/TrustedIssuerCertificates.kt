@@ -13,7 +13,7 @@ import java.security.cert.X509Certificate
 /**
  * Loads intermediate issuer candidates for TLS client-certificate chain
  * building strictly offline: verified `CA/QC` certificates from the local
- * EU Trusted Lists cache plus any in-memory issuing CA read during the
+ * EU Trusted Lists cache plus any in-memory issuing CA selected for the
  * current card presence. Performs zero network I/O.
  */
 internal object TrustedIssuerCertificates {

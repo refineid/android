@@ -71,28 +71,58 @@ has its own total.
 
 ### Comparison with iPhone setup
 
-Both platforms can display a saved registration without a tap and read
-the initial authentication certificate in chunks of up to 223 bytes.
-Both reuse the leaf during setup. On a continuous Android NFC session
-the first health check keeps the application selected by issuer
-discovery. Reading the qualified file starts at MF and selects eSign
-itself. Together these skip two redundant application selections when
-both reads run. A new channel, credential operation or later health
-check still establishes its own context.
+Both platforms display a saved registration without a tap. When a personal
+card opens on Android's built-in NFC reader, the phone checks its live
+authentication certificate and activation. It keeps the PKCS#15 selection
+for the initial credential check. Signing eligibility needs a positive
+PIN 2 status. The phone defers the qualified certificate until document
+selection. See [signing availability](0013-rapp-android.md#signing-availability).
 
 The [iPhone flow](https://github.com/refineid/apple/blob/main/Documentation/design/nfc-reads.md)
-can use a cached issuer, read a complete chip serial from a 32-byte
-TokenInfo window and defer signing discovery. Android still reads the
-issuer from the card and can read the qualified certificate at setup.
-For a Finnish citizen card on built-in NFC, the browser needs the
-intermediate for TLS presentation. Android tries EF.4336 and EF.4334
-first. Both CAs must be current and Core must link the live leaf through
-the intermediate to the self-signed root. A complete fixed pair takes
-precedence over other possible directory paths. This saves the directory
-scan and grants no trust. An absent, expired, malformed or unrelated CA
-falls back to directory discovery, as does a cross-signed intermediate
-whose root is missing. Transport failure ends the read. USB, organization
-and Estonian cards keep their existing issuer search.
+also reads a complete chip serial from a 32-byte TokenInfo window.
+Android still uses a full live authentication leaf for a new NFC channel.
+[Core #141](https://github.com/refineid/core/issues/141) tracks recognition
+using a bounded serial read.
+
+#### Finnish citizen issuer cache
+
+For TLS presentation Android keeps one issuing CA and root pair in
+private, backup-excluded storage. The record includes the authentication
+certificate fingerprint from discovery. Every reuse requires the same
+live certificate, a confirmed Finnish citizen profile, current dates,
+CA constraints and a complete path selected by Core from that leaf
+through the issuer to the self-signed root. This saves card transfers.
+The cache confers no trust or authority to use a key.
+
+On a miss Android tries EF.4336 and EF.4334, then Core directory
+discovery if the pair is incomplete or invalid. A transport error ends
+the read. USB, organization and Estonian cards keep their existing search.
+A candidate replaces the saved pair only after PKCS#15 restoration and
+acceptance of the same NFC open. Forgetting the registration deletes
+the pair and cancels an outstanding update. An abandoned staging file
+cannot supply the next open.
+
+#### Older Finnish citizen card
+
+One development phone read the same older card using built-in NFC with
+no USB reader. After one read with an empty issuer cache, the app was
+restarted twice without clearing the registration. Each run reached
+the ready state without a PIN or signing operation.
+
+| Setup operation | Exchanges | Time in card calls | Waiting to ready |
+|---|---:|---:|---:|
+| Empty issuer cache | 114 | 8.13 s | 8.77 s |
+| First restart | 30 | 2.92 s | 3.35 s |
+| Second restart | 30 | 2.93 s | 3.38 s |
+
+The 84 avoided exchanges covered issuer discovery and restoration.
+Deferring the qualified file separately removed 14 exchanges from the
+previous 128-command setup on this card. The repeat opens still used
+eight exchanges to establish the channel, ten for the authentication
+certificate and twelve for live checks. The time in card calls sums
+transceive durations, including the first call. The other column uses
+the phone's waiting and ready events with the card already in place.
+These timings exclude travel details, which require a separate request.
 
 ### Device measurements
 

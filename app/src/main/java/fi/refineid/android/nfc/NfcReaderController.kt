@@ -49,7 +49,9 @@ import fi.refineid.android.core.readOnOwnerThread
 import fi.refineid.android.diagnostics.AppTrace
 import fi.refineid.android.prime.PrimedCanStore
 import fi.refineid.android.prime.needsRegistration
+import fi.refineid.android.rapp.RappCardRoute
 import fi.refineid.android.rapp.RappSigningEvidence
+import fi.refineid.android.rapp.RappSigningRead
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withTimeoutOrNull
@@ -128,7 +130,7 @@ internal class NfcReaderController(
     @Volatile
     private var probeGeneration = 0
         set(value) {
-            field = value
+            synchronized(NativeContactlessSession.issuerPublication) { field = value }
             identityProgress.clear()
             operationProgress.clear()
         }
@@ -1335,9 +1337,9 @@ internal class NfcReaderController(
             )
         activeSession = session
         val signing =
-            RappSigningEvidence.read(
-                session.probeCredentialHealth(readPinLengths = false),
-                session::readSetupCertificate,
+            RappSigningEvidence.forPriming(
+                opened.preflight.referenceScheme,
+                session.signingHealth(),
             )
         if (primedCardStored) {
             primedCanStore.writeAuthCertificateDer(certDer, signing, opened.preflight.referenceScheme)
@@ -1522,6 +1524,7 @@ internal class NfcReaderController(
                     exchange,
                     passport = observer,
                     extendedPassport = observer != null && channel.supportsExtendedReads(),
+                    currentProbe = { generation == probeGeneration },
                 )
             if (read != null && (!read.observer.isLive() || generation != probeGeneration)) {
                 (opened as? NativeContactlessOpenResult.Passport)?.document?.close()
@@ -1709,6 +1712,43 @@ internal class NfcReaderController(
 
     internal val sessionGeneration: Int
         get() = probeGeneration
+
+    /** A public read for one selected registration. A late or cancelled answer cannot update the offer. */
+    suspend fun readDeferredSigning(expected: RappSigningRead): RappSigningEvidence? {
+        val route = expected.insertion.route as? RappCardRoute.Nfc ?: return null
+        val generation = probeGeneration
+        return suspendCancellableCoroutine { continuation ->
+            fun current() =
+                continuation.isActive && generation == probeGeneration &&
+                    route.registration == primedCanStore.registrationGeneration
+
+            readOnOwnerThread(
+                probeExecutor,
+                mainHandler,
+                ::current,
+                { activeSession as? ContactlessSession },
+                {},
+                { evidence: RappSigningEvidence? -> continuation.resume(evidence) },
+            ) { card ->
+                if (!expected.offer.certificate
+                        .toWire()
+                        .contentEquals(currentAuthCertDer)
+                ) {
+                    return@readOnOwnerThread null
+                }
+                operationProgress
+                    .observeWhile(
+                        NfcOperationProgress.Work.SESSION,
+                        ::current,
+                        { it?.qualified != null },
+                    ) {
+                        card?.discoverSigning(expected)
+                    }?.also {
+                        if (it.interrupted) cardLeftField(generation, promptLocally = false)
+                    }
+            }
+        }
+    }
 
     // A successful unblock may leave the first-use flag unchanged. Only a
     // fresh positive read can restore a withdrawn signing offer.
