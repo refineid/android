@@ -4,6 +4,7 @@
 package fi.refineid.android.rapp
 
 import uniffi.refineid_rapp.RappTxtEntry
+import uniffi.refineid_rapp.rappSessionRecord
 
 /**
  * Discovery records the custodian publishes (RAPP discovery hierarchy
@@ -21,7 +22,7 @@ import uniffi.refineid_rapp.RappTxtEntry
 internal object StreamRendezvousName {
     const val ATTRIBUTE_VERSION = "v"
     const val ATTRIBUTE_MODE = "mode"
-    const val VERSION = "1"
+    private val wireVersion by lazy { attributes(rappSessionRecord(emptyList())).getValue(ATTRIBUTE_VERSION) }
     const val MODE_PAIRING = "pairing"
     const val MODE_SESSION = "session"
     const val ATTRIBUTE_HINTS = "hints"
@@ -30,7 +31,7 @@ internal object StreamRendezvousName {
     const val HINT_WINDOW_SECONDS = 900L
 
     /** The TXT attributes of the given discovery mode, without hints. */
-    fun attributes(mode: String): Map<String, String> = mapOf(ATTRIBUTE_VERSION to VERSION, ATTRIBUTE_MODE to mode)
+    fun attributes(mode: String): Map<String, String> = mapOf(ATTRIBUTE_VERSION to wireVersion, ATTRIBUTE_MODE to mode)
 
     /** TXT entries the core built, as the attributes a registration takes. */
     fun attributes(entries: List<RappTxtEntry>): Map<String, String> = entries.associate { it.key to it.value }
@@ -56,19 +57,33 @@ internal object StreamRendezvousName {
 
     private const val MILLIS_PER_SECOND = 1_000L
 
-    /**
-     * Whether resolved TXT attributes advertise the given mode. Keys compare
-     * without regard to case (RFC 6763 section 6.4); values are exact.
-     */
+    /** The stamp comes from Core's minimal record for every discovery mode (hierarchy section 4.3). */
     fun matches(
         attributes: Map<String, ByteArray?>,
         mode: String,
-    ): Boolean {
+    ): Boolean = advertisedVersion(attributes, mode) == wireVersion
+
+    /** An incompatible pairing offer can prompt an update but never receives a connection. */
+    fun incompatiblePairing(attributes: Map<String, ByteArray?>): Boolean =
+        advertisedVersion(attributes, MODE_PAIRING)?.let { it != wireVersion } == true
+
+    /** RFC 6763 section 6.4. Reject repeated keys in any case. Core checks keyed hints on the pairing. */
+    private fun advertisedVersion(
+        attributes: Map<String, ByteArray?>,
+        mode: String,
+    ): String? {
         fun value(key: String): String? =
             attributes.entries
-                .firstOrNull { it.key.equals(key, ignoreCase = true) }
+                .singleOrNull { it.key.equals(key, ignoreCase = true) }
                 ?.value
                 ?.decodeToString()
-        return value(ATTRIBUTE_VERSION) == VERSION && value(ATTRIBUTE_MODE) == mode
+        if (value(ATTRIBUTE_MODE) != mode) return null
+        val keys = if (mode == MODE_SESSION && hasHints(attributes)) SESSION_KEYS else BASIC_KEYS
+        if (attributes.size != keys) return null
+        return value(ATTRIBUTE_VERSION)?.takeIf { it.isNotBlank() }
     }
+
+    // RAPP discovery hierarchy section 4.3: v and mode, optionally hints for a session.
+    private const val BASIC_KEYS = 2
+    private const val SESSION_KEYS = BASIC_KEYS + 1
 }

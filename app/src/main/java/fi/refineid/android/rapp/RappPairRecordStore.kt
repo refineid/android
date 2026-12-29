@@ -13,7 +13,7 @@ import java.security.GeneralSecurityException
 
 /**
  * Device-local store of encoded RAPP pair records, which carry the pairing's
- * static private key (RAPP v26.11.2 section 4.3 item 4).
+ * static private key (RAPP v26.12.29 section 4.3 item 4).
  *
  * Each record is one file named by its pair identifier under [root], a
  * no-backup directory, sealed by [sealer] and replaced by an atomic move. A
@@ -79,18 +79,6 @@ internal class RappPairRecordStore(
                 .filter { it.isFile && it.name.endsWith(RECORD_SUFFIX) }
                 .map { it.name.removeSuffix(RECORD_SUFFIX) }
                 .filter(::isPairIdentifier)
-        }
-
-    /**
-     * Seals every legacy plaintext record into this store and returns the
-     * identifiers it migrated, so the caller can erase them from their old
-     * location. An entry that already exists here is not overwritten.
-     */
-    fun migrate(legacy: Map<String, ByteArray>): List<String> =
-        legacy.mapNotNull { (pairIdHex, record) ->
-            if (!isPairIdentifier(pairIdHex)) return@mapNotNull null
-            if (load(pairIdHex) == null) insert(pairIdHex, record)
-            pairIdHex
         }
 
     private fun file(pairIdHex: String): File {

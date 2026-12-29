@@ -278,7 +278,7 @@ internal class RappPhoneProxyDispatcher(
      * discovery hierarchy section 4.2-4.3), and the Bluetooth server beside
      * it when the holder allows it.
      *
-     * It is published under a fresh random instance name with TXT `v=1`,
+     * It is published under a fresh random instance name with the RAPP wire date,
      * `mode=session` and the rotating hints of the most recently used
      * pairings. Each connection names its pairing only through the routing
      * tag in its preamble.

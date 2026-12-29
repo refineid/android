@@ -81,16 +81,6 @@ class RappPairRecordStoreTest {
     }
 
     @Test
-    fun legacyRecordsMigrateWithoutOverwriting() {
-        val newer = "newer".encodeToByteArray()
-        store().insert(OTHER_PAIR_ID, newer)
-        val migrated = store().migrate(mapOf(PAIR_ID to record, OTHER_PAIR_ID to record, "not-an-id" to record))
-        assertEquals(listOf(PAIR_ID, OTHER_PAIR_ID), migrated)
-        assertArrayEquals(record, store().load(PAIR_ID))
-        assertArrayEquals(newer, store().load(OTHER_PAIR_ID))
-    }
-
-    @Test
     fun aPathLikeIdentifierIsRefused() {
         assertThrows(RappVaultException::class.java) { store().insert("../escape", record) }
     }

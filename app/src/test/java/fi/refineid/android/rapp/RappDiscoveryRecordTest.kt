@@ -15,7 +15,7 @@ import uniffi.refineid_rapp.rappWithdrawnRecord
 
 /**
  * Session and withdrawn records are built and matched by the core from the
- * pairings' static agreements (RAPP v26.11.2 section 4.5, discovery
+ * pairings' static agreements (RAPP v26.12.29 section 4.5, discovery
  * hierarchy section 4.3).
  */
 class RappDiscoveryRecordTest {
@@ -94,7 +94,7 @@ class RappDiscoveryRecordTest {
 
     @Test
     fun recordKeysMatchWithoutRegardToCase() {
-        val record = mapOf("V" to "1".encodeToByteArray(), "Mode" to "session".encodeToByteArray())
+        val record = resolved(sessionRecord(emptyList()).mapKeys { it.key.uppercase() })
         assertTrue(StreamRendezvousName.matches(record, StreamRendezvousName.MODE_SESSION))
         assertFalse(StreamRendezvousName.matches(record, StreamRendezvousName.MODE_PAIRING))
     }

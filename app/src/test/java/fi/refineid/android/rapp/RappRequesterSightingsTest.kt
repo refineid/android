@@ -21,6 +21,7 @@ import uniffi.refineid_rapp.rappWithdrawnRecord
  */
 class RappRequesterSightingsTest {
     private companion object {
+        const val OTHER_DATE = "26.12.27"
         const val NOW = 1_000UL
         const val NOW_SECONDS = 1_760_000_000L
         const val INSTANCE = "refineid-7f2a1c84"
@@ -134,6 +135,17 @@ class RappRequesterSightingsTest {
         val sightings = RappRequesterSightings()
         val withdrawn = withdrawnRecord(emptyList())
 
+        assertNull(sightings.resolved(INSTANCE, withdrawn, INSTANCE, requester, NOW_SECONDS))
+    }
+
+    @Test
+    fun aForeignDateCanNeitherOfferNorWithdrawAMatchingPairing() {
+        val (requester, custodian) = RappTestOffers.pairRecords(PROFILES, NOW)
+        val sightings = RappRequesterSightings()
+        val other = "v" to OTHER_DATE.encodeToByteArray()
+        val session = sessionRecord(listOf(custodian)) + other
+        val withdrawn = withdrawnRecord(listOf(custodian)) + other
+        assertNull(sightings.resolved(INSTANCE, session, INSTANCE, requester, NOW_SECONDS))
         assertNull(sightings.resolved(INSTANCE, withdrawn, INSTANCE, requester, NOW_SECONDS))
     }
 
