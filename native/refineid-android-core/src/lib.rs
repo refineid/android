@@ -16,6 +16,7 @@ mod card_certificate;
 mod card_management;
 mod ccid_transport;
 mod certificate_validity;
+mod citizen_issuers;
 mod contactless;
 mod jni_card_exchange;
 mod organization_card;
@@ -322,6 +323,7 @@ const _: NativeMethod = jni::native_method! {
         callback: JObject,
         observer: JObject,
         extended_passport: jboolean,
+        issuer_file: [jbyte],
     ) -> [jbyte],
 };
 
@@ -532,6 +534,10 @@ fn probe_card_access_native<'local>(
 /// The persistent-session opener: runs `contactless_connect`, which retains
 /// the live secure-messaging session for `owner` on full success so the
 /// operation that follows on the same transport can skip PACE.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the JNI opener carries the transport, travel observer and private issuer directory"
+)]
 fn contactless_connect_native<'local>(
     env: &mut Env<'local>,
     _class: JClass<'local>,
@@ -540,12 +546,23 @@ fn contactless_connect_native<'local>(
     callback: JObject<'local>,
     observer: JObject<'local>,
     extended_passport: jboolean,
+    issuer_file: JByteArray<'local>,
 ) -> Result<JByteArray<'local>, jni::errors::Error> {
     let can_bytes = OwnedSecret(take_secret_bytes(env, &can)?);
     let Some(owner) = ContactlessSessionOwner::from_wire(owner) else {
         return one_byte_reply(env, CERTIFICATE_BRIDGE_ERROR);
     };
 
+    let issuer_cache =
+        if owner == ContactlessSessionOwner::Nfc && !callback.is_null() && !issuer_file.is_null() {
+            String::from_utf8(env.convert_byte_array(&issuer_file)?)
+                .ok()
+                .map(std::path::PathBuf::from)
+                .filter(|file| file.is_absolute())
+                .map(citizen_issuers::CitizenIssuerCache::new)
+        } else {
+            None
+        };
     let extended =
         extended_passport && owner == ContactlessSessionOwner::Nfc && !callback.is_null();
     let reader = (!observer.is_null())
@@ -592,6 +609,7 @@ fn contactless_connect_native<'local>(
             transport,
             can_bytes.into_vec(),
             reader.as_ref(),
+            issuer_cache.as_ref(),
             report,
         );
         let bridge_failed = transport.bridge_failed();

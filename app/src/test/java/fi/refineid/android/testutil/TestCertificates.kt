@@ -31,7 +31,7 @@ internal object TestCertificates {
      * (`yyyyMMddHHmmss'Z'`), so expired certificates are built the same
      * way as current ones. A [certificateAuthority] carries critical
      * basicConstraints CA:TRUE with keyCertSign; anything else carries
-     * critical CA:FALSE with digitalSignature.
+     * critical CA:FALSE with digitalSignature or [contentCommitment].
      */
     fun certificate(
         subjectCommonName: String,
@@ -42,6 +42,7 @@ internal object TestCertificates {
         notBefore: String,
         notAfter: String,
         certificateAuthority: Boolean,
+        contentCommitment: Boolean = false,
     ): ByteArray {
         val algorithm = TestDerEncoder.sequence(listOf(TestDerEncoder.objectIdentifier(ECDSA_WITH_SHA384_OID)))
         val issuerName = distinguishedName(issuerCommonName)
@@ -56,7 +57,7 @@ internal object TestCertificates {
         val extensions =
             TestDerEncoder.tlv(
                 TestDerValues.TAG_CONTEXT_3_CONSTRUCTED,
-                TestDerEncoder.sequence(extensions(certificateAuthority)),
+                TestDerEncoder.sequence(extensions(certificateAuthority, contentCommitment)),
             )
         val tbsCertificate =
             TestDerEncoder.sequence(
@@ -112,7 +113,10 @@ internal object TestCertificates {
             ),
         )
 
-    private fun extensions(certificateAuthority: Boolean): List<ByteArray> {
+    private fun extensions(
+        certificateAuthority: Boolean,
+        contentCommitment: Boolean,
+    ): List<ByteArray> {
         val constraintsValue =
             if (certificateAuthority) {
                 TestDerEncoder.sequence(listOf(TestDerEncoder.booleanTrue()))
@@ -122,6 +126,8 @@ internal object TestCertificates {
         val keyUsageBits =
             if (certificateAuthority) {
                 byteArrayOf(KEY_CERT_SIGN_UNUSED_BITS, KEY_CERT_SIGN_ASSERTED)
+            } else if (contentCommitment) {
+                byteArrayOf(CONTENT_COMMITMENT_UNUSED_BITS, CONTENT_COMMITMENT_ASSERTED)
             } else {
                 byteArrayOf(DIGITAL_SIGNATURE_UNUSED_BITS, DIGITAL_SIGNATURE_ASSERTED)
             }
@@ -159,6 +165,10 @@ internal object TestCertificates {
     /** keyUsage bit 5 (keyCertSign) set: six bits used, two padding bits. */
     private const val KEY_CERT_SIGN_UNUSED_BITS: Byte = 2
     private const val KEY_CERT_SIGN_ASSERTED: Byte = 0x04
+
+    /** RFC 5280 section 4.2.1.3, keyUsage bit 1 (nonRepudiation/contentCommitment). */
+    private const val CONTENT_COMMITMENT_UNUSED_BITS: Byte = 6
+    private const val CONTENT_COMMITMENT_ASSERTED: Byte = 0x40
 
     /** keyUsage bit 0 (digitalSignature) set: one bit used, seven padding bits. */
     private const val DIGITAL_SIGNATURE_UNUSED_BITS: Byte = 7

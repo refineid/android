@@ -13,6 +13,7 @@ import android.content.IntentFilter
 import android.widget.Toast
 import fi.refineid.android.core.AuthenticationCardIdentity
 import fi.refineid.android.core.AuthenticationPinCache
+import fi.refineid.android.core.NativeContactlessSession
 import fi.refineid.android.core.Pin1Retention
 import fi.refineid.android.docsign.CoreDocuments
 import fi.refineid.android.nfc.NfcReaderController
@@ -148,6 +149,7 @@ class RefineIdApplication : Application() {
         readerController = UsbReaderController(this, authenticationPinCache::clear)
         // Remove any legacy disk-persisted on-card CA cache from earlier versions.
         File(filesDir, LEGACY_CA_CERTIFICATES_DIRECTORY).deleteRecursively()
+        NativeContactlessSession.configureCitizenIssuerCache(noBackupFilesDir)
         val trustedListsDirectory = File(cacheDir, TRUSTED_LISTS_DIRECTORY).apply { mkdirs() }
         authenticationScope.launch {
             try {
@@ -389,6 +391,7 @@ class RefineIdApplication : Application() {
                     nfcReaderController.qualifiedCardService
                 }
             },
+            readDeferredSigning = nfcReaderController::readDeferredSigning,
             isCardReady = ::isAnyCardReady,
             currentTravel = ::currentTravel,
             captureTravel = ::captureTravel,
@@ -469,6 +472,7 @@ class RefineIdApplication : Application() {
                         certificate,
                         primedStore.signingAvailability,
                         primedStore.readQualifiedCertificateDer()?.let(RappCertificate::fromDer),
+                        primedStore.deferredSigningProfile,
                     )
                 }
             }

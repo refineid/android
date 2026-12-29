@@ -22,14 +22,24 @@ internal class RappSigningEvidence private constructor(
     val availability: RappSigningAvailability,
     val qualified: ByteArray? = null,
     val interrupted: Boolean = false,
+    val deferredProfile: NativePinReferenceScheme? = null,
+    val rejectedLeaf: Boolean = false,
 ) {
     companion object {
         private const val CONTENT_COMMITMENT = 1
 
-        fun read(
+        /** RAPP v26.12.29 section 8.4. Registration checks the credential without reading its file. */
+        fun forPriming(
+            profile: NativePinReferenceScheme,
             result: CardManagementResult<CredentialHealth>,
-            readLeaf: () -> NativeCertificateReadResult<NativeQualifiedCertificate>,
         ): RappSigningEvidence {
+            if (profile == NativePinReferenceScheme.ORGANIZATIONAL) return unavailable()
+            if (result is CardManagementResult.Success && result.value.scheme != profile) return unavailable()
+            restriction(result)?.let { return it }
+            return RappSigningEvidence(RappSigningAvailability.ON_DEMAND, deferredProfile = profile)
+        }
+
+        private fun restriction(result: CardManagementResult<CredentialHealth>): RappSigningEvidence? {
             if (result is CardManagementResult.Failure &&
                 result.kind in setOf(CardManagementFailure.TRANSPORT_ERROR, CardManagementFailure.CARD_UNAVAILABLE)
             ) {
@@ -48,25 +58,39 @@ internal class RappSigningEvidence private constructor(
             if (health.pin2RequiresChangeBeforeSigning) {
                 return initialChange()
             }
+            return null
+        }
+
+        fun read(
+            result: CardManagementResult<CredentialHealth>,
+            readLeaf: () -> NativeCertificateReadResult<NativeQualifiedCertificate>,
+        ): RappSigningEvidence {
+            restriction(result)?.let { return it }
             val read = readLeaf()
-            if (read is NativeCertificateReadResult.Failure &&
-                read.kind in
-                setOf(
+            if (read is NativeCertificateReadResult.Failure) {
+                return when (read.kind) {
                     NativeCertificateReadFailure.TRANSPORT_ERROR,
                     NativeCertificateReadFailure.CARD_UNAVAILABLE,
-                )
-            ) {
-                return interrupted()
+                    -> interrupted()
+
+                    NativeCertificateReadFailure.REJECTED,
+                    NativeCertificateReadFailure.INVALID_CERTIFICATE,
+                    -> rejectedLeaf()
+
+                    else -> unavailable()
+                }
             }
-            val leaf = (read as? NativeCertificateReadResult.Success)?.certificate ?: return unavailable
+            val leaf = (read as NativeCertificateReadResult.Success).certificate
             val der = leaf.use { it.copyDer() }
-            val availability = assess(der)
-            return RappSigningEvidence(availability, der.takeIf { availability == RappSigningAvailability.AVAILABLE })
+            if (assess(der) != RappSigningAvailability.AVAILABLE) return rejectedLeaf()
+            return RappSigningEvidence(RappSigningAvailability.AVAILABLE, der)
         }
 
         private fun initialChange() = RappSigningEvidence(RappSigningAvailability.PIN2_CHANGE_REQUIRED)
 
-        private fun interrupted() = RappSigningEvidence(RappSigningAvailability.UNAVAILABLE, interrupted = true)
+        fun rejectedLeaf() = RappSigningEvidence(RappSigningAvailability.UNAVAILABLE, rejectedLeaf = true)
+
+        fun interrupted() = RappSigningEvidence(RappSigningAvailability.UNAVAILABLE, interrupted = true)
 
         fun restriction(failure: RappCardFailure): RappSigningEvidence? =
             when (failure) {

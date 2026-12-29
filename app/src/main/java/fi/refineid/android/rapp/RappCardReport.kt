@@ -5,6 +5,12 @@ package fi.refineid.android.rapp
 
 import fi.refineid.android.TravelAvailability
 import fi.refineid.android.core.AuthenticationCardIdentity
+import fi.refineid.android.core.CardManagementResult
+import fi.refineid.android.core.CredentialHealth
+import fi.refineid.android.core.NativeAuthenticationCertificate
+import fi.refineid.android.core.NativeCertificateReadResult
+import fi.refineid.android.core.NativePinReferenceScheme
+import fi.refineid.android.core.NativeQualifiedCertificate
 import fi.refineid.android.usb.ReaderConnectionStatus
 import fi.refineid.android.usb.UsbReaderSnapshot
 import uniffi.refineid_rapp.RappCardReader
@@ -228,8 +234,38 @@ internal class RappCardLifetime {
     }
 }
 
-internal class RappSigningSelection(
+/** A pending read has no authority to use PIN 2. Only a completed read selects a specific leaf. */
+internal open class RappSigningRead(
     val insertion: RappCardLifetime.Insertion,
     val offer: RappOfferedCard.Present,
-    val leaf: RappCertificate,
-)
+) {
+    open val leaf: RappCertificate? get() = offer.qualified
+
+    /** All observations must come from the same uninterrupted secure channel. */
+    fun discover(
+        authentication: NativeAuthenticationCertificate,
+        profile: NativePinReferenceScheme,
+        health: () -> CardManagementResult<CredentialHealth>,
+        readLeaf: () -> NativeCertificateReadResult<NativeQualifiedCertificate>,
+    ): RappSigningEvidence? {
+        if (!offer.permitsRead(insertion.route) || offer.deferredProfile != profile ||
+            !authentication.copyDer().contentEquals(offer.certificate.toWire())
+        ) {
+            return null
+        }
+        val result = health()
+        if (result is CardManagementResult.Success && result.value.scheme != profile) return null
+        val evidence = RappSigningEvidence.read(result, readLeaf)
+        val der = evidence.qualified ?: return evidence
+        val selected = leaf
+        if (der.contentEquals(offer.certificate.toWire())) return RappSigningEvidence.rejectedLeaf()
+        // A valid replacement ends this selection. A subsequent healthy registration may discover it.
+        if (selected != null && !der.contentEquals(selected.toWire())) return RappSigningEvidence.unavailable()
+        return evidence
+    }
+}
+
+internal class RappSigningSelection(
+    read: RappSigningRead,
+    override val leaf: RappCertificate,
+) : RappSigningRead(read.insertion, read.offer)

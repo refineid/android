@@ -252,17 +252,35 @@ both speak RAPP v26.12.29 for this Web eID flow.
 ## Signing availability
 
 RAPP v26.12.29 reports signing separately from the authentication leaf.
-The bridge preserves `on_demand` for a peer that checks the qualified
-certificate after document selection. This state grants no permission
-to sign. Android uses its existing verified leaf for an `available`
-offer and requires a separate selection on the same live session.
-The phone reports `pin2_change_required` only for confirmed first use.
-Without a usable PIN 2 and a current qualified certificate, it reports
-`unavailable`. The reader owns its insertion and NFC evidence belongs to
-the authentication certificate of the selected prime. No retry count goes
-to the requester. A signing restriction preserves PIN 1 login and document
-verification. Recheck the offer before a prompt and check the card again
-before sending a credential.
+Personal card setup on built-in NFC checks activation, PIN 2 retry
+eligibility and the first-use flag on the channel that supplied the
+authentication certificate. It skips the qualified file and prompts for
+no PIN 2. Positive evidence on a registered citizen or Estonian card
+permits `on_demand`. A previously checked, current signing certificate
+for the exact same authentication certificate can keep `available`.
+USB and organization cards still require their checked signing file.
+Only confirmed first use permits `pin2_change_required`. Missing or
+restricted credential evidence means `unavailable`. No retry count goes
+to the requester.
+
+After document selection, a requester may ask for the qualified file.
+On a deferred read the phone matches the live authentication certificate
+and profile, checks eligibility, and reads the qualified certificate on
+one secure channel without submitting a PIN. A new channel must read the
+identity again. The returned leaf belongs only to the uninterrupted
+session and offer. It leaves `on_demand` unchanged. The local document
+signer reads its own certificate during signing.
+
+A stale selection could prompt for PIN 2 or spend a try on another card
+([STPA CC-126](https://github.com/refineid/core/blob/main/Documentation/security/stpa-rapp.md)).
+Check the offer again before a prompt and match the selected leaf again
+before sending a credential. A different card, cancellation or field loss
+cannot supply a selection. A confirmed missing or unusable file withdraws
+signing for that registration. A later health check alone cannot clear
+this finding. If a valid replacement differs from the selected certificate,
+stop the operation and clear the selection. A subsequent healthy setup
+can offer discovery again, including when a cached certificate expired.
+PIN 1 login and document verification remain independent.
 
 A saved NFC identity remains available when the contact slot is empty.
 When switching between NFC and a ready USB card, check the new route's
