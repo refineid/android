@@ -315,7 +315,6 @@ internal fun RappCardTapDialog(
                     OrganizationPin1Entry(
                         attemptsLeft = pin1AttemptsLeft,
                         answer = pin1Answer,
-                        isOpening = reading,
                         onSubmit = onSubmitOrganizationPin1,
                         modifier = Modifier.fillMaxWidth(),
                     )
@@ -326,7 +325,10 @@ internal fun RappCardTapDialog(
                         modifier = Modifier.fillMaxWidth(),
                     )
                 }
-                NfcPromptProgress(waitingForTap = true, enteringCan = needsAccessNumber)
+                NfcPromptProgress(
+                    waitingForTap = true,
+                    enteringCredentials = needsAccessNumber || needsOrganizationPin1,
+                )
 
                 Row(
                     modifier = Modifier.fillMaxWidth(),

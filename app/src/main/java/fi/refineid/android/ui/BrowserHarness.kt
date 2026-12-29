@@ -44,6 +44,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -120,7 +121,7 @@ internal fun BrowserHarness(
 }
 
 /** What the card in the field answered: its kind, or why it cannot be used. */
-private data class NfcCardAnswer(
+internal data class NfcCardAnswer(
     val kind: NfcCardKind?,
     val problem: NfcCardProblem?,
 )
@@ -245,7 +246,6 @@ internal fun BrowserScreen(
     var consentRequest by remember { mutableStateOf<BrowserCertConsentRequest?>(null) }
     val pendingConsents = remember { ArrayDeque<BrowserCertConsentRequest>() }
     val showNextConsent = { consentRequest = pendingConsents.removeFirstOrNull() }
-    var unlockWaiting by remember { mutableStateOf(false) }
     var signatureStatus by remember { mutableStateOf(BrowserSignatureStatus.IDLE) }
     LaunchedEffect(signatureStatus) {
         if (signatureStatus == BrowserSignatureStatus.WRONG_PIN ||
@@ -257,7 +257,6 @@ internal fun BrowserScreen(
     }
     RetryWhenCardReady(nfcStatus, unlockRequest) {
         unlockRequest = null
-        unlockWaiting = false
     }
     val coordinator =
         rememberBrowserCoordinator(
@@ -280,10 +279,7 @@ internal fun BrowserScreen(
             mainHandler = mainHandler,
             nfcStatus = nfcStatus,
             onPrepareAuthentication = onPrepareAuthentication,
-            onUnlockNeeded = {
-                unlockRequest = it
-                unlockWaiting = false
-            },
+            onUnlockNeeded = { unlockRequest = it },
             onConsentNeeded = { request ->
                 pendingConsents.addLast(request)
                 if (consentRequest == null) showNextConsent()
@@ -299,10 +295,7 @@ internal fun BrowserScreen(
             mainHandler = mainHandler,
             nfcStatus = nfcStatus,
             onPrepareAuthentication = onPrepareAuthentication,
-            onUnlockNeeded = {
-                unlockRequest = it
-                unlockWaiting = false
-            },
+            onUnlockNeeded = { unlockRequest = it },
             onConsentNeeded = { request ->
                 pendingConsents.addLast(request)
                 if (consentRequest == null) showNextConsent()
@@ -337,15 +330,8 @@ internal fun BrowserScreen(
         nfcStatus = nfcStatus,
         nfcPrimed = nfcPrimed,
         nfcCard = nfcCard,
-        unlockWaiting = unlockWaiting,
-        onUnlock = { can, pin1 ->
-            unlockWaiting = true
-            onNfcConnect(can, pin1)
-        },
-        onDismissUnlock = {
-            unlockRequest = null
-            unlockWaiting = false
-        },
+        onUnlock = onNfcConnect,
+        onDismissUnlock = { unlockRequest = null },
         onDismissConsent = {
             consentRequest = null
             showNextConsent()
@@ -366,7 +352,6 @@ private fun BrowserPrompts(
     nfcStatus: NfcReaderStatus?,
     nfcPrimed: Boolean,
     nfcCard: NfcCardAnswer,
-    unlockWaiting: Boolean,
     onUnlock: (CanSubmission?, Pin1Submission) -> Unit,
     onDismissUnlock: () -> Unit,
     onDismissConsent: () -> Unit,
@@ -374,17 +359,18 @@ private fun BrowserPrompts(
 ) {
     pinRequest?.let { BrowserPinDialog(it) }
     unlockRequest?.let { request ->
-        BrowserCardUnlockDialog(
-            status = nfcStatus,
-            primed = nfcPrimed,
-            card = nfcCard,
-            isWaiting = unlockWaiting,
-            onUnlock = onUnlock,
-            onCancel = {
-                onDismissUnlock()
-                request.giveUp()
-            },
-        )
+        key(request) {
+            BrowserCardUnlockDialog(
+                status = nfcStatus,
+                primed = nfcPrimed,
+                card = nfcCard,
+                onUnlock = onUnlock,
+                onCancel = {
+                    onDismissUnlock()
+                    request.giveUp()
+                },
+            )
+        }
     }
     consentRequest?.let { request ->
         BrowserCertConsentDialog(
@@ -577,21 +563,35 @@ private fun BrowserWebView(
  */
 @Suppress("FunctionName", "ktlint:standard:function-naming", "LongMethod")
 @Composable
-private fun BrowserCardUnlockDialog(
+internal fun BrowserCardUnlockDialog(
     status: NfcReaderStatus?,
     primed: Boolean,
     card: NfcCardAnswer,
-    isWaiting: Boolean,
     onUnlock: (CanSubmission?, Pin1Submission) -> Unit,
     onCancel: () -> Unit,
 ) {
     val cardKind = card.kind
     val cardProblem = card.problem
+    var isWaiting by remember { mutableStateOf(false) }
+    // A refused CAN or PIN leaves the browser request open for a correction.
+    LaunchedEffect(isWaiting, status) {
+        when (status) {
+            null,
+            NfcReaderStatus.CHECKING,
+            NfcReaderStatus.CONNECTING,
+            NfcReaderStatus.WAITING_FOR_CARD,
+            NfcReaderStatus.CARD_READY,
+            -> Unit
+
+            else -> isWaiting = false
+        }
+    }
     val canState = remember { TextFieldState() }
     val pinState = remember { TextFieldState() }
-    DisposableEffect(pinState) {
+    DisposableEffect(pinState, canState) {
         onDispose {
             pinState.clearText()
+            canState.clearText()
         }
     }
     val cardEntryReady =
@@ -621,6 +621,8 @@ private fun BrowserCardUnlockDialog(
                 }
             val pin1 = Pin1Submission.from(pinState.text)
             pinState.clearText()
+            canState.clearText()
+            isWaiting = true
             onUnlock(can, pin1)
         }
         Unit
@@ -652,25 +654,25 @@ private fun BrowserCardUnlockDialog(
                         style = MaterialTheme.typography.bodyMedium,
                     )
                 }
-                NfcPromptProgress(waitingForTap = status != null, enteringCan = asksCan && !isWaiting)
-                if (asksCan) {
-                    CanField(
-                        state = canState,
-                        testTag = UiAutomationIds.BROWSER_UNLOCK_CAN_FIELD,
+                NfcPromptProgress(waitingForTap = status != null, enteringCredentials = !isWaiting)
+                if (!isWaiting) {
+                    if (asksCan) {
+                        CanField(
+                            state = canState,
+                            testTag = UiAutomationIds.BROWSER_UNLOCK_CAN_FIELD,
+                            modifier = Modifier.fillMaxWidth(),
+                            imeAction = ImeAction.Next,
+                        )
+                    }
+                    SecretField(
+                        state = pinState,
+                        testTag = UiAutomationIds.BROWSER_UNLOCK_PIN1_FIELD,
                         modifier = Modifier.fillMaxWidth(),
-                        enabled = !isWaiting,
-                        imeAction = ImeAction.Next,
+                        label = stringResource(R.string.pin1),
+                        inputTransformation = Pin1InputTransformation,
+                        imeAction = ImeAction.Done,
                     )
                 }
-                SecretField(
-                    state = pinState,
-                    testTag = UiAutomationIds.BROWSER_UNLOCK_PIN1_FIELD,
-                    modifier = Modifier.fillMaxWidth(),
-                    enabled = !isWaiting,
-                    label = stringResource(R.string.pin1),
-                    inputTransformation = Pin1InputTransformation,
-                    imeAction = ImeAction.Done,
-                )
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(UNLOCK_DIALOG_SPACING),
@@ -684,18 +686,20 @@ private fun BrowserCardUnlockDialog(
                     ) {
                         Text(stringResource(R.string.cancel))
                     }
-                    Button(
-                        onClick = submit,
-                        modifier =
-                            Modifier
-                                .weight(UNLOCK_BUTTON_WEIGHT)
-                                .testTag(UiAutomationIds.BROWSER_UNLOCK_ACTION),
-                        enabled = entryReady,
-                    ) {
-                        Text(stringResource(R.string.unlock))
+                    if (!isWaiting) {
+                        Button(
+                            onClick = submit,
+                            modifier =
+                                Modifier
+                                    .weight(UNLOCK_BUTTON_WEIGHT)
+                                    .testTag(UiAutomationIds.BROWSER_UNLOCK_ACTION),
+                            enabled = entryReady,
+                        ) {
+                            Text(stringResource(R.string.unlock))
+                        }
                     }
                 }
-                if (isWaiting || !cardEntryReady) {
+                if (isWaiting && status == null) {
                     Text(
                         text = stringResource(R.string.checking),
                         color = MaterialTheme.colorScheme.onSurfaceVariant,

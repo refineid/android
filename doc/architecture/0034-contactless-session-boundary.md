@@ -41,11 +41,12 @@ own preflight and reads the required evidence.
 
 ### Initial NFC read and progress
 
-Local and paired prompts hide the bar and percentage during CAN entry,
-including after a rejected CAN. If the prompt has a submit button,
-filling the field alone leaves the meter hidden. Show 0% when the
-prompt starts waiting for a tap or the USB reader starts checking the
-card.
+Local and paired prompts hide the bar and percentage during CAN or
+PIN 1 entry, including retries. Filling the field leaves the meter
+hidden. When the read starts, replace the fields and submit action
+with progress. Start at 0% when waiting for the requested tap,
+opening an organization card or checking a card in the USB reader.
+If the reader already reported progress, show that value immediately.
 
 The identity row starts at 0% on an actual tap. PACE has no file size.
 The meter uses the bytes the reader has kept, never the number of

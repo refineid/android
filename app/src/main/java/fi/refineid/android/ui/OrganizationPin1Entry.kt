@@ -35,7 +35,6 @@ import fi.refineid.android.core.organizationPin1Refused
 internal fun OrganizationPin1Entry(
     attemptsLeft: Int?,
     answer: Pin1Verification?,
-    isOpening: Boolean,
     onSubmit: (Pin1Submission) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -59,12 +58,11 @@ internal fun OrganizationPin1Entry(
                 state = pin,
                 testTag = UiAutomationIds.NFC_ORGANIZATION_PIN1_FIELD,
                 modifier = Modifier.fillMaxWidth(),
-                enabled = !isOpening,
                 label = stringResource(R.string.pin1),
                 inputTransformation = Pin1InputTransformation,
             )
             Button(
-                enabled = !isOpening && Pin1Submission.isComplete(pin.text),
+                enabled = Pin1Submission.isComplete(pin.text),
                 modifier = Modifier.fillMaxWidth().testTag(UiAutomationIds.NFC_ORGANIZATION_CONNECT_ACTION),
                 onClick = {
                     val submitted = Pin1Submission.from(pin.text)

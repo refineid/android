@@ -87,7 +87,6 @@ internal class SecretFieldAccessibilityTest {
                 OrganizationPin1Entry(
                     attemptsLeft = null,
                     answer = null,
-                    isOpening = false,
                     onSubmit = { submission -> submission.close() },
                 )
             }
