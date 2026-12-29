@@ -3,6 +3,7 @@
 
 package fi.refineid.android.rapp
 
+import fi.refineid.android.testutil.TestCertificates
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.Comparator
@@ -25,6 +26,22 @@ internal object RappTestCertificate {
     private const val DER_FILE = "certificate.der"
 
     val der: ByteArray? by lazy(::make)
+
+    fun certificate(): RappCertificate {
+        val key = TestCertificates.keyPair()
+        val der =
+            TestCertificates.certificate(
+                subjectCommonName = "Test Holder",
+                subjectKey = key,
+                issuerCommonName = "Test Holder",
+                issuerKey = key,
+                serialNumber = 1,
+                notBefore = "20260101000000Z",
+                notAfter = "20280101000000Z",
+                certificateAuthority = false,
+            )
+        return checkNotNull(RappCertificate.fromDer(der))
+    }
 
     private fun make(): ByteArray? {
         val openssl = SEARCH_PATH.map { Path.of(it, OPENSSL) }.firstOrNull(Files::isExecutable) ?: return null

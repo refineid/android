@@ -35,8 +35,17 @@ internal class TravelCanSession {
         } else if (!bound || insertion !== source || owner != null) {
             clear()
         }
+        if (bound && entry != null) request.bindToRegistration()
         owner = request
         insertion = if (bound) source else null
+    }
+
+    /** Keep a fresh standalone request, but never let its entry serve another registration. */
+    @Synchronized
+    fun keepStandaloneScan(): Boolean {
+        if (owner?.requiresRegistration != false) return false
+        insertion = null
+        return true
     }
 
     @Synchronized
@@ -54,13 +63,16 @@ internal class TravelCanSession {
     }
 
     /** A lost interrupt listener or a forgotten CAN can leave the same reader and card route published. */
-    fun checkUsb(report: RappCardReport? = null) {
+    fun checkAccess(report: RappCardReport? = null) {
         val request =
             synchronized(this) {
-                val grant = images ?: return
-                // A standalone passport has no binding to the phone's login identity.
-                val changed = report != null && grant.identity != null && report.identity != grant.identity
-                if (!changed && report?.travel != false && grant.present()) return
+                val grant = images
+                if (grant == null) {
+                    // Only a standalone NFC scan retains a foreground entry between requests.
+                    if (insertion == null || report?.travel != false) return
+                } else if (report?.permits(grant.identity) != false && grant.present()) {
+                    return
+                }
                 owner.also { clear() }
             }
         // Abort a blocked writer immediately, outside the access monitor.
@@ -94,6 +106,7 @@ internal class TravelCanSession {
         val binding = passport.binding() ?: return false
         entry?.close()
         entry = null
+        request.bindToRegistration()
         borrowed = access
         document = binding
         return true
@@ -151,7 +164,7 @@ internal class TravelCanSession {
             owner = null
             return
         }
-        if (pending == null || document == null || borrowed != null) return clear()
+        if (insertion == null || pending == null || document == null || borrowed != null) return clear()
         owner = null
         pending?.close()
         pending = null

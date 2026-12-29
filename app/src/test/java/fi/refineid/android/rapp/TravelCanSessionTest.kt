@@ -93,6 +93,49 @@ class TravelCanSessionTest {
         }
 
     @Test
+    fun aBriefStandaloneWithdrawalClearsForegroundAccess() {
+        val entry = details()
+        val scanner = RappCardReport(RappOfferedCard.Absent, RappCardReader.ABSENT, travel = true)
+        session.checkAccess(scanner.copy(travel = false))
+        session.checkAccess(scanner)
+        assertNull(entry.copyBytes())
+        assertFalse(session.available(request(PORTRAIT)))
+    }
+
+    @Test
+    fun aNewLoginRegistrationKeepsOnlyTheCurrentFreshStandaloneScan() =
+        runBlocking {
+            val fresh = request(TravelFields.DETAILS)
+            assertTrue(fresh.approve())
+            val entry = newEntry()
+            checkNotNull(session.checkout(fresh, entry)).close()
+            assertTrue(session.keepStandaloneScan())
+            assertTrue(fresh.finish(testTravelDocument(fresh.fields)))
+            fresh.delivered()
+            assertNull(entry.copyBytes())
+            assertFalse(session.available(request(PORTRAIT)))
+            val retained = details()
+            val image = request(PORTRAIT)
+            assertTrue(image.requiresRegistration)
+            assertFalse(session.keepStandaloneScan())
+            image.withdraw()
+            assertNull(retained.copyBytes())
+        }
+
+    @Test
+    fun aNewLoginRegistrationNeverCarriesOverABorrowedPassport() {
+        val local = newEntry()
+        val passport = testTravelDocument(TravelFields(TravelFields.DETAILS))
+        val image = request(PORTRAIT)
+        assertTrue(session.usePassport(image, passport, local, 0L))
+        assertTrue(image.requiresRegistration)
+        assertFalse(session.keepStandaloneScan())
+        image.withdraw()
+        passport.close()
+        local.close()
+    }
+
+    @Test
     fun everyIdentifierIsCheckedBeforeReleaseAndMismatchWipesTheEntry() {
         val fields = TravelFields(PORTRAIT)
         val replacements =

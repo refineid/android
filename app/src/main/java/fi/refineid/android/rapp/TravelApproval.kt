@@ -23,6 +23,15 @@ internal class TravelApproval(
     val access: TravelCanSession = TravelCanSession(),
     private val complete: (TravelResult?) -> Unit,
 ) {
+    /** An independent NFC scan never follows a borrowed or retained document entry across registrations. */
+    @Volatile
+    var requiresRegistration = identity != null
+        private set
+
+    fun bindToRegistration() {
+        requiresRegistration = true
+    }
+
     private val authorize = approve
     private val report = progress
     private val revoked = AtomicBoolean()

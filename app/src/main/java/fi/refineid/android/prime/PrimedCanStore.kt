@@ -7,7 +7,9 @@ import android.content.Context
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import androidx.core.content.edit
+import fi.refineid.android.core.AuthenticationCardIdentity
 import fi.refineid.android.core.CanSubmission
+import fi.refineid.android.core.NativePinReferenceScheme
 import fi.refineid.android.rapp.RappSigningEvidence
 import uniffi.refineid_rapp.RappSigningAvailability
 import java.io.IOException
@@ -36,6 +38,11 @@ internal class PrimedCanStore(
     /** Local lifetime of a registration, including replacement with the same card. */
     @Volatile
     var registrationGeneration: Long = 0
+        private set
+
+    /** A preflight can change travel eligibility without replacing the login certificate. */
+    @Volatile
+    var travelRevision: Long = 0
         private set
 
     private val preferences =
@@ -160,6 +167,7 @@ internal class PrimedCanStore(
                         ENTRY_NAME + CIPHERTEXT_SUFFIX,
                         Base64.getEncoder().encodeToString(ciphertext),
                     ).remove(ENTRY_ORGANIZATION)
+                    .remove(ENTRY_CITIZEN_TRAVEL)
                     .remove(ENTRY_SIGNING_READY)
                     .remove(ENTRY_INITIAL_PIN2)
                     .remove(ENTRY_QUALIFIED_CERT)
@@ -207,17 +215,23 @@ internal class PrimedCanStore(
     fun writeAuthCertificateDer(
         der: ByteArray?,
         signing: RappSigningEvidence? = null,
+        profile: NativePinReferenceScheme? = null,
     ) {
         val changed = der == null || !der.contentEquals(readAuthCertificateDer())
-        if (!changed && signing?.interrupted == true) return
         if (changed) registrationGeneration++
+        val citizen = profile == NativePinReferenceScheme.CITIZEN
+        if (profile != null && citizen != preferences.getBoolean(ENTRY_CITIZEN_TRAVEL, false)) travelRevision++
         preferences.edit {
             if (changed) {
+                remove(ENTRY_CITIZEN_TRAVEL)
                 remove(ENTRY_QUALIFIED_CERT)
                 remove(ENTRY_SIGNING_READY)
                 remove(ENTRY_INITIAL_PIN2)
             }
-            if (der != null && signing != null) {
+            if (der != null && profile != null) {
+                putBoolean(ENTRY_CITIZEN_TRAVEL, citizen)
+            }
+            if (der != null && signing != null && (changed || !signing.interrupted)) {
                 putBoolean(ENTRY_SIGNING_READY, signing.availability == RappSigningAvailability.AVAILABLE)
                 putBoolean(ENTRY_INITIAL_PIN2, signing.availability == RappSigningAvailability.PIN2_CHANGE_REQUIRED)
                 val leaf = signing.qualified
@@ -234,6 +248,15 @@ internal class PrimedCanStore(
             }
         }
     }
+
+    /** Only the native opening preflight can establish the profile for this registration. */
+    val travelIdentity: AuthenticationCardIdentity?
+        @Synchronized get() {
+            if (!hasAccessNumber() || isOrganizationPrimed() || !preferences.getBoolean(ENTRY_CITIZEN_TRAVEL, false)) {
+                return null
+            }
+            return readAuthCertificateDer()?.let(AuthenticationCardIdentity::of)
+        }
 
     val signingAvailability: RappSigningAvailability
         @Synchronized get() =
@@ -298,6 +321,7 @@ internal class PrimedCanStore(
         const val ENTRY_NAME = "can"
         const val ENTRY_HOLDER_NAME = "holder_name"
         const val ENTRY_AUTH_CERT = "auth_cert_der"
+        const val ENTRY_CITIZEN_TRAVEL = "citizen_travel"
         const val ENTRY_SIGNING_READY = "signing_ready"
         const val ENTRY_INITIAL_PIN2 = "initial_pin2"
         const val ENTRY_QUALIFIED_CERT = "qualified_cert_der"

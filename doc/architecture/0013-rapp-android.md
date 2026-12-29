@@ -69,7 +69,9 @@ the refusal once, as the record is gone after it.
 The binding's flat action records are typed once, at the binding border:
 `RappBridgeOutcome.from` turns each `RappBridgeAction` into a sealed outcome
 with a checked `RappOperationId`, a typed `RappRequest`, a `RappCardStatus`
-of `Present(fingerprint)` or `Absent`, and a `RappAnswer`; `RappPairing.of`
+and a `RappAnswer`. A status records standalone scanner availability.
+A present card also carries its authentication fingerprint, signing
+availability and card-bound travel capability. `RappPairing.of`
 does the same for pair-record metadata (`RappPairId`, role, and the
 `Unconfirmed` or `Active` state). The rest of the app consumes
 only these; raw bytes stay in transit to and from the binding and the
@@ -81,8 +83,9 @@ transport.
   at a time through one lock; an operation that finds it held by another
   session's operation is reported `queued` once (section 8.2 item 2).
 - `card.status` follows `session.ready` before any operation runs, and again
-  whenever the card or the USB card reader changes. Presence is the card the
-  phone holds: a card in the USB reader from insertion until removal or the
+  whenever the card, USB reader, signing availability or either
+  [travel capability](0052-travel-document-reads.md#reader-and-identity-selection)
+  changes. The phone holds a card in the USB reader from insertion until removal or the
   reader's detachment, and an NFC card from the holder adding it to the phone
   until the holder removes it there, named by its authentication
   certificate. `reader_attached` is true while a CCID reader is connected to

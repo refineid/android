@@ -21,10 +21,10 @@ import fi.refineid.android.core.TravelScan
 import fi.refineid.android.nfc.NfcIdentityProgress
 import fi.refineid.android.nfc.NfcReaderController
 import fi.refineid.android.nfc.NfcReaderSnapshot
-import fi.refineid.android.offersTravel
 import fi.refineid.android.rapp.TravelApproval
 import fi.refineid.android.rapp.TravelCanSession
-import fi.refineid.android.travelScannerAvailable
+import fi.refineid.android.travelAvailability
+import fi.refineid.android.travelCard
 import fi.refineid.android.usb.CardPresence
 import fi.refineid.android.usb.ReaderConnectionStatus
 import fi.refineid.android.usb.UsbReaderController
@@ -179,7 +179,8 @@ internal class TravelView(
     var details by mutableStateOf<TravelDetails?>(null)
     var failed by mutableStateOf(false)
 
-    fun sameRegistration(tap: NfcReaderSnapshot) = usb || registration == tap.registrationGeneration
+    fun sameRegistration(tap: NfcReaderSnapshot) =
+        usb || remote?.requiresRegistration == false || registration == tap.registrationGeneration
 
     fun stillAvailable(
         reader: UsbReaderSnapshot,
@@ -230,12 +231,9 @@ private fun travelSourceAvailable(
     if (viaUsb != inserted) {
         // Only a local selection can use a different registered card beside the USB insertion.
         val separate = !viaUsb && local && identity != null && identity != reader.cardDetails?.authenticationIdentity
-        return separate && tap.availableForTap && tap.offersTravel(identity)
+        return separate && tap.availableForTap && tap.travelCard == identity
     }
-    if (local && !viaUsb && identity == null) {
-        return tap.availableForTap && tap.offersTravel(null, localPassport = true)
-    }
-    return travelScannerAvailable(reader, tap, tap.availableForTap, identity)
+    return travelAvailability(reader, tap, tap.availableForTap).permits(identity)
 }
 
 /** Choose a transport without changing registration or signing selection. */
@@ -387,7 +385,8 @@ internal class TravelController(
     }
 
     fun clearPassport() {
-        remoteAccess?.clear()
+        val current = view
+        if (current?.usb != false || current.remote?.requiresRegistration != false) remoteAccess?.clear()
         val old = activeRead
         activeRead = null
         activeMeter?.clear()

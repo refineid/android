@@ -48,20 +48,48 @@ Already verified passport text stays available on the open local page
 until removal is observed or the holder clears it or leaves the app.
 Each picture still requires a matching document on a fresh read.
 
-Local and paired reads use the same document eligibility check.
-An inserted USB document takes precedence over the phone antenna for
-RAPP. Use the existing PIN reference scheme from the opening preflight
-or activation check. A card awaiting activation with an unknown PIN
-scheme needs evidence of a successful CAN open. On NFC, honor both
-the registered organization card and a newly recognized one. An organization card offers no travel
-application. Suppress the action and reject a stale request before
-consent or CAN entry, even without a certificate fingerprint. A citizen
-card can offer travel before activation. An empty NFC scanner or a
-document waiting for its CAN can still serve a standalone passport scan.
-A selected personal identity without travel support suppresses the
-paired offer. Its holder can still open the independent local NFC
-passport scanner. A withdrawn scanner or authentication binding cannot
-revive a queued request by returning before unlock.
+## Reader and identity selection
+
+Every encrypted `card.status` carries both travel flags under
+[RAPP v26.12.29 sections 8.4 and 9.4](https://github.com/refineid/core/blob/main/Documentation/protocols/rapp-v26.12.29.md).
+A standalone request needs `travel`. An identity request needs
+`card_travel` and the exact reported authentication fingerprint. The
+requester keeps these facts with the live session. Neither flag creates
+a login or signing offer. A failed bound request never starts a
+standalone scan.
+
+An inserted USB document takes precedence for paired reads. A ready
+citizen card can serve both requests. For the bound form, match the
+opening preflight and the reader's authentication identity to the
+certificate in this report. A citizen card awaiting activation, a
+passport waiting for its CAN or a CAN-opened document awaiting activation
+can serve a standalone read. Unknown profiles offer no bound read.
+An organizational or Estonian card in the USB reader offers neither.
+
+With no USB insertion, the enabled NFC scanner can read a separate
+passport even with a registered organizational card. The phone records
+citizen profile evidence from the native opening preflight alongside the
+registered authentication certificate. Replacement or removal clears
+this evidence. A registration without it needs a successful card open
+before offering a bound read. Require local access, the same registration,
+matching reader and reported fingerprints, and no organizational card
+identified on the antenna. Never infer the profile from certificate
+country or NFC support. A profile change retires the previous travel
+evidence even when the certificate stays the same.
+
+An independent remote NFC scan can continue across a change to the
+login registration while the same scanner remains available. A request
+using a borrowed or retained document entry still requires the original
+registration. A fresh entry cannot carry over to another registration.
+A USB insertion or a scanner interruption ends the scan.
+
+A change to either flag sends a new report. Withdrawal of the required
+capability ends the selection immediately, including while waiting for
+unlock. A later report cannot revive it. The bridge sends the status
+before the rejection. A change to the other flag alone leaves the
+request and any image permission intact.
+
+## Consent and delivery
 
 A paired requester uses RAPP v26.12.29 section 9.4. The phone names the paired
 device and lists each selected field before asking for approval.
@@ -71,8 +99,9 @@ swipe or a tap outside the dialog cancels entry. If the phone already has
 access, require one sharing action unless the image is covered below.
 A local page or cached passport never
 supplies a remote result. The phone transmits the approved fields only.
-At admission, bind the request to the insertion before waiting for a
-status report, the reader or an unlock. Drain the initial USB insertion
+At admission, require the live report and the matching reader capability
+before waiting for the reader or an unlock. A later report cannot make an
+ineligible request valid. Drain the initial USB insertion
 interrupt before reading card health or identity. A later slot change,
 including one during preflight, retires the insertion and starts a
 fresh probe. Updating CAN availability alone preserves the insertion.
@@ -129,6 +158,8 @@ DG1 before releasing anything. NFC registration remains separate.
 
 | Hazard | Unsafe action | Control and feedback |
 | --- | --- | --- |
+| Wrong document offered for disclosure | Treat scanner availability as evidence for a login identity | Require the selected profile, reader and fingerprint for bound reads. Keep standalone scans separate and omit a login name. |
+| Stale approval after a brief withdrawal | The selected capability returns before a worker or cached image is used | Track each capability independently. Retire queued work and erase both images on loss of the required capability. Abort a blocked delivery. |
 | Wrong image under a selected name | Reuse the name after another insertion | Compare the SHA-256 authentication leaf fingerprint on the same PACE channel before selecting the travel application. Fail on any read error or mismatch. |
 | Reuse across documents | An unrelated request receives a replacement document | Bind USB access to the live insertion and compare verified DG1 identifiers when selected. Bind standalone NFC reuse to the open passport or foreground session and require all three identifiers. Reject stale checkouts without fallback. |
 | Entry approves the wrong request | A partial entry survives replacement or dismissal | Start with a new empty field per request, clear on disposal and accept completion once for the current foreground request only. |
