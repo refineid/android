@@ -170,10 +170,9 @@ En kod från utfärdaren kan ändå prövas: kortet avgör och förbrukar inget.
     <string name="travel_issuer">Utfärdandeland</string>
     <string name="travel_type">Dokumenttyp</string>
     <string name="travel_expiry">Sista giltighetsdag</string>
-    <string name="travel_male">Man</string>
-    <string name="travel_female">Kvinna</string>
-    <string name="travel_unspecified">Ospecificerat</string>
     <string name="travel_number">Dokumentnummer</string>
+    <string name="travel_card_number">Kortnummer</string>
+    <string name="travel_passport">Pass</string>
     <string name="travel_place">Håll handlingen mot telefonens baksida.</string>
     <string name="travel_hold">Håll stilla</string>
     <string name="travel_meter">%1$d %%</string>
@@ -182,6 +181,6 @@ En kod från utfärdaren kan ändå prövas: kortet avgör och förbrukar inget.
     <string name="travel_share_session">Läs och dela</string>
     <string name="travel_images_on_demand">%1$s får även hämta fotot och underskriften på begäran så länge anslutningen är öppen och handlingen är kvar i läsaren.</string>
     <string name="travel_save">Spara i Hämtade filer</string>
-    <string name="travel_saved">Sparad i Hämtade filer</string>
+    <string name="travel_saved">Sparat i Hämtade filer.</string>
     <string name="travel_unavailable">Inga bilder att visa</string>
 </resources>

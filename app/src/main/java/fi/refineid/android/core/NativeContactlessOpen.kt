@@ -45,17 +45,17 @@ internal object NativeContactlessOpenReply {
     fun decode(
         reply: ByteArray,
         allowPassport: Boolean = false,
+        allowPassportImages: Boolean = false,
     ): NativeContactlessOpenResult =
         try {
             if (reply.isEmpty()) {
                 bridgeFailure()
             } else if (allowPassport && reply[TAG_OFFSET].toUnsignedInt() == PASSPORT) {
                 val payload = reply.copyOfRange(TAG_OFFSET + 1, reply.size)
-                val data = TravelResult.decode(payload, TravelFields(TravelFields.DETAILS))
-                if (data?.documentType == "TD3") {
+                val data = TravelResult.decodePassport(payload, allowPassportImages)
+                if (data != null) {
                     NativeContactlessOpenResult.Passport(data)
                 } else {
-                    data?.close()
                     bridgeFailure()
                 }
             } else if (reply[TAG_OFFSET].toUnsignedInt() == OPEN_SUCCEEDED) {

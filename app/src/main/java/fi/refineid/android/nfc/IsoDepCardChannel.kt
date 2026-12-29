@@ -12,6 +12,15 @@ import java.io.IOException
 internal class IsoDepCardChannel(
     private val isoDep: IsoDep,
 ) : NfcCardChannel {
+    fun supportsExtendedReads(): Boolean =
+        try {
+            isoDep.isExtendedLengthApduSupported
+        } catch (_: SecurityException) {
+            false
+        } catch (_: IllegalStateException) {
+            false
+        }
+
     override val maximumTransceiveLength: Int
         get() =
             try {

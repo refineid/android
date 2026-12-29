@@ -169,10 +169,9 @@
     <string name="travel_issuer">Väljaandja riik</string>
     <string name="travel_type">Dokumendi tüüp</string>
     <string name="travel_expiry">Kehtivuse lõpp</string>
-    <string name="travel_male">Mees</string>
-    <string name="travel_female">Naine</string>
-    <string name="travel_unspecified">Määramata</string>
     <string name="travel_number">Dokumendi number</string>
+    <string name="travel_card_number">Kaardi number</string>
+    <string name="travel_passport">Pass</string>
     <string name="travel_place">Hoia dokumenti vastu telefoni tagakülge.</string>
     <string name="travel_hold">Hoia paigal</string>
     <string name="travel_meter">%1$d %%</string>
@@ -181,6 +180,6 @@
     <string name="travel_share_session">Loe ja jaga</string>
     <string name="travel_images_on_demand">%1$s võib soovi korral laadida ka foto ja allkirja, kuni ühendus püsib ja dokument on lugejas.</string>
     <string name="travel_save">Salvesta allalaadimistesse</string>
-    <string name="travel_saved">Salvestatud allalaadimiste kausta</string>
+    <string name="travel_saved">Salvestatud allalaadimistesse.</string>
     <string name="travel_unavailable">Kuvatavaid pilte ei ole</string>
 </resources>

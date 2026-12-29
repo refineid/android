@@ -652,7 +652,7 @@ private fun BrowserCardUnlockDialog(
                         style = MaterialTheme.typography.bodyMedium,
                     )
                 }
-                NfcPromptProgress(waitingForTap = status != null)
+                NfcPromptProgress(waitingForTap = status != null, enteringCan = asksCan && !isWaiting)
                 if (asksCan) {
                     CanField(
                         state = canState,

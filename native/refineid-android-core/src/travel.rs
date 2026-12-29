@@ -14,7 +14,8 @@ use jni::{Env, JavaVM, NativeMethod, jni_sig, jni_str};
 use refineid_apdu::{CardTransport, CommandApdu, CredentialCommand, TransportOutcome};
 use refineid_digest::Sha256;
 use refineid_emrtd::{
-    Date, EmrtdError, MrzFormat, TravelDocument, TravelSelection, read_travel_document,
+    Date, EmrtdError, ForegroundDocument, MrzFormat, TravelDocument, TravelSelection,
+    read_foreground_document, read_travel_document,
 };
 
 // RAPP v26.12.29 section 9.4. Also used for the local selection.
@@ -32,6 +33,13 @@ const DOCUMENT_NUMBER: jint = 1024;
 const DATE_OF_EXPIRY: jint = 2048;
 const ALL: jint = 4095;
 const PASSPORT_DETAILS: jint = ALL & !(PORTRAIT | SIGNATURE);
+
+// Private JNI selector outside every valid RAPP mask. It still requires a live leaf match.
+const LOCAL_CARD_DETAILS: jint = -1;
+
+fn local_card_details(fields: jint, bound: bool, usb: bool) -> bool {
+    fields == LOCAL_CARD_DETAILS && bound && !usb
+}
 
 fn image_selection(fields: jint) -> TravelSelection {
     TravelSelection {
@@ -118,12 +126,12 @@ fn read_travel_native<'local>(
         };
         Some(Sha256::from_bytes(value))
     };
-    if !(1..=ALL).contains(&fields) {
+    let usb = exchange.is_null();
+    let local_card = local_card_details(fields, expected.is_some(), usb);
+    if !local_card && !(1..=ALL).contains(&fields) {
         return env.byte_array_from_slice(&[]);
     }
-    let selection = image_selection(fields);
-    let reader = PassportReader::new(env, &observer)?;
-    let usb = exchange.is_null();
+    let reader = PassportReader::new(env, &observer, false)?;
     let result = with_dispatch_transport(env, exchange, |transport| {
         let transport = Guarded::new(transport, || reader.live());
         let Ok(mut secure) = open_secure_channel(transport, can.into_vec()) else {
@@ -134,26 +142,41 @@ fn read_travel_native<'local>(
                 .is_ok_and(|cert| Sha256::of(&cert.to_der()) == fingerprint)
         });
         let document = if matches {
-            read_travel_document(&mut secure, selection, |p| reader.report(p)).map_err(|error| {
-                match error {
-                    EmrtdError::MalformedData | EmrtdError::EmptyFile => Failure::Validation,
-                    _ => Failure::Card,
-                }
+            let read = if local_card {
+                read_foreground_document(
+                    &mut secure,
+                    ForegroundDocument::IdentityCard,
+                    |p| reader.report(p),
+                    || reader.live(),
+                )
+            } else {
+                read_travel_document(&mut secure, image_selection(fields), |p| reader.report(p))
+            };
+            read.map_err(|error| match error {
+                EmrtdError::MalformedData | EmrtdError::EmptyFile => Failure::Validation,
+                _ => Failure::Card,
             })
         } else {
             Err(Failure::Binding)
         };
-        // USB can keep the card powered for ordinary PKCS#15 operations.
-        let failed = secure.into_inner().map_or(true, |mut transport| {
-            (usb && abort_stale_secure_messaging(&mut transport).is_err())
-                || transport.inner.bridge_failed()
-        });
+        let failed = if local_card {
+            // An optional image can interrupt the channel after DG1 was checked.
+            // Discard the session and keep only Core's verified files.
+            let (transport, _) = secure.into_parts();
+            !reader.live() || transport.inner.bridge_failed()
+        } else {
+            // USB can keep the card powered for ordinary PKCS#15 operations.
+            secure.into_inner().map_or(true, |mut transport| {
+                (usb && abort_stale_secure_messaging(&mut transport).is_err())
+                    || transport.inner.bridge_failed()
+            })
+        };
         (document, failed)
     });
+    let fields = if local_card { ALL } else { fields };
     let mut reply = match result {
-        Some((Ok(document), false)) => {
-            encode(&document, fields, reader.reference).unwrap_or_else(|| vec![VALIDATION_FAILED])
-        }
+        Some((Ok(document), false)) => encode(&document, fields, reader.reference, None)
+            .unwrap_or_else(|| vec![VALIDATION_FAILED]),
         Some((Err(Failure::Validation), false)) => vec![VALIDATION_FAILED],
         Some((Err(Failure::Open), _)) => vec![OPEN_FAILED],
         Some((Err(Failure::Binding), _)) => vec![BINDING_FAILED],
@@ -170,10 +193,15 @@ pub(crate) struct PassportReader {
     vm: JavaVM,
     observer: Global<JObject<'static>>,
     reference: Option<Date>,
+    extended: bool,
 }
 
 impl PassportReader {
-    pub(crate) fn new(env: &mut Env<'_>, observer: &JObject<'_>) -> jni::errors::Result<Self> {
+    pub(crate) fn new(
+        env: &mut Env<'_>,
+        observer: &JObject<'_>,
+        extended: bool,
+    ) -> jni::errors::Result<Self> {
         let today = env
             .call_method(
                 observer,
@@ -185,6 +213,7 @@ impl PassportReader {
         Ok(Self {
             vm: env.get_java_vm()?,
             observer: env.new_global_ref(observer)?,
+            extended,
             reference: today
                 .to_string()
                 .as_bytes()
@@ -230,26 +259,63 @@ impl PassportReader {
 
     /// Only a TD3 document may replace a missing eID application. Never
     /// turn a failed ID card registration into a different identity.
-    pub(crate) fn passport<T: CardTransport>(&self, secure: &mut T) -> Option<Vec<u8>> {
+    pub(crate) fn passport<T: CardTransport>(
+        &self,
+        secure: &mut refineid_pace::SmTransport<T, refineid_pace::OpenedByCan>,
+    ) -> Option<Vec<u8>> {
         if !self.live() {
             return None;
         }
-        // The identity row needs only DG1 and its EF.SOD hash. Each image
-        // requires a separate selection on the details page or over RAPP.
-        let selection = image_selection(PASSPORT_DETAILS);
-        let document = read_travel_document(secure, selection, |p| self.report(p)).ok()?;
+        // Core checks DG1 against this channel's SOD before it considers
+        // either optional image on a Finnish TD3 passport.
+        let mut completed = None;
+        let report = |p: refineid_emrtd::TravelProgress| {
+            let live = self.report(p);
+            completed = (live && p.accepted() == p.total()).then_some(p.total());
+            live
+        };
+        let document = if self.extended {
+            read_foreground_document(secure, ForegroundDocument::Passport, report, || self.live())
+        } else {
+            read_travel_document(secure, image_selection(PASSPORT_DETAILS), report)
+        }
+        .ok()?;
         if document.mrz().format() != MrzFormat::Td3
             || !document.mrz().document_type().starts_with('P')
             || !self.live()
         {
             return None;
         }
-        encode(&document, PASSPORT_DETAILS, self.reference)
+        let fields = if self.extended { ALL } else { PASSPORT_DETAILS };
+        let receipt = PassportReceipt {
+            count: verified_count(completed, document.verified_bytes()),
+            signature_absent: !document.signature_listed(),
+        };
+        encode(&document, fields, self.reference, Some(receipt))
     }
 }
 
+/// An image rejected after the last transfer must not count towards a reusable result.
+fn verified_count(completed: Option<usize>, verified: usize) -> jint {
+    completed
+        .filter(|&count| count == verified)
+        .and_then(|count| jint::try_from(count).ok())
+        .unwrap_or_default()
+}
+
+/// Private NFC passport prefix, never part of a paired or USB reply.
+struct PassportReceipt {
+    count: jint,
+    signature_absent: bool,
+}
+
 /// Twelve big-endian u32 lengths. An unselected field has no payload.
-fn encode(doc: &TravelDocument, fields: jint, reference: Option<Date>) -> Option<Vec<u8>> {
+fn encode(
+    doc: &TravelDocument,
+    fields: jint,
+    reference: Option<Date>,
+    receipt: Option<PassportReceipt>,
+) -> Option<Vec<u8>> {
     let mrz = doc.mrz();
     // Resolve fallible fields before copying either image into the reply.
     let birth = if fields & DATE_OF_BIRTH != 0 {
@@ -292,10 +358,20 @@ fn encode(doc: &TravelDocument, fields: jint, reference: Option<Date>) -> Option
     let selected = values.map(|(bit, bytes)| if fields & bit == 0 { &[][..] } else { bytes });
     // Reserve room for the foreground passport discriminator, too. Never
     // reallocate a partially filled buffer or leave it unwiped on failure.
-    let capacity = selected.iter().try_fold(size_of::<u8>(), |size, field| {
+    let prefix = if receipt.is_some() {
+        size_of::<jint>() + size_of::<u8>()
+    } else {
+        0
+    };
+    let initial = size_of::<u8>() + prefix;
+    let capacity = selected.iter().try_fold(initial, |size, field| {
         size.checked_add(size_of::<u32>())?.checked_add(field.len())
     })?;
     let mut reply = OwnedSecret(Vec::with_capacity(capacity));
+    if let Some(receipt) = receipt {
+        reply.0.extend_from_slice(&receipt.count.to_be_bytes());
+        reply.0.push(u8::from(receipt.signature_absent));
+    }
     for bytes in selected {
         let length = u32::try_from(bytes.len()).ok()?;
         reply.0.extend_from_slice(&length.to_be_bytes());
@@ -306,10 +382,31 @@ fn encode(doc: &TravelDocument, fields: jint, reference: Option<Date>) -> Option
 
 #[cfg(test)]
 mod tests {
-    use super::{PASSPORT_DETAILS, image_selection};
+    use super::{
+        ALL, LOCAL_CARD_DETAILS, PASSPORT_DETAILS, image_selection, local_card_details,
+        verified_count,
+    };
 
     #[test]
-    fn passport_details_skip_images_and_follow_up_reads_select_each_independently() {
+    fn only_a_bound_nfc_open_can_request_local_card_details() {
+        assert!(local_card_details(LOCAL_CARD_DETAILS, true, false));
+        assert!(!local_card_details(LOCAL_CARD_DETAILS, false, false));
+        assert!(!local_card_details(LOCAL_CARD_DETAILS, true, true));
+        for selection in 1..=ALL {
+            assert!(!local_card_details(selection, true, false));
+        }
+    }
+
+    #[test]
+    fn only_a_complete_count_matching_the_verified_files_survives() {
+        assert_eq!(verified_count(Some(30), 30), 30);
+        assert_eq!(verified_count(Some(30), 20), 0);
+        assert_eq!(verified_count(None, 20), 0);
+        assert_eq!(verified_count(Some(usize::MAX), usize::MAX), 0);
+    }
+
+    #[test]
+    fn basic_passports_skip_images_and_follow_up_reads_select_each_independently() {
         // RAPP v26.12.29 section 9.4. The ten DG1 fields exclude both image bits.
         const TEXT: i32 = 4092;
         const PORTRAIT: i32 = 1;

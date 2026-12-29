@@ -321,6 +321,7 @@ const _: NativeMethod = jni::native_method! {
         can: [jbyte],
         callback: JObject,
         observer: JObject,
+        extended_passport: jboolean,
     ) -> [jbyte],
 };
 
@@ -538,14 +539,17 @@ fn contactless_connect_native<'local>(
     can: JByteArray<'local>,
     callback: JObject<'local>,
     observer: JObject<'local>,
+    extended_passport: jboolean,
 ) -> Result<JByteArray<'local>, jni::errors::Error> {
     let can_bytes = OwnedSecret(take_secret_bytes(env, &can)?);
     let Some(owner) = ContactlessSessionOwner::from_wire(owner) else {
         return one_byte_reply(env, CERTIFICATE_BRIDGE_ERROR);
     };
 
+    let extended =
+        extended_passport && owner == ContactlessSessionOwner::Nfc && !callback.is_null();
     let reader = (!observer.is_null())
-        .then(|| travel::PassportReader::new(env, &observer))
+        .then(|| travel::PassportReader::new(env, &observer, extended))
         .transpose()?;
     // Built-in NFC owns a callback per tap. USB uses the current CCID
     // worker's transfer. Only bounded byte counts cross this boundary.
@@ -597,6 +601,9 @@ fn contactless_connect_native<'local>(
     };
 
     let mut reply = if bridge_failed {
+        if let ContactlessOpenOutcome::Passport(mut bytes) = result {
+            bytes.fill(0);
+        }
         vec![CERTIFICATE_BRIDGE_ERROR]
     } else {
         encode_contactless_open_reply(result)

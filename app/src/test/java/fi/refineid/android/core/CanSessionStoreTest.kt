@@ -24,6 +24,20 @@ class CanSessionStoreTest {
     }
 
     @Test
+    fun availabilityTracksRememberedAndRejectedAccess() {
+        val candidate = ByteArray(CanSubmission.CAN_DIGITS) { ('0'..'9').random().code.toByte() }
+        try {
+            assertFalse(CanSessionStore.availability.value)
+            CanSessionStore.remember(candidate)
+            assertTrue(CanSessionStore.availability.value)
+            CanSessionStore.dropRejected(candidate)
+            assertFalse(CanSessionStore.availability.value)
+        } finally {
+            candidate.fill(0)
+        }
+    }
+
+    @Test
     fun remembersValidSixDigitCan() {
         CanSessionStore.remember("123456")
         assertTrue(CanSessionStore.hasCan)

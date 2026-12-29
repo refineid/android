@@ -10,6 +10,8 @@ internal class ForegroundDocumentRead(
     entry: CanSubmission,
     private val current: () -> Boolean,
     private val update: (Int, Int) -> Unit,
+    /** Prepare optional passport images on the NFC worker before main-thread delivery. */
+    val preparePassport: (TravelResult) -> Unit = {},
     private val complete: (TravelResult?) -> Unit,
 ) : AutoCloseable {
     private val pending = AtomicReference(entry)

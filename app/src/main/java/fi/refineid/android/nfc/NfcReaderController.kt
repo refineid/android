@@ -1035,9 +1035,11 @@ internal class NfcReaderController(
                 return@execute
             }
             try {
+                val channel = IsoDepCardChannel(isoDep)
                 scan.run(
-                    NfcNativeBlockExchange(IsoDepCardChannel(isoDep)),
+                    NfcNativeBlockExchange(channel),
                     { primedCanStore.read() },
+                    extendedNfc = scan.localCardDetails && channel.supportsExtendedReads(),
                 ) { travelScan === scan && attachedActivity != null && scannerEnabled }
             } finally {
                 dropConnection(isoDep)
@@ -1510,10 +1512,17 @@ internal class NfcReaderController(
                 publishAsync(generation, NfcReaderStatus.WAITING_FOR_CARD, awaitingCard = wantsCard())
                 return
             }
-            val exchange = NfcNativeBlockExchange(IsoDepCardChannel(isoDep), meter)
+            val channel = IsoDepCardChannel(isoDep)
+            val exchange = NfcNativeBlockExchange(channel, meter)
             val material = NativeCardSessionMaterial()
             val observer = read?.let { meter?.passportObserver() ?: it.observer }
-            val opened = NativeContactlessSession.connect(canBytes.copyOf(), exchange, passport = observer)
+            val opened =
+                NativeContactlessSession.connect(
+                    canBytes.copyOf(),
+                    exchange,
+                    passport = observer,
+                    extendedPassport = observer != null && channel.supportsExtendedReads(),
+                )
             if (read != null && (!read.observer.isLive() || generation != probeGeneration)) {
                 (opened as? NativeContactlessOpenResult.Passport)?.document?.close()
                 (opened as? NativeContactlessOpenResult.Success)?.certificate?.close()
@@ -1602,6 +1611,7 @@ internal class NfcReaderController(
             opened.document.close()
             return
         }
+        read.preparePassport(opened.document)
         mainHandler.post {
             if (generation == probeGeneration && documentRead === read) {
                 publish(NfcReaderSnapshot(status = NfcReaderStatus.WAITING_FOR_CARD))

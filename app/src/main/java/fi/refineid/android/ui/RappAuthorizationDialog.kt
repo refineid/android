@@ -326,7 +326,7 @@ internal fun RappCardTapDialog(
                         modifier = Modifier.fillMaxWidth(),
                     )
                 }
-                NfcPromptProgress(waitingForTap = true)
+                NfcPromptProgress(waitingForTap = true, enteringCan = needsAccessNumber)
 
                 Row(
                     modifier = Modifier.fillMaxWidth(),

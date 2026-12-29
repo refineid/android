@@ -348,7 +348,7 @@ internal fun MainScreen(
             prompt = prompt,
             preferUsb = preferUsb,
             nfcStatus = nfcSnapshot.status,
-            accessNumberKnown = nfcSnapshot.isPrimed || CanSessionStore.hasCan,
+            accessNumberKnown = nfcSnapshot.isPrimed || CanSessionStore.availability.collectAsState().value,
             cardKind = nfcSnapshot.cardKind,
             pin1AttemptsLeft = nfcSnapshot.pin1AttemptsLeft,
             pin1Answer = nfcSnapshot.pin1Answer,
@@ -1349,7 +1349,7 @@ private fun ReadCardNfcDialog(
                 modifier = Modifier.fillMaxWidth(),
                 verticalArrangement = Arrangement.spacedBy(16.dp),
             ) {
-                NfcPromptProgress(waitingForTap = true)
+                NfcPromptProgress(waitingForTap = true, enteringCan = cardKind != NfcCardKind.ORGANIZATION)
                 // The access number is ready before the tap; an organization
                 // card, which has none, is asked for PIN 1 once it answers.
                 when (cardKind) {
@@ -1491,7 +1491,7 @@ private fun ReaderCanDialog(
                 modifier = Modifier.fillMaxWidth(),
                 verticalArrangement = Arrangement.spacedBy(16.dp),
             ) {
-                NfcPromptProgress(waitingForTap = true)
+                NfcPromptProgress(waitingForTap = true, enteringCan = !isChecking)
                 CanField(
                     state = canState,
                     testTag = UiAutomationIds.READER_CAN_FIELD,

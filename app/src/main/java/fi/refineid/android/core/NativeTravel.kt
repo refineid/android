@@ -63,7 +63,17 @@ internal class TravelResult private constructor(
     val documentType: String?,
     val documentNumber: String?,
     val dateOfExpiry: String?,
+    verifiedCount: Int? = null,
+    val signatureAbsent: Boolean = false,
 ) : AutoCloseable {
+    /** A final observed byte count matching exactly the verified foreground files. */
+    var verifiedCount = verifiedCount
+        private set
+
+    fun invalidateCount() {
+        verifiedCount = null
+    }
+
     /** The only fields retained to match a later read, independent of any names and image buffers. */
     class Binding(
         private val issuer: String,
@@ -109,6 +119,27 @@ internal class TravelResult private constructor(
         }
     }
 
+    /** Project only the requested fields. Delivery owns and erases its own image buffers. */
+    fun selectPassport(fields: TravelFields): TravelResult? {
+        if (documentType != "TD3" || verifiedCount == null) return null
+        if (fields.portrait && portrait == null) return null
+        if (fields.signature && signature == null && !signatureAbsent) return null
+        return TravelResult(
+            portrait = portrait?.takeIf { fields.portrait }?.copyOf(),
+            signature = signature?.takeIf { fields.signature }?.copyOf(),
+            surname = surname.takeIf { fields.surname },
+            givenNames = givenNames.takeIf { fields.givenNames },
+            dateOfBirth = dateOfBirth.takeIf { fields.dateOfBirth },
+            sex = sex.takeIf { fields.sex },
+            personalNumber = personalNumber.takeIf { fields.personalNumber },
+            nationality = nationality.takeIf { fields.nationality },
+            issuingCountry = issuingCountry.takeIf { fields.issuingCountry },
+            documentType = documentType.takeIf { fields.documentType },
+            documentNumber = documentNumber.takeIf { fields.documentNumber },
+            dateOfExpiry = dateOfExpiry.takeIf { fields.dateOfExpiry },
+        )
+    }
+
     fun binding(): Binding? {
         return Binding(issuingCountry ?: return null, documentType ?: return null, documentNumber ?: return null)
     }
@@ -116,6 +147,7 @@ internal class TravelResult private constructor(
     val displayName: String? get() = surname?.let { listOfNotNull(it, givenNames).joinToString(" ") }
 
     override fun close() {
+        invalidateCount()
         portrait?.fill(0)
         signature?.fill(0)
     }
@@ -151,16 +183,50 @@ internal class TravelResult private constructor(
             }
         }
 
+        private enum class Reply { SELECTED, PASSPORT, LOCAL_CARD }
+
         fun decode(
             bytes: ByteArray,
             fields: TravelFields,
+        ): TravelResult? = decode(bytes, fields, Reply.SELECTED)
+
+        /** The local card page can retain basic text when either automatic image is unavailable. */
+        fun decodeLocalCard(bytes: ByteArray): TravelResult? {
+            val result = decode(bytes, TravelFields(TravelFields.ALL), Reply.LOCAL_CARD) ?: return null
+            if (result.portrait == null && result.signature == null) return result
+            if (result.documentType == "TD1" && result.issuingCountry == "FIN") return result
+            result.close()
+            return null
+        }
+
+        fun decodePassport(
+            bytes: ByteArray,
+            extended: Boolean,
+        ): TravelResult? {
+            val fields = TravelFields(if (extended) TravelFields.ALL else TravelFields.DETAILS)
+            val result = decode(bytes, fields, Reply.PASSPORT) ?: return null
+            val hasImages = result.portrait != null || result.signature != null
+            if (result.documentType == "TD3" && (!hasImages || result.issuingCountry == "FIN")) return result
+            result.close()
+            return null
+        }
+
+        private fun decode(
+            bytes: ByteArray,
+            fields: TravelFields,
+            reply: Reply,
         ): TravelResult? {
             var portrait: ByteArray? = null
             var signature: ByteArray? = null
             return try {
                 with(ByteBuffer.wrap(bytes)) {
-                    portrait = field(fields.portrait, fields.portrait, IMAGE_LIMIT)
+                    // Private NFC prefix: a zero count forbids reuse. Only SOD can prove DG7 absent.
+                    val foregroundPassport = reply == Reply.PASSPORT
+                    val count = if (foregroundPassport) int.also { require(it >= 0) }.takeIf { it > 0 } else null
+                    val absent = foregroundPassport && get().also { require(it.toInt() in 0..1) }.toInt() == 1
+                    portrait = field(fields.portrait, fields.portrait && reply == Reply.SELECTED, IMAGE_LIMIT)
                     signature = field(fields.signature, false, IMAGE_LIMIT)
+                    require(!absent || signature == null)
                     val result =
                         TravelResult(
                             portrait,
@@ -175,6 +241,8 @@ internal class TravelResult private constructor(
                             text(fields.documentType),
                             text(fields.documentNumber),
                             text(fields.dateOfExpiry),
+                            verifiedCount = count,
+                            signatureAbsent = absent,
                         )
                     require(!hasRemaining())
                     portrait = null
@@ -230,6 +298,8 @@ internal class TravelObserver(
 internal enum class TravelReadFailure { NO_SLOT, RETIRED, NO_ACCESS, BRIDGE, OPEN, BINDING, READ, VALIDATION }
 
 internal object NativeTravel {
+    // Private JNI selector, disjoint from every RAPP field mask.
+    private const val LOCAL_CARD_DETAILS = -1
     private const val VALIDATION_FAILED: Byte = 1
     private const val OPEN_FAILED: Byte = 2
     private const val BINDING_FAILED: Byte = 3
@@ -241,13 +311,16 @@ internal object NativeTravel {
         fields: TravelFields,
         exchange: NativeBlockExchange?,
         observer: TravelObserver,
+        localCardDetails: Boolean,
     ): TravelResult? =
         try {
             if (!NativeCore.isLoaded) {
                 AppTrace.travelReadFailed(TravelReadFailure.BRIDGE)
                 return null
             }
-            val bytes = readTravelNative(can, identity?.fingerprint(), fields.mask, exchange, observer)
+            val local = localCardDetails && exchange != null && identity != null && fields.mask == TravelFields.DETAILS
+            val selection = if (local) LOCAL_CARD_DETAILS else fields.mask
+            val bytes = readTravelNative(can, identity?.fingerprint(), selection, exchange, observer)
             if (bytes.size <= 1) {
                 val stage =
                     when (bytes.singleOrNull()) {
@@ -260,7 +333,8 @@ internal object NativeTravel {
                 AppTrace.travelReadFailed(stage)
                 return null
             }
-            TravelResult.decode(bytes, fields).also {
+            val result = if (local) TravelResult.decodeLocalCard(bytes) else TravelResult.decode(bytes, fields)
+            result.also {
                 if (it == null) {
                     observer.validationFailed()
                     AppTrace.travelReadFailed(TravelReadFailure.VALIDATION)
@@ -342,6 +416,7 @@ internal class TravelScan(
     private val onProgress: (Int, Int) -> Boolean,
     private val isAuthorized: () -> Boolean = { true },
     private val onInvalid: () -> Unit = {},
+    val localCardDetails: Boolean = false,
     private val onResult: (TravelResult?, TravelReadConfirmation) -> Unit,
 ) : AutoCloseable {
     private val started = AtomicBoolean()
@@ -356,6 +431,7 @@ internal class TravelScan(
         exchange: NativeBlockExchange?,
         fallback: () -> ByteArray?,
         access: TravelReadAccess? = null,
+        extendedNfc: Boolean = false,
         current: () -> Boolean,
     ) {
         if (!started.compareAndSet(false, true)) return
@@ -380,6 +456,7 @@ internal class TravelScan(
                     fields,
                     exchange,
                     observer,
+                    localCardDetails = localCardDetails && extendedNfc && access == null,
                 )
             when {
                 !live() -> {

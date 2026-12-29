@@ -17,6 +17,7 @@ import android.os.ParcelFileDescriptor
 import android.os.PersistableBundle
 import android.os.SystemClock
 import android.provider.MediaStore
+import fi.refineid.android.core.TravelResult
 import java.io.FileNotFoundException
 import java.io.IOException
 import java.util.UUID
@@ -119,16 +120,31 @@ internal class TravelImageProvider : ContentProvider() {
     }
 }
 
+/** The verified MRZ name stays surname-first, independent of the detail heading and locale. */
+internal fun TravelImage.fileName(
+    data: TravelResult,
+    picture: DocumentPicture,
+): String {
+    val name = data.displayName ?: "RefineID"
+    val kind =
+        when (picture) {
+            DocumentPicture.PORTRAIT -> "Portrait"
+            DocumentPicture.SIGNATURE -> "Signature"
+        }
+    return "$name - $kind.$extension"
+}
+
 /** Explicit original-file export. Only a complete file becomes visible. */
 internal fun saveTravelImage(
     context: Context,
     image: TravelImage,
+    fileName: String,
     export: ByteArray,
 ): Boolean {
     val resolver = context.contentResolver
     val values =
         ContentValues().apply {
-            put(MediaStore.MediaColumns.DISPLAY_NAME, "RefineID." + image.extension)
+            put(MediaStore.MediaColumns.DISPLAY_NAME, fileName)
             put(MediaStore.MediaColumns.MIME_TYPE, image.mime)
             put(MediaStore.MediaColumns.IS_PENDING, 1)
         }

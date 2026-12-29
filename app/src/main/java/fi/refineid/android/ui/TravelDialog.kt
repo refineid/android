@@ -45,7 +45,7 @@ internal fun TravelDialog(
 ) {
     LaunchedEffect(remote) {
         if (remote != null) {
-            controller.open(null, remote)
+            if (!controller.sharePassport(remote)) controller.open(null, remote)
         } else if (controller.view?.remote != null) {
             controller.closePage()
         }

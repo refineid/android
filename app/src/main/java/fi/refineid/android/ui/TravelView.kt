@@ -43,7 +43,10 @@ internal class TravelImage private constructor(
         private const val MARKER_PREFIX: Byte = -1
         private const val JPEG_START: Byte = -40
 
-        fun decode(bytes: ByteArray): TravelImage? {
+        fun decode(
+            bytes: ByteArray,
+            portraitPreview: Boolean = false,
+        ): TravelImage? {
             val bitmap =
                 runCatching {
                     ImageDecoder.decodeBitmap(ImageDecoder.createSource(ByteBuffer.wrap(bytes))) { decoder, info, _ ->
@@ -51,8 +54,10 @@ internal class TravelImage private constructor(
                         require(size.width in 1..MAX_SIDE && size.height in 1..MAX_SIDE)
                         require(size.width * size.height <= MAX_PIXELS)
                         decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+                        decoder.isMutableRequired = portraitPreview
                     }
                 }.getOrNull() ?: return null
+            if (portraitPreview) bitmap.maskPortraitPaper()
             // The native reader returns JPEG, JP2 or a raw JPEG 2000 codestream.
             return when {
                 bytes.firstOrNull() != MARKER_PREFIX -> TravelImage(bytes, bitmap, "jp2", "image/jp2")
@@ -115,9 +120,29 @@ internal class TravelDetails private constructor(
     }
 
     companion object {
+        /** Automatic images are independent. An unsupported image keeps its manual load action. */
+        fun foregroundDocument(data: TravelResult): TravelDetails {
+            fun optional(
+                bytes: ByteArray?,
+                portrait: Boolean = false,
+            ): TravelImage? {
+                if (bytes == null) return null
+                val image = TravelImage.decode(bytes, portraitPreview = portrait)
+                if (image == null) {
+                    bytes.fill(0)
+                    data.invalidateCount()
+                }
+                return image
+            }
+            return TravelDetails(data, optional(data.portrait, portrait = true), optional(data.signature))
+        }
+
         /** Validate all selected images before releasing even text to either workflow. */
-        fun validated(data: TravelResult): TravelDetails? {
-            val face = data.portrait?.let { TravelImage.decode(it) ?: return null }
+        fun validated(
+            data: TravelResult,
+            localPreview: Boolean = true,
+        ): TravelDetails? {
+            val face = data.portrait?.let { TravelImage.decode(it, portraitPreview = localPreview) ?: return null }
             val signature = data.signature?.let { TravelImage.decode(it) ?: return null }
             return TravelDetails(data, face, signature)
         }
@@ -191,6 +216,9 @@ internal class TravelView(
 
     fun supports(picture: DocumentPicture?): Boolean =
         canRead && !started && (picture == null || (remote == null && details != null))
+
+    fun opensLocalCard(picture: DocumentPicture?): Boolean =
+        !usb && remote == null && identity != null && picture == null
 
     fun waitForAccess(
         picture: DocumentPicture?,
@@ -282,6 +310,7 @@ internal class TravelController(
 
     private var remoteAccess: TravelCanSession? = null
     private var passportAccess: CanSubmission? = null
+    private var sharing: TravelApproval? = null
     var usbDocument by mutableStateOf(false)
         private set
     var passport by mutableStateOf<TravelDetails?>(null)
@@ -305,6 +334,7 @@ internal class TravelController(
         val registration = if (usb) null else tapSnapshot().registrationGeneration
         passportRegistration = registration
         passportAccess = if (usb) null else can.copy()
+        var prepared: TravelDetails? = null
         lateinit var read: ForegroundDocumentRead
         read =
             ForegroundDocumentRead(
@@ -315,12 +345,13 @@ internal class TravelController(
                 },
                 update = { accepted, total ->
                     // The NFC worker binds its observer to the particular tap that started reading.
-                    if (usb) main.post { if (activeRead === read) passportProgress(accepted, total) }
+                    if (usb) main.post { if (activeRead === read) passportPercent = percent(accepted, total) }
                 },
+                preparePassport = { prepared = TravelDetails.foregroundDocument(it) },
                 complete = { result ->
                     activeRead = null
                     activeMeter = null
-                    if (result == null) clearPassport() else showPassport(result, usb)
+                    if (result == null) clearPassport() else showPassport(result, usb, prepared)
                 },
             )
         activeMeter = if (usb) reader.contactlessProgress else identityProgress
@@ -328,13 +359,17 @@ internal class TravelController(
         if (usb) reader.readDocument(read) else nfc.readDocument(read)
     }
 
-    /** A local document is display-only, tied to this foreground activity and reader insertion. */
+    /** Only an explicit foreground NFC passport can supply verified standalone responses. */
     fun showPassport(
         result: TravelResult,
         usb: Boolean,
+        prepared: TravelDetails? = null,
     ) {
-        clearPassportProgress()
-        if (result.displayName.isNullOrBlank() || result.portrait != null || result.signature != null) {
+        passportPercent = null
+        val hasImages = result.portrait != null || result.signature != null
+        val details = prepared ?: if (hasImages) null else TravelDetails.validated(result)
+        if (result.displayName.isNullOrBlank() || details?.data !== result || (usb && hasImages)) {
+            details?.close()
             result.close()
             clearPassport()
             passportFailed = true
@@ -342,18 +377,7 @@ internal class TravelController(
         }
         passportInsertion = if (usb) reader.authenticationSessionGeneration else null
         if (!usb && passportRegistration == null) passportRegistration = tapSnapshot().registrationGeneration
-        passport = TravelDetails.validated(result)
-    }
-
-    fun passportProgress(
-        accepted: Int,
-        total: Int,
-    ) {
-        passportPercent = percent(accepted, total)
-    }
-
-    fun clearPassportProgress() {
-        passportPercent = null
+        passport = details
     }
 
     fun openPassport() {
@@ -384,7 +408,21 @@ internal class TravelController(
         clearPassport()
     }
 
+    /** Serve the open document without replacing its screen or touching the NFC reader. */
+    suspend fun sharePassport(request: TravelApproval): Boolean {
+        val registration = passportRegistration ?: return false
+        val source = passport ?: return false
+        if (!tapSnapshot().ownsDocument(registration, usbSnapshot())) return false
+        return request.sharePassport(registration, source.data) {
+            remoteAccess = null
+            sharing?.takeUnless { it === request }?.revoke()
+            sharing = request
+        }
+    }
+
     fun clearPassport() {
+        sharing?.revoke()
+        sharing = null
         val current = view
         if (current?.usb != false || current.remote?.requiresRegistration != false) remoteAccess?.clear()
         val old = activeRead
@@ -400,7 +438,7 @@ internal class TravelController(
         passport?.close()
         passport = null
         passportFailed = false
-        clearPassportProgress()
+        passportPercent = null
         identityProgress.prioritize(NfcIdentityProgress.Priority.DOCUMENT, false)
         if (old != null) nfc.cancelPendingDocument(old)
     }
@@ -522,6 +560,7 @@ internal class TravelController(
         picture: DocumentPicture?,
     ): TravelScan {
         val remote = current.remote
+        val localCard = current.opensLocalCard(picture)
         return TravelScan(
             current.identity,
             remote?.fields ?: picture?.fields() ?: TravelFields(TravelFields.DETAILS),
@@ -538,7 +577,8 @@ internal class TravelController(
                 }
                 remote?.progress(accepted, total) ?: true
             },
-            onResult = { result, confirmation -> deliver(current, result, confirmation) },
+            localCardDetails = localCard,
+            onResult = { result, confirmation -> deliver(current, result, confirmation, localCard) },
         )
     }
 
@@ -546,9 +586,17 @@ internal class TravelController(
         current: TravelView,
         result: TravelResult?,
         confirmation: TravelReadConfirmation,
+        localCard: Boolean,
     ) {
         val remote = current.remote
-        val decoded = result?.let(TravelDetails::validated)
+        val decoded =
+            result?.let {
+                if (localCard) {
+                    TravelDetails.foregroundDocument(it)
+                } else {
+                    TravelDetails.validated(it, localPreview = remote == null)
+                }
+            }
         if (decoded == null && result != null) {
             result.close()
             remote?.validationFailed()

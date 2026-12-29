@@ -170,10 +170,9 @@ Myöntäjältä saatua koodia voi silti yrittää: kortti päättää eikä kulu
     <string name="travel_issuer">Myöntäjämaa</string>
     <string name="travel_type">Asiakirjan tyyppi</string>
     <string name="travel_expiry">Viimeinen voimassaolopäivä</string>
-    <string name="travel_male">Mies</string>
-    <string name="travel_female">Nainen</string>
-    <string name="travel_unspecified">Ei määritelty</string>
     <string name="travel_number">Asiakirjan numero</string>
+    <string name="travel_card_number">Korttinumero</string>
+    <string name="travel_passport">Passi</string>
     <string name="travel_place">Aseta asiakirja puhelimen takaosaa vasten.</string>
     <string name="travel_hold">Pidä paikallaan</string>
     <string name="travel_meter">%1$d %%</string>
@@ -182,6 +181,6 @@ Myöntäjältä saatua koodia voi silti yrittää: kortti päättää eikä kulu
     <string name="travel_share_session">Lue ja jaa</string>
     <string name="travel_images_on_demand">%1$s saa pyynnöstä myös kuvan ja allekirjoituksen, kun yhteys on auki ja asiakirja lukijassa.</string>
     <string name="travel_save">Tallenna latauksiin</string>
-    <string name="travel_saved">Tallennettu Lataukset-kansioon</string>
+    <string name="travel_saved">Tallennettu latauksiin.</string>
     <string name="travel_unavailable">Ei näytettäviä kuvia</string>
 </resources>
