@@ -15,7 +15,16 @@ import fi.refineid.android.diagnostics.AppTrace
  */
 internal class NfcNativeBlockExchange(
     private val channel: NfcCardChannel,
+    private val identityRead: NfcIdentityProgress.Read? = null,
 ) : NativeBlockExchange {
+    /** JNI reports accepted file bytes on the card's owner thread. */
+    fun readProgress(
+        accepted: Int,
+        total: Int,
+    ) {
+        identityRead?.accept(accepted, total)
+    }
+
     override fun exchangePublic(block: ByteArray): ByteArray = exchange(block, BlockKind.PUBLIC)
 
     override fun exchangeCredential(block: ByteArray): ByteArray = exchange(block, BlockKind.CREDENTIAL)

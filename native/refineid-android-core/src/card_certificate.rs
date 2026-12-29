@@ -211,7 +211,7 @@ fn validate_certificate(
 pub(crate) fn read_authentication_certificate<T: CardTransport>(
     transport: &mut T,
 ) -> Result<CardCertificate, CertificateReadFailure> {
-    read_authentication_certificate_with_discovery(transport, false)
+    read_authentication_certificate_with_discovery(transport, false, |_| {})
 }
 
 /// Read the authentication certificate on a plain contact transport, allowing
@@ -219,7 +219,7 @@ pub(crate) fn read_authentication_certificate<T: CardTransport>(
 pub(crate) fn read_authentication_certificate_contact<T: CardTransport>(
     transport: &mut T,
 ) -> Result<CardCertificate, CertificateReadFailure> {
-    read_authentication_certificate_with_discovery(transport, true)
+    read_authentication_certificate_with_discovery(transport, true, |_| {})
 }
 
 /// Read the authentication certificate (`EF.4331` on FINEID, falling back to
@@ -228,11 +228,16 @@ pub(crate) fn read_authentication_certificate_contact<T: CardTransport>(
 /// EstEID 2025 authentication signing uses the scheme-aware key under
 /// `PKCS15_AID`, so only the validated certificate is returned here; qualified
 /// signing threads the discovered key reference and optional QSCD AID instead.
-fn read_authentication_certificate_with_discovery<T: CardTransport>(
+pub(crate) fn read_authentication_certificate_with_discovery<T: CardTransport>(
     transport: &mut T,
     allow_ef_dir_fallback: bool,
+    progress: impl FnMut(refineid_pkcs15::CertificateProgress),
 ) -> Result<CardCertificate, CertificateReadFailure> {
-    match transport.read_certificate(CertSlot::Authentication) {
+    match refineid_pkcs15::read_certificate_with_progress(
+        transport,
+        CertSlot::Authentication,
+        progress,
+    ) {
         Ok(certificate) => validate_certificate(certificate),
         Err(error) if is_slot_absent(&error) => {
             let standard_aid =

@@ -547,9 +547,39 @@ fn contactless_connect_native<'local>(
     let reader = (!observer.is_null())
         .then(|| travel::PassportReader::new(env, &observer))
         .transpose()?;
+    // The NFC exchange owns the display for this tap. Only bounded transfer
+    // counts cross the callback. USB has no per-tap display.
+    let meter = (!callback.is_null() && owner == ContactlessSessionOwner::Nfc)
+        .then(|| Ok::<_, jni::errors::Error>((env.get_java_vm()?, env.new_global_ref(&callback)?)))
+        .transpose()?;
+    let report = |p: refineid_pkcs15::CertificateProgress| {
+        let Some((vm, target)) = &meter else { return };
+        let (Ok(accepted), Ok(total)) = (jint::try_from(p.accepted()), jint::try_from(p.total()))
+        else {
+            return;
+        };
+        // A missing display must never restart an NFC operation.
+        let _ = vm.attach_current_thread(|env| {
+            env.call_method(
+                target.as_obj(),
+                jni::jni_str!("readProgress"),
+                jni::jni_sig!((jint, jint) -> void),
+                &[
+                    jni::objects::JValue::Int(accepted),
+                    jni::objects::JValue::Int(total),
+                ],
+            )?
+            .v()
+        });
+    };
     let Some((result, bridge_failed)) = with_dispatch_transport(env, callback, |transport| {
-        let (result, transport) =
-            contactless_connect(owner, transport, can_bytes.into_vec(), reader.as_ref());
+        let (result, transport) = contactless_connect(
+            owner,
+            transport,
+            can_bytes.into_vec(),
+            reader.as_ref(),
+            report,
+        );
         let bridge_failed = transport.bridge_failed();
         (result, bridge_failed)
     }) else {
