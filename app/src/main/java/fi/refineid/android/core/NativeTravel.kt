@@ -137,6 +137,7 @@ internal class TravelResult private constructor(
             documentType = documentType.takeIf { fields.documentType },
             documentNumber = documentNumber.takeIf { fields.documentNumber },
             dateOfExpiry = dateOfExpiry.takeIf { fields.dateOfExpiry },
+            signatureAbsent = fields.mask == TravelFields.DETAILS && signatureAbsent,
         )
     }
 
@@ -220,10 +221,11 @@ internal class TravelResult private constructor(
             var signature: ByteArray? = null
             return try {
                 with(ByteBuffer.wrap(bytes)) {
-                    // Private NFC prefix: a zero count forbids reuse. Only SOD can prove DG7 absent.
+                    // Only the passport count authorizes reuse. All details reads report the DG7 inventory.
                     val foregroundPassport = reply == Reply.PASSPORT
                     val count = if (foregroundPassport) int.also { require(it >= 0) }.takeIf { it > 0 } else null
-                    val absent = foregroundPassport && get().also { require(it.toInt() in 0..1) }.toInt() == 1
+                    val inventory = reply != Reply.SELECTED || fields.mask == TravelFields.DETAILS
+                    val absent = inventory && get().also { require(it.toInt() in 0..1) }.toInt() == 1
                     portrait = field(fields.portrait, fields.portrait && reply == Reply.SELECTED, IMAGE_LIMIT)
                     signature = field(fields.signature, false, IMAGE_LIMIT)
                     require(!absent || signature == null)

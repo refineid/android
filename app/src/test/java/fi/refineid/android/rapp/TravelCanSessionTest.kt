@@ -329,6 +329,7 @@ internal fun testTravelDocument(
     issuer: String = "FIN",
     type: String = "TD3",
     number: String = "TEST",
+    signatureAbsent: Boolean = false,
 ): TravelResult {
     val values =
         listOf(
@@ -340,12 +341,18 @@ internal fun testTravelDocument(
             if (fields.sex) "X" else "",
             "",
             if (fields.nationality) "FIN" else "",
-            issuer,
-            type,
-            number,
+            if (fields.issuingCountry) issuer else "",
+            if (fields.documentType) type else "",
+            if (fields.documentNumber) number else "",
             if (fields.dateOfExpiry) "2030-01-01" else "",
         ).map { it.encodeToByteArray() }
-    val buffer = ByteBuffer.allocate(values.size * Int.SIZE_BYTES + values.sumOf { it.size })
+    val details = fields.mask == TravelFields.DETAILS
+    val prefix = if (details) Byte.SIZE_BYTES else 0
+    val buffer = ByteBuffer.allocate(prefix + values.size * Int.SIZE_BYTES + values.sumOf { it.size })
+    if (details) {
+        val absent: Byte = if (signatureAbsent) 1 else 0
+        buffer.put(absent)
+    }
     values.forEach { buffer.putInt(it.size).put(it) }
     return checkNotNull(TravelResult.decode(buffer.array(), fields))
 }

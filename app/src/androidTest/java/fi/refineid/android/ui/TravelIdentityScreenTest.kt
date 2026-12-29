@@ -444,6 +444,31 @@ internal class TravelIdentityScreenTest {
     }
 
     @Test
+    fun anAbsentSignatureDoesNotOfferALoadOrRetryAction() {
+        val view = TravelView(null, null, false, true, false, null, 0L)
+        val card = TravelDetails.foregroundDocument(syntheticDocument(automatic = true, format = "TD1", absent = true))
+        val passport = TravelDetails.foregroundDocument(syntheticDocument(automatic = true, absent = true))
+        val usb = checkNotNull(TravelDetails.validated(syntheticDocument(format = "TD1", absent = true)))
+        val current = mutableStateOf(card)
+        composeRule.setContent {
+            RefineIdTheme {
+                Column { TravelDocumentDetails(current.value, view) { error("unexpected read") } }
+            }
+        }
+        for (item in listOf(card, passport, usb)) {
+            composeRule.runOnIdle {
+                current.value = item
+                view.details = item
+                assertFalse(view.supports(DocumentPicture.SIGNATURE))
+            }
+            composeRule.onNodeWithText(app.getString(R.string.load_signature)).assertDoesNotExist()
+            composeRule.onNodeWithContentDescription(app.getString(R.string.travel_signature)).assertDoesNotExist()
+            composeRule.onNodeWithText("Two Names Example").assertIsDisplayed()
+        }
+        listOf(card, passport, usb).forEach { it.close() }
+    }
+
+    @Test
     fun localCardDetailsShowBothVerifiedImagesWithoutAnotherRead() {
         val document = syntheticDocument(automatic = true, format = "TD1", nationality = "EST")
         val finnish = Configuration(app.resources.configuration).apply { setLocale(Locale.forLanguageTag("fi-FI")) }
@@ -560,6 +585,7 @@ internal class TravelIdentityScreenTest {
         automatic: Boolean = false,
         format: String = "TD3",
         nationality: String = "FIN",
+        absent: Boolean = false,
     ): TravelResult {
         val fields = picture?.fields() ?: TravelFields(if (automatic) TravelFields.ALL else TravelFields.DETAILS)
         val pixel =
@@ -572,11 +598,9 @@ internal class TravelIdentityScreenTest {
         check(pixel.compress(Bitmap.CompressFormat.JPEG, JPEG_QUALITY, jpeg))
         val encoded = ByteArrayOutputStream()
         DataOutputStream(encoded).use { output ->
-            if (automatic && format == "TD3") {
-                output.writeInt(VERIFIED_BYTES)
-                output.writeByte(0)
-            }
-            listOf(fields.portrait, fields.signature).forEach { selected ->
+            if (automatic && format == "TD3") output.writeInt(VERIFIED_BYTES)
+            if (automatic || fields.mask == TravelFields.DETAILS) output.writeByte(if (absent) 1 else 0)
+            listOf(fields.portrait, fields.signature && !absent).forEach { selected ->
                 output.writeInt(if (selected) jpeg.size() else 0)
                 if (selected) jpeg.writeTo(output)
             }

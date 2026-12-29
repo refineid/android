@@ -132,7 +132,7 @@ class NativeTravelTest {
         val details = TravelFields(TravelFields.DETAILS)
         for (portrait in listOf(false, true)) {
             for (signature in listOf(false, true)) {
-                val bytes = document(format = "TD1", portrait = portrait, signature = signature)
+                val bytes = byteArrayOf(0) + document(format = "TD1", portrait = portrait, signature = signature)
                 val card = checkNotNull(TravelResult.decodeLocalCard(bytes))
                 card.use {
                     assertEquals("TEST FAMILY FIRST SECOND", it.displayName)
@@ -147,9 +147,32 @@ class NativeTravelTest {
             }
         }
         assertNull(TravelResult.decode(document(format = "TD1"), details))
-        assertNull(TravelResult.decodeLocalCard(document()))
-        assertNull(TravelResult.decodeLocalCard(document(format = "TD1", issuer = "EST")))
-        checkNotNull(TravelResult.decodeLocalCard(document(format = "TD1", issuer = "EST", images = false))).close()
+        assertNull(TravelResult.decodeLocalCard(byteArrayOf(0) + document()))
+        assertNull(TravelResult.decodeLocalCard(byteArrayOf(0) + document(format = "TD1", issuer = "EST")))
+        checkNotNull(
+            TravelResult.decodeLocalCard(byteArrayOf(0) + document(format = "TD1", issuer = "EST", images = false)),
+        ).close()
+    }
+
+    @Test
+    fun inventoryDistinguishesAnAbsentSignatureFromAnInterruptedRead() {
+        val fields = TravelFields(TravelFields.DETAILS)
+        val basic = document(format = "TD1", images = false)
+        val face = document(format = "TD1", signature = false)
+        for (absent in listOf(false, true)) {
+            val prefix = byteArrayOf(if (absent) 1 else 0)
+            checkNotNull(TravelResult.decode(prefix + basic, fields)).use {
+                assertEquals(absent, it.signatureAbsent)
+            }
+            checkNotNull(TravelResult.decodeLocalCard(prefix + face)).use {
+                assertEquals(absent, it.signatureAbsent)
+                assertNull(it.signature)
+                assertNull(it.verifiedCount)
+            }
+        }
+        assertNull(TravelResult.decodeLocalCard(byteArrayOf(1) + document(format = "TD1")))
+        assertNull(TravelResult.decodeLocalCard(byteArrayOf(2) + face))
+        assertNull(TravelResult.decode(byteArrayOf(2) + basic, fields))
     }
 
     @Test
@@ -190,6 +213,8 @@ class NativeTravelTest {
             assertEquals(TOTAL, it.verifiedCount)
             assertTrue(it.signatureAbsent)
             assertNull(it.signature)
+            val projected = checkNotNull(it.selectPassport(TravelFields(TravelFields.DETAILS)))
+            projected.use { details -> assertTrue(details.signatureAbsent) }
         }
         val partial = decode(reply(document(portrait = false), count = 0))
         (partial as NativeContactlessOpenResult.Passport).document.use {

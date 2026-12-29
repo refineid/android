@@ -173,9 +173,14 @@ fn read_travel_native<'local>(
         };
         (document, failed)
     });
+    let source = if local_card {
+        Reply::LocalCard
+    } else {
+        Reply::Selected
+    };
     let fields = if local_card { ALL } else { fields };
     let mut reply = match result {
-        Some((Ok(document), false)) => encode(&document, fields, reader.reference, None)
+        Some((Ok(document), false)) => encode(&document, fields, reader.reference, source)
             .unwrap_or_else(|| vec![VALIDATION_FAILED]),
         Some((Err(Failure::Validation), false)) => vec![VALIDATION_FAILED],
         Some((Err(Failure::Open), _)) => vec![OPEN_FAILED],
@@ -287,11 +292,8 @@ impl PassportReader {
             return None;
         }
         let fields = if self.extended { ALL } else { PASSPORT_DETAILS };
-        let receipt = PassportReceipt {
-            count: verified_count(completed, document.verified_bytes()),
-            signature_absent: !document.signature_listed(),
-        };
-        encode(&document, fields, self.reference, Some(receipt))
+        let count = verified_count(completed, document.verified_bytes());
+        encode(&document, fields, self.reference, Reply::Passport(count))
     }
 }
 
@@ -303,10 +305,17 @@ fn verified_count(completed: Option<usize>, verified: usize) -> jint {
         .unwrap_or_default()
 }
 
-/// Private NFC passport prefix, never part of a paired or USB reply.
-struct PassportReceipt {
-    count: jint,
-    signature_absent: bool,
+/// Only a foreground passport can carry a reusable verified count.
+enum Reply {
+    Selected,
+    LocalCard,
+    Passport(jint),
+}
+
+impl Reply {
+    fn includes_inventory(&self, fields: jint) -> bool {
+        !matches!(self, Self::Selected) || fields == PASSPORT_DETAILS
+    }
 }
 
 /// Twelve big-endian u32 lengths. An unselected field has no payload.
@@ -314,7 +323,7 @@ fn encode(
     doc: &TravelDocument,
     fields: jint,
     reference: Option<Date>,
-    receipt: Option<PassportReceipt>,
+    source: Reply,
 ) -> Option<Vec<u8>> {
     let mrz = doc.mrz();
     // Resolve fallible fields before copying either image into the reply.
@@ -358,19 +367,23 @@ fn encode(
     let selected = values.map(|(bit, bytes)| if fields & bit == 0 { &[][..] } else { bytes });
     // Reserve room for the foreground passport discriminator, too. Never
     // reallocate a partially filled buffer or leave it unwiped on failure.
-    let prefix = if receipt.is_some() {
-        size_of::<jint>() + size_of::<u8>()
-    } else {
-        0
-    };
+    let inventory = source.includes_inventory(fields);
+    let prefix = usize::from(inventory)
+        + if matches!(source, Reply::Passport(_)) {
+            size_of::<jint>()
+        } else {
+            0
+        };
     let initial = size_of::<u8>() + prefix;
     let capacity = selected.iter().try_fold(initial, |size, field| {
         size.checked_add(size_of::<u32>())?.checked_add(field.len())
     })?;
     let mut reply = OwnedSecret(Vec::with_capacity(capacity));
-    if let Some(receipt) = receipt {
-        reply.0.extend_from_slice(&receipt.count.to_be_bytes());
-        reply.0.push(u8::from(receipt.signature_absent));
+    if let Reply::Passport(count) = source {
+        reply.0.extend_from_slice(&count.to_be_bytes());
+    }
+    if inventory {
+        reply.0.push(u8::from(!doc.signature_listed()));
     }
     for bytes in selected {
         let length = u32::try_from(bytes.len()).ok()?;
@@ -386,6 +399,19 @@ mod tests {
         ALL, LOCAL_CARD_DETAILS, PASSPORT_DETAILS, image_selection, local_card_details,
         verified_count,
     };
+
+    #[test]
+    fn only_details_and_foreground_reads_carry_the_signature_inventory() {
+        use super::Reply;
+        for mask in 1..=ALL {
+            assert_eq!(
+                Reply::Selected.includes_inventory(mask),
+                mask == PASSPORT_DETAILS
+            );
+        }
+        assert!(Reply::Passport(0).includes_inventory(ALL));
+        assert!(Reply::LocalCard.includes_inventory(ALL));
+    }
 
     #[test]
     fn only_a_bound_nfc_open_can_request_local_card_details() {

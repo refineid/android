@@ -27,6 +27,7 @@ import fi.refineid.android.core.QualifiedCardService
 import fi.refineid.android.core.QualifiedSignFailure
 import fi.refineid.android.core.QualifiedSignResult
 import fi.refineid.android.core.QualifiedSigningAlgorithm
+import fi.refineid.android.core.TravelFields
 import fi.refineid.android.core.TravelResult
 import fi.refineid.android.core.authenticationFailure
 import fi.refineid.android.diagnostics.AppTrace
@@ -1673,21 +1674,7 @@ internal class RappPhoneProxyDispatcher(
         read: TravelResult,
         prompt: TravelApproval,
     ) {
-        val document =
-            RappTravelDocument(
-                read.portrait,
-                read.signature,
-                read.surname,
-                read.givenNames,
-                read.dateOfBirth,
-                read.sex,
-                read.personalNumber,
-                read.nationality,
-                read.issuingCountry,
-                read.documentType,
-                read.documentNumber,
-                read.dateOfExpiry,
-            )
+        val document = read.toRappDocument(prompt.fields)
         val startedNs = System.nanoTime()
         val live = prompt.authorized
         val wire = operationId.toWire()
@@ -2970,3 +2957,21 @@ internal class RappPhoneProxyDispatcher(
         cardStatusLane.close()
     }
 }
+
+/** RAPP section 9.4 discloses the verified DG7 inventory only with the full text selection. */
+internal fun TravelResult.toRappDocument(fields: TravelFields): RappTravelDocument =
+    RappTravelDocument(
+        portrait,
+        signature,
+        surname,
+        givenNames,
+        dateOfBirth,
+        sex,
+        personalNumber,
+        nationality,
+        issuingCountry,
+        documentType,
+        documentNumber,
+        dateOfExpiry,
+        signatureAvailable = if (fields.mask == TravelFields.DETAILS) !signatureAbsent else null,
+    )
