@@ -7,7 +7,7 @@ import java.nio.BufferUnderflowException
 import java.nio.ByteBuffer
 import java.util.concurrent.atomic.AtomicBoolean
 
-/** RAPP v26.12.28 section 9.4. The native output has the same disclosure boundary. */
+/** RAPP v26.12.29 section 9.4. The native output has the same disclosure boundary. */
 internal class TravelFields(
     val mask: Int,
 ) {
@@ -17,55 +17,122 @@ internal class TravelFields(
 
     val portrait get() = mask and PORTRAIT != 0
     val signature get() = mask and SIGNATURE != 0
-    val name get() = mask and NAME != 0
-    val number get() = mask and NUMBER != 0
+    val surname get() = mask and SURNAME != 0
+    val givenNames get() = mask and GIVEN_NAMES != 0
+    val dateOfBirth get() = mask and DATE_OF_BIRTH != 0
+    val sex get() = mask and SEX != 0
+    val personalNumber get() = mask and PERSONAL_NUMBER != 0
+    val nationality get() = mask and NATIONALITY != 0
+    val issuingCountry get() = mask and ISSUING_COUNTRY != 0
+    val documentType get() = mask and DOCUMENT_TYPE != 0
+    val documentNumber get() = mask and DOCUMENT_NUMBER != 0
+    val dateOfExpiry get() = mask and DATE_OF_EXPIRY != 0
 
     companion object {
         const val PORTRAIT = 1
         const val SIGNATURE = 2
-        const val NAME = 4
-        const val NUMBER = 8
+        const val SURNAME = 4
+        const val GIVEN_NAMES = 8
+        const val DATE_OF_BIRTH = 16
+        const val SEX = 32
+        const val PERSONAL_NUMBER = 64
+        const val NATIONALITY = 128
+        const val ISSUING_COUNTRY = 256
+        const val DOCUMENT_TYPE = 512
+        const val DOCUMENT_NUMBER = 1024
+        const val DATE_OF_EXPIRY = 2048
         const val IMAGES = PORTRAIT or SIGNATURE
-        const val ALL = IMAGES or NAME or NUMBER
+        const val ALL = 4095
+        const val DETAILS = ALL xor IMAGES
+        const val BINDING = DOCUMENT_TYPE or ISSUING_COUNTRY or DOCUMENT_NUMBER
     }
 }
 
 internal class TravelResult private constructor(
     val portrait: ByteArray?,
     val signature: ByteArray?,
-    val name: String?,
-    val number: String?,
+    val surname: String?,
+    val givenNames: String?,
+    val dateOfBirth: String?,
+    val sex: String?,
+    val personalNumber: String?,
+    val nationality: String?,
+    val issuingCountry: String?,
+    val documentType: String?,
+    val documentNumber: String?,
+    val dateOfExpiry: String?,
 ) : AutoCloseable {
+    fun sameDocument(other: TravelResult): Boolean =
+        documentType != null && documentType == other.documentType &&
+            issuingCountry != null && issuingCountry == other.issuingCountry &&
+            documentNumber != null && documentNumber == other.documentNumber
+
+    val displayName: String? get() = surname?.let { listOfNotNull(it, givenNames).joinToString(" ") }
+
     override fun close() {
         portrait?.fill(0)
         signature?.fill(0)
     }
 
     companion object {
-        private fun ByteBuffer.field(allowed: Boolean): ByteArray? {
-            val size = short.toUShort().toInt()
-            if (size == 0) return null
-            require(allowed && size <= remaining())
+        private const val IMAGE_LIMIT = 1_048_576
+        private const val TEXT_LIMIT = 39
+
+        private fun ByteBuffer.field(
+            allowed: Boolean,
+            required: Boolean,
+            limit: Int,
+        ): ByteArray? {
+            val size = int
+            if (size == 0) {
+                require(!required)
+                return null
+            }
+            require(allowed && size in 1..limit && size <= remaining())
             return ByteArray(size).also { get(it) }
+        }
+
+        private fun ByteBuffer.text(
+            allowed: Boolean,
+            optional: Boolean = false,
+        ): String? {
+            val value = field(allowed, allowed && !optional, TEXT_LIMIT) ?: return null
+            return try {
+                require(value.all { it.toInt().toChar() in "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789 -+" })
+                value.decodeToString().also { require(it.isNotBlank()) }
+            } finally {
+                value.fill(0)
+            }
         }
 
         fun decode(
             bytes: ByteArray,
             fields: TravelFields,
-        ): TravelResult? =
-            try {
+        ): TravelResult? {
+            var portrait: ByteArray? = null
+            var signature: ByteArray? = null
+            return try {
                 with(ByteBuffer.wrap(bytes)) {
+                    portrait = field(fields.portrait, fields.portrait, IMAGE_LIMIT)
+                    signature = field(fields.signature, false, IMAGE_LIMIT)
                     val result =
                         TravelResult(
-                            field(fields.portrait),
-                            field(fields.signature),
-                            field(fields.name)?.decodeToString(),
-                            field(fields.number)?.decodeToString(),
+                            portrait,
+                            signature,
+                            text(fields.surname),
+                            text(fields.givenNames, optional = true),
+                            text(fields.dateOfBirth),
+                            text(fields.sex),
+                            text(fields.personalNumber, optional = true),
+                            text(fields.nationality),
+                            text(fields.issuingCountry),
+                            text(fields.documentType),
+                            text(fields.documentNumber),
+                            text(fields.dateOfExpiry),
                         )
                     require(!hasRemaining())
-                    require(!fields.portrait || result.portrait != null)
-                    require(!fields.name || !result.name.isNullOrBlank())
-                    require(!fields.number || !result.number.isNullOrBlank())
+                    portrait = null
+                    signature = null
                     result
                 }
             } catch (_: BufferUnderflowException) {
@@ -73,8 +140,11 @@ internal class TravelResult private constructor(
             } catch (_: IllegalArgumentException) {
                 null
             } finally {
+                portrait?.fill(0)
+                signature?.fill(0)
                 bytes.fill(0)
             }
+        }
     }
 }
 
@@ -85,6 +155,11 @@ internal class TravelObserver(
     private val update: (Int, Int) -> Boolean,
 ) {
     private var last = -1
+
+    fun referenceDate(): Int {
+        val today = java.time.LocalDate.now()
+        return today.format(java.time.format.DateTimeFormatter.BASIC_ISO_DATE).toInt()
+    }
 
     fun isLive(): Boolean = current()
 

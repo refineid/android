@@ -69,6 +69,16 @@ internal object CanSessionStore {
 
     fun copySubmission(): CanSubmission? = canBytes()?.let(CanSubmission::fromOwnedBytes)
 
+    /** Rejection of a new or superseded document must not evict a different card. */
+    fun dropRejected(candidate: ByteArray) {
+        synchronized(lock) {
+            if (rememberedCan?.contentEquals(candidate) == true) {
+                rememberedCan?.fill(CLEARED_BYTE)
+                rememberedCan = null
+            }
+        }
+    }
+
     fun drop() {
         synchronized(lock) {
             rememberedCan?.fill(CLEARED_BYTE)

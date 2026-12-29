@@ -155,7 +155,7 @@ class RappSessionFlowTest {
         val (requester, custodian) = establish()
         val operation = RappOperationId.random(random)
         val id = operation.toWire()
-        val nameOnly: UByte = 4u
+        val nameOnly: UShort = 4u
 
         fun report(available: Boolean) =
             send {
@@ -180,7 +180,7 @@ class RappSessionFlowTest {
         val (requester, custodian) = establish()
         val id = RappOperationId.random(random).toWire()
         val name = "SYNTHETIC"
-        val nameOnly: UByte = 4u
+        val nameOnly: UShort = 4u
         val fileSize = 700UL
         send {
             custodian.reportCardStatus(null, RappCardReader.ABSENT, RappSigningAvailability.UNAVAILABLE, travel = true)
@@ -200,7 +200,22 @@ class RappSessionFlowTest {
         send { custodian.reportProgress(id, RappProgressEvent.WAITING_FOR_CARD) }.deliverTo(requester)
         send { custodian.reportProgress(id, RappProgressEvent.CARD_WAIT_ENDED) }.deliverTo(requester)
         send { custodian.reportTravelProgress(id, fileSize, fileSize, NOW) }.deliverTo(requester)
-        var action = custodian.completeTravel(id, RappTravelDocument(null, null, name, null), NOW)
+        val response =
+            RappTravelDocument(
+                null,
+                null,
+                name,
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+            )
+        var action = custodian.completeTravel(id, response, NOW)
         var result = requester.receiveFrame(checkNotNull(action.frame), NOW)
         while (action.moreTravelFrames) {
             assertNull(result.result)
@@ -208,7 +223,7 @@ class RappSessionFlowTest {
             result = requester.receiveFrame(checkNotNull(action.frame), NOW)
         }
         val document = checkNotNull(result.result?.travelDocument)
-        assertEquals(name, document.holderName)
+        assertEquals(name, document.surname)
         assertNull(document.documentNumber)
         assertNull(document.portrait)
         assertNull(document.signature)

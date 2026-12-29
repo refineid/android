@@ -433,6 +433,12 @@ internal object NativeOrganizationOpenReply {
                 NativeOrganizationOpenResult.Unreadable(open.kind)
             }
 
+            is NativeContactlessOpenResult.Passport -> {
+                open.document.close()
+                qualifiedCertificate?.close()
+                bridgeRefusal()
+            }
+
             is NativeContactlessOpenResult.ActivationRequired -> {
                 qualifiedCertificate?.close()
                 bridgeRefusal()

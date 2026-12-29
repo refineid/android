@@ -96,7 +96,7 @@ transport.
   their PIN on the phone, and entering it is the holder's consent; every PIN
   prompt on screen reports `consent_shown`. There is no other consent view
   (section 8.2 item 3). The prompt names the paired computer.
-- For Web eID (RAPP v26.12.28 section 9.2) the unlocked phone also shows
+- For Web eID (RAPP v26.12.29 section 9.2) the unlocked phone also shows
   the complete HTTPS origin reported by the computer. The Core engine
   checks the digest against the origin and nonce hash. The phone matches
   the selected certificate again on the live card before sending PIN 1.
@@ -215,7 +215,7 @@ through JNA, so `jna` with the `aar` artifact type is a dependency.
 The Android native crates use the pinned Core submodule. Run
 `git submodule update --init core` in a new checkout. Regenerate the
 RAPP bindings after changing the pin. The phone and requester must
-both speak RAPP v26.12.28 for this Web eID flow.
+both speak RAPP v26.12.29 for this Web eID flow.
 
 ## Measured so far
 
@@ -253,7 +253,7 @@ both speak RAPP v26.12.28 for this Web eID flow.
 
 ## Signing availability
 
-RAPP v26.12.28 reports signing separately from the authentication leaf.
+RAPP v26.12.29 reports signing separately from the authentication leaf.
 The bridge preserves `on_demand` for a peer that checks the qualified
 certificate after document selection. This state grants no permission
 to sign. Android uses its existing verified leaf for an `available`
@@ -274,7 +274,7 @@ new route's signing evidence before offering signing again. The previous
 selection ends even if the same card and signing certificate return.
 A missing or different identity and a remove/reinsert on one reader
 still end the previous presence. Discard read results after another
-route change or a session change (RAPP v26.12.28 §8.4).
+route change or a session change (RAPP v26.12.29 §8.4).
 
 If the signing certificate read reports that the card has left the
 field, the NFC worker closes the stale session before delivering that

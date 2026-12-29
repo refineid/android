@@ -188,6 +188,7 @@ internal fun MainScreen(
         }
     }
 
+    val showingPassport = travel?.passport != null || travel?.passportPercent != null
     val usbCardAwaitsCan =
         snapshot.cardPresence == CardPresence.PRESENT &&
             !CanSessionStore.hasCan &&
@@ -228,7 +229,7 @@ internal fun MainScreen(
 
     val usbActivationRequired = snapshot.status == ReaderConnectionStatus.ACTIVATION_REQUIRED
     val nfcActivationRequired = nfcSnapshot.status == NfcReaderStatus.ACTIVATION_REQUIRED
-    val isActivationRequired = usbActivationRequired || (!preferUsb && nfcActivationRequired)
+    val isActivationRequired = !showingPassport && (usbActivationRequired || (!preferUsb && nfcActivationRequired))
 
     var destination by rememberSaveable { mutableStateOf(MainDestination.HOME) }
 
@@ -269,11 +270,12 @@ internal fun MainScreen(
     // as on the iPhone, where the drop area appears with the identity: a
     // reader with an open card, a contactless card whose holder is known,
     // or a remote card with a holder.
+    val cardOperationsAllowed = !showingPassport && !isActivationRequired
     val signingAvailable =
-        !isActivationRequired &&
+        cardOperationsAllowed &&
             (usbCardReady || (nfcSigningAvailable && nfcSnapshot.holderName != null) || remoteSigningAvailable)
     val localPin2RequiresChange =
-        !isActivationRequired &&
+        cardOperationsAllowed &&
             if (usbCardReady) {
                 snapshot.pin2RequiresChangeBeforeSigning
             } else if (nfcSigningAvailable && nfcSnapshot.holderName != null) {
@@ -358,10 +360,13 @@ internal fun MainScreen(
         )
     }
 
-    if (!preparationActive && rappInbox?.currentTapPrompt == null && nfcSnapshot.awaitingCard) {
+    if (!showingPassport && !preparationActive && rappInbox?.currentTapPrompt == null && nfcSnapshot.awaitingCard) {
         NfcCardTapDialog(
             snapshot = nfcSnapshot,
-            onCancel = onCancelAwaitingCard,
+            onCancel = {
+                travel?.clearPassport()
+                onCancelAwaitingCard()
+            },
         )
     }
 
@@ -470,7 +475,7 @@ internal fun MainScreen(
         val purpose =
             remoteAccessPreparation(
                 action = action,
-                cardReachable = !isActivationRequired && (usbCardReady || nfcSnapshot.holderName != null),
+                cardReachable = cardOperationsAllowed && (usbCardReady || nfcSnapshot.holderName != null),
             )
         val preparation = authenticationPreparation
         if (purpose != null && preparation != null) {
@@ -489,7 +494,7 @@ internal fun MainScreen(
     // PIN management and browser actions need a selected login card.
     // Scanner pairing and standalone travel reads have no such requirement.
     val cardAvailable =
-        !isActivationRequired &&
+        cardOperationsAllowed &&
             (usbCardReady || effectiveHolderName != null || remoteSigningAvailable)
 
     // The browser covers the whole window, so it is drawn here and not by the
@@ -543,7 +548,9 @@ internal fun MainScreen(
                 // A present wired card reads over its open session; the
                 // contactless path primes NFC for the next tap otherwise.
                 onReadCard = { can ->
-                    if (snapshot.cardPresence == CardPresence.PRESENT) {
+                    if (travel != null) {
+                        travel.readIdentity(can, snapshot.cardPresence == CardPresence.PRESENT)
+                    } else if (snapshot.cardPresence == CardPresence.PRESENT) {
                         onReaderConnect(can)
                     } else {
                         onNfcConnect(can, null)
@@ -814,16 +821,15 @@ internal fun MainScreen(
     }
 
     travel?.let { TravelDialog(it, rappInbox?.takeIf { inbox -> inbox.isForeground }?.travel) }
-    if (showsUsbCanDialog && travel?.view == null) {
+    if (!showingPassport && showsUsbCanDialog && travel?.view == null) {
         ReaderCanDialog(
             status = snapshot.status,
-            travel = travel,
             onDismiss = {
                 userDismissedUsbCanDialog = true
             },
             onConnect = { can ->
                 isSubmittingUsbCan = true
-                onReaderConnect(can)
+                if (travel != null) travel.readIdentity(can, usb = true) else onReaderConnect(can)
             },
         )
     }
@@ -1114,7 +1120,29 @@ private fun IdentitySection(
 
     Section(stringResource(R.string.section_identity)) {
         NavigationGroup {
-            if (cards.size > 1) {
+            val progress = travel?.passportPercent
+            val document = travel?.takeIf { it.passport != null }
+            if (progress != null) {
+                Column(
+                    Modifier.fillMaxWidth().padding(ROW_HORIZONTAL_PADDING, ROW_VERTICAL_PADDING),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(SECTION_ITEM_SPACING),
+                ) {
+                    Text(stringResource(R.string.travel_hold))
+                    DocumentProgress(progress)
+                }
+            } else if (document != null) {
+                SingleIdentityRow(
+                    holderName = document.passport?.data?.displayName,
+                    rowAction = IdentityRowAction.NOTHING,
+                    onDetails = document::openPassport,
+                    pinCache = null,
+                    onForget = document::clearPassport,
+                    onOpenActivation = {},
+                    onShowNfcRead = {},
+                    onRequestUsbCan = null,
+                )
+            } else if (cards.size > 1) {
                 cards.forEachIndexed { index, card ->
                     if (index > 0) {
                         HorizontalDivider(modifier = Modifier.padding(start = GROUP_DIVIDER_INSET))
@@ -1125,7 +1153,7 @@ private fun IdentitySection(
                             when {
                                 card.isSelected && card.isActivationRequired -> onOpenActivation()
                                 card.isSelected && onRequestUsbCan != null && card.details == null -> onRequestUsbCan()
-                                card.details != null && travel != null -> travel.open(card)
+                                travel?.canOpen(card) == true -> travel.open(card)
                                 else -> card.onSelect?.invoke()
                             }
                         },
@@ -1135,15 +1163,19 @@ private fun IdentitySection(
                 SingleIdentityRow(
                     holderName = holderName,
                     rowAction = rowAction,
-                    onDetails = {
-                        holderName?.let { name ->
-                            travel?.open(cards.singleOrNull() ?: CardIdentityItem("selected", name, ""))
-                        }
-                    },
+                    onDetails =
+                        cards.singleOrNull()?.let { card ->
+                            if (travel?.canOpen(card) == true) {
+                                { travel.open(card) }
+                            } else {
+                                null
+                            }
+                        },
                     pinCache = pinCache,
                     onForget = onForget,
                     onOpenActivation = onOpenActivation,
                     onShowNfcRead = {
+                        travel?.clearPassport()
                         val currentCan = CanSessionStore.copySubmission()
                         if (currentCan != null && nfcSnapshot.cardKind != NfcCardKind.ORGANIZATION) {
                             onReadCard(currentCan)
@@ -1155,18 +1187,12 @@ private fun IdentitySection(
                     onRequestUsbCan = onRequestUsbCan,
                 )
             }
-            if (travel != null && (hasNfc || preferUsb)) {
-                HorizontalDivider(modifier = Modifier.padding(start = GROUP_DIVIDER_INSET))
-                NavigationRow(
-                    icon = painterResource(R.drawable.ic_contactless),
-                    label = stringResource(R.string.travel_read),
-                    tag = "TravelDocument",
-                    onClick = { travel.open(null) },
-                )
-            }
         }
     }
 
+    if (travel?.passportFailed == true) {
+        Text(stringResource(R.string.card_read_failed), color = MaterialTheme.colorScheme.error)
+    }
     if (showsNfcReadDialog) {
         ReadCardNfcDialog(
             snapshot = nfcSnapshot,
@@ -1184,7 +1210,7 @@ private fun IdentitySection(
 private fun SingleIdentityRow(
     holderName: String?,
     rowAction: IdentityRowAction,
-    onDetails: () -> Unit,
+    onDetails: (() -> Unit)?,
     pinCache: AuthenticationPinCache?,
     onForget: (() -> Unit)?,
     onOpenActivation: () -> Unit,
@@ -1210,10 +1236,11 @@ private fun SingleIdentityRow(
                         }
 
                         IdentityRowAction.NOTHING -> {
-                            Modifier.clickable(
-                                enabled = holderName != null,
-                                onClick = onDetails,
-                            )
+                            if (holderName != null && onDetails != null) {
+                                Modifier.clickable(onClick = onDetails)
+                            } else {
+                                Modifier
+                            }
                         }
 
                         IdentityRowAction.CONNECT_CARD -> {
@@ -1263,7 +1290,7 @@ private fun SingleIdentityRow(
         }
         // A chevron only where a tap opens a page; a prompt is not a page.
         val opensPage =
-            rowAction == IdentityRowAction.ACTIVATE_CARD
+            rowAction == IdentityRowAction.ACTIVATE_CARD || onDetails != null
         if (rowAction != IdentityRowAction.ACTIVATE_CARD &&
             (holderName != null || pinCache?.hasPin == true) && onForget != null
         ) {
@@ -1299,8 +1326,6 @@ private fun ReadCardNfcDialog(
 
     val submit = {
         canEntrySubmission(canState.text)?.let { can ->
-            fi.refineid.android.core.CanSessionStore
-                .remember(can)
             onConnect(can)
             onDismiss()
         }
@@ -1426,7 +1451,6 @@ private fun NfcCardTapDialog(
 @Composable
 private fun ReaderCanDialog(
     status: ReaderConnectionStatus,
-    travel: TravelController?,
     onDismiss: () -> Unit,
     onConnect: (CanSubmission) -> Unit,
 ) {
@@ -1442,7 +1466,6 @@ private fun ReaderCanDialog(
     val submit = {
         if (canReady) {
             canEntrySubmission(canState.text)?.let { can ->
-                CanSessionStore.remember(can)
                 onConnect(can)
             }
         }
@@ -1474,15 +1497,6 @@ private fun ReaderCanDialog(
                     modifier = Modifier.fillMaxWidth(),
                     onKeyboardAction = { submit() },
                 )
-                if (travel != null && !isChecking) {
-                    TextButton(onClick = {
-                        canState.clearText()
-                        onDismiss()
-                        travel.open(null)
-                    }) {
-                        Text(stringResource(R.string.travel_read))
-                    }
-                }
             }
         },
         confirmButton = {

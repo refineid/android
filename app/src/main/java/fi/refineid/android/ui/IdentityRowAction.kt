@@ -46,7 +46,7 @@ internal enum class IdentityRowAction {
 
 /**
  * What tapping the identity row does. A card awaiting activation opens the
- * activation form whoever holds it. A known holder offers no tap. An empty
+ * activation form whoever holds it. A known holder opens details when available. An empty
  * reader leaves NFC available for a new read.
  */
 internal fun identityRowAction(

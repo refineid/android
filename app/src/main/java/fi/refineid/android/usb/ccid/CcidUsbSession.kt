@@ -118,9 +118,13 @@ internal class CcidUsbSession(
     private val contactlessChannel =
         UsbContactlessChannel(
             object : UsbContactlessOps {
-                override fun connect(canCopy: ByteArray): NativeContactlessOpenResult =
+                override fun connect(
+                    canCopy: ByteArray,
+                    passport: fi.refineid.android.core.TravelObserver?,
+                ): NativeContactlessOpenResult =
                     NativeContactlessSession.connect(
                         canCopy = canCopy,
+                        passport = passport,
                         exchange = null,
                         owner = fi.refineid.android.core.ContactlessSessionOwner.USB_CCID,
                     )
@@ -242,12 +246,15 @@ internal class CcidUsbSession(
      * reuses this channel and never runs PACE a second time unless a failure
      * tears it down and requires a fresh handshake.
      */
-    fun openContactless(canBytes: ByteArray): NativeContactlessOpenResult {
+    fun openContactless(
+        canBytes: ByteArray,
+        passport: fi.refineid.android.core.TravelObserver? = null,
+    ): NativeContactlessOpenResult {
         checkOwnerThread()
         check(!isClosed) {
             "CCID session is closed"
         }
-        val result = contactlessChannel.open(canBytes)
+        val result = contactlessChannel.open(canBytes, passport)
         if (result is NativeContactlessOpenResult.Success) {
             sessionMaterial.cacheAuthenticationCertificate(result.certificate)
             sessionMaterial.cachePin1Preflight(result.preflight)

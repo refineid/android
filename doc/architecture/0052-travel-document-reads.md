@@ -2,15 +2,37 @@
 
 ## Scope
 
-The holder opens a name on the home screen or chooses a standalone
-travel read. An attached card with the selected authentication leaf
-takes priority. A standalone scan accepts a CAN-capable passport or
-an unactivated document without requiring a login identity. Supplying
-the CAN for this scan does not register a new login card.
+**Read identity card** opens the same CAN entry for a personal card and
+a passport. The reader identifies the document. For a passport, show
+the surname followed by all given names in the identity row. Keep the
+passport in memory only while the activity is in front. After an NFC
+read the holder can lift the passport and inspect the result. Clearing
+the identity row or leaving the app discards it. A USB result is also
+cleared when the passport leaves the reader. These actions preserve any
+registered identity card.
+A passport provides no sign-in, PIN management or signing actions.
 
-A paired requester uses RAPP v26.12.28 section 9.4. The phone displays
-the paired device name and requested fields. A separate approval releases
-one scan. The same Android UI drives USB and NFC for both kinds of read.
+Tap the name to open the travel page. A passport already read needs no
+further tap to display its text. For an eligible registered card, prefer the matching USB
+insertion and otherwise ask for the card on the phone. The page follows
+the macOS travel view. The first read checks DG1 against EF.SOD without
+probing DG2 or DG7. The page shows two load actions above surname, given names, date of birth, sex, personal
+number if available, nationality, issuing country, document type,
+document number and expiry. Combine identical nationality and issuer
+codes in one row. Load photo requests only DG2, and Load signature
+requests only DG7 if present. Each read checks the issuing country,
+document type and full number from a fresh verified DG1 before displaying
+an image under the existing name. A loaded image offers copy and save.
+A foreground passport CAN stays in volatile memory for these follow-up
+reads. Backgrounding or clearing the result wipes it.
+
+A paired requester uses RAPP v26.12.29 section 9.4. The phone names the paired
+device and lists each selected field before asking for approval. One
+approval permits one fresh read. A local page or cached passport never
+supplies a remote result. The phone transmits the approved fields only.
+The surname and given names are separate. A personal number requires
+issuer-specific validation and an unambiguous century. The reader never
+passes through a raw optional field or a document-number continuation.
 
 ## Control actions and hazards
 

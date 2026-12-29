@@ -77,6 +77,7 @@ const CERTIFICATE_INVALID: u8 = 5;
 const CERTIFICATE_PACE_REJECTED: u8 = 6;
 const CERTIFICATE_ACTIVATION_REQUIRED: u8 = 7;
 const CERTIFICATE_ORGANIZATION_CARD: u8 = 8;
+const DOCUMENT_PASSPORT: u8 = 9;
 
 const CARD_ACCESS_BRIDGE_ERROR: u8 = 0;
 const CARD_ACCESS_SUCCEEDED: u8 = 1;
@@ -319,6 +320,7 @@ const _: NativeMethod = jni::native_method! {
         owner: jint,
         can: [jbyte],
         callback: JObject,
+        observer: JObject,
     ) -> [jbyte],
 };
 
@@ -535,14 +537,19 @@ fn contactless_connect_native<'local>(
     owner: jint,
     can: JByteArray<'local>,
     callback: JObject<'local>,
+    observer: JObject<'local>,
 ) -> Result<JByteArray<'local>, jni::errors::Error> {
     let can_bytes = OwnedSecret(take_secret_bytes(env, &can)?);
     let Some(owner) = ContactlessSessionOwner::from_wire(owner) else {
         return one_byte_reply(env, CERTIFICATE_BRIDGE_ERROR);
     };
 
+    let reader = (!observer.is_null())
+        .then(|| travel::PassportReader::new(env, &observer))
+        .transpose()?;
     let Some((result, bridge_failed)) = with_dispatch_transport(env, callback, |transport| {
-        let (result, transport) = contactless_connect(owner, transport, can_bytes.into_vec());
+        let (result, transport) =
+            contactless_connect(owner, transport, can_bytes.into_vec(), reader.as_ref());
         let bridge_failed = transport.bridge_failed();
         (result, bridge_failed)
     }) else {
@@ -1722,6 +1729,10 @@ fn encode_certificate_reply(result: Result<CardCertificate, CertificateReadFailu
 /// byte. Kotlin splits the wrapper and reuses both strict sub-decoders.
 fn encode_contactless_open_reply(outcome: ContactlessOpenOutcome) -> Vec<u8> {
     match outcome {
+        ContactlessOpenOutcome::Passport(mut bytes) => {
+            bytes.insert(0, DOCUMENT_PASSPORT);
+            bytes
+        }
         ContactlessOpenOutcome::Ready(certificate, preflight) => {
             let mut preflight_reply = encode_pin_preflight_reply(Ok(preflight));
             let mut certificate_reply = encode_certificate_reply(Ok(certificate));

@@ -91,6 +91,7 @@
 }
 
 -keepclassmembers class fi.refineid.android.core.TravelObserver {
+    public int referenceDate();
     public boolean isLive();
     public boolean progress(int, int);
 }

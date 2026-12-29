@@ -3,6 +3,7 @@
 
 package fi.refineid.android.ui
 
+import fi.refineid.android.R
 import fi.refineid.android.core.AuthenticationCardIdentity
 import fi.refineid.android.core.NfcCardKind
 import fi.refineid.android.core.PersonCardDetails
@@ -88,6 +89,29 @@ class TravelViewTest {
     }
 
     @Test
+    fun approvalNamesExactlyTheSelectedFieldsInDocumentOrder() {
+        val labels =
+            listOf(
+                R.string.travel_portrait,
+                R.string.travel_signature,
+                R.string.travel_surname,
+                R.string.travel_given_names,
+                R.string.travel_birth,
+                R.string.travel_sex,
+                R.string.travel_personal_number,
+                R.string.travel_nationality,
+                R.string.travel_issuer,
+                R.string.travel_type,
+                R.string.travel_number,
+                R.string.travel_expiry,
+            )
+        for (mask in 1..TravelFields.ALL) {
+            val selected = labels.filterIndexed { index, _ -> mask and (1 shl index) != 0 }
+            assertEquals(selected, travelDisclosureLabels(TravelFields(mask)))
+        }
+    }
+
+    @Test
     fun withdrawalIsFinalEvenWhenAResultArrivesLate() {
         var cancellations = 0
         val optional = TravelFields(TravelFields.SIGNATURE)
@@ -108,7 +132,7 @@ class TravelViewTest {
         approval.revoke()
         approval.revoke()
         assertFalse(approval.active)
-        val allEmpty = ByteArray(Short.SIZE_BYTES * FIELD_COUNT)
+        val allEmpty = ByteArray(Int.SIZE_BYTES * FIELD_COUNT)
         approval.finish(checkNotNull(TravelResult.decode(allEmpty, optional)))
         assertEquals(1, cancellations)
     }
@@ -123,7 +147,7 @@ class TravelViewTest {
                     "test",
                     "Computer",
                     null,
-                    TravelFields(TravelFields.NAME),
+                    TravelFields(TravelFields.SURNAME),
                     shown = {},
                     approve = { true },
                     progress = { _, _ -> true },
@@ -155,7 +179,7 @@ class TravelViewTest {
                     "test",
                     "Computer",
                     null,
-                    TravelFields(TravelFields.NAME),
+                    TravelFields(TravelFields.SURNAME),
                     shown = {},
                     approve = { true },
                     progress = { _, _ -> true },
@@ -172,13 +196,21 @@ class TravelViewTest {
 
     @Test
     fun anUndecodableImageRejectsTheWholeResult() {
-        val fields = TravelFields(TravelFields.SIGNATURE or TravelFields.NAME)
-        val invalid = byteArrayOf(0, 0, 0, 1, 0, 0, 1, 'X'.code.toByte(), 0, 0)
+        val fields = TravelFields(TravelFields.SIGNATURE or TravelFields.SURNAME)
+        val invalid =
+            java.nio.ByteBuffer
+                .allocate(Int.SIZE_BYTES * FIELD_COUNT + 2)
+                .putInt(0)
+                .putInt(1)
+                .put(0)
+                .putInt(1)
+                .put('X'.code.toByte())
+                .array()
         val result = checkNotNull(TravelResult.decode(invalid, fields))
         assertNull(TravelDetails.validated(result))
     }
 
     private companion object {
-        const val FIELD_COUNT = 4
+        const val FIELD_COUNT = 12
     }
 }

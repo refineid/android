@@ -4,6 +4,12 @@
 package fi.refineid.android.core
 
 internal sealed interface NativeContactlessOpenResult {
+    class Passport(
+        val document: TravelResult,
+    ) : NativeContactlessOpenResult {
+        override fun toString(): String = "Passport"
+    }
+
     class Success(
         val certificate: NativeAuthenticationCertificate,
         val preflight: NativePin1Preflight,
@@ -34,10 +40,24 @@ internal sealed interface NativeContactlessOpenResult {
  * wholesale.
  */
 internal object NativeContactlessOpenReply {
-    fun decode(reply: ByteArray): NativeContactlessOpenResult =
+    private const val PASSPORT = 9
+
+    fun decode(
+        reply: ByteArray,
+        allowPassport: Boolean = false,
+    ): NativeContactlessOpenResult =
         try {
             if (reply.isEmpty()) {
                 bridgeFailure()
+            } else if (allowPassport && reply[TAG_OFFSET].toUnsignedInt() == PASSPORT) {
+                val payload = reply.copyOfRange(TAG_OFFSET + 1, reply.size)
+                val data = TravelResult.decode(payload, TravelFields(TravelFields.DETAILS))
+                if (data?.documentType == "TD3") {
+                    NativeContactlessOpenResult.Passport(data)
+                } else {
+                    data?.close()
+                    bridgeFailure()
+                }
             } else if (reply[TAG_OFFSET].toUnsignedInt() == OPEN_SUCCEEDED) {
                 decodeSuccess(reply)
             } else if (reply[TAG_OFFSET].toUnsignedInt() == OPEN_ACTIVATION_REQUIRED &&

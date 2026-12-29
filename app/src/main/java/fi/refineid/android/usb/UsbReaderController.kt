@@ -22,6 +22,7 @@ import fi.refineid.android.core.CanSubmission
 import fi.refineid.android.core.CardManagementResult
 import fi.refineid.android.core.CardManagementService
 import fi.refineid.android.core.CertificateHolderName
+import fi.refineid.android.core.ForegroundDocumentRead
 import fi.refineid.android.core.NativeAuthenticationCertificate
 import fi.refineid.android.core.NativeCertificateReadFailure
 import fi.refineid.android.core.NativeContactlessOpenResult
@@ -564,13 +565,23 @@ internal class UsbReaderController(
      * without a second handshake; a wrong access number stays on the CAN
      * prompt for retry.
      */
-    @Suppress("CyclomaticComplexMethod")
-    fun connect(can: CanSubmission) {
+    fun connect(can: CanSubmission) = connect(can, null)
+
+    fun readDocument(read: ForegroundDocumentRead) {
+        val entry = read.take() ?: return
+        connect(entry, read)
+    }
+
+    private fun connect(
+        can: CanSubmission,
+        read: ForegroundDocumentRead?,
+    ) {
         val cardAwaitsAccessNumber =
             latestSnapshot.status == ReaderConnectionStatus.ACCESS_NUMBER_REQUIRED ||
                 latestSnapshot.status == ReaderConnectionStatus.WRONG_ACCESS_NUMBER
         if (travelReserved || remoteTravelReserved || !isStarted || !cardAwaitsAccessNumber) {
             can.close()
+            read?.finish(null)
             AppTrace.usbContactlessConnectIgnored()
             return
         }
@@ -589,91 +600,60 @@ internal class UsbReaderController(
         ioExecutor.execute {
             if (!isStarted || generation != probeGeneration) {
                 can.close()
+                mainHandler.post { read?.finish(null) }
                 return@execute
             }
-            CanSessionStore.remember(can)
             val canBytes = can.transfer()
+            val candidate = canBytes.copyOf()
             val session = activeSession
             val result =
-                session?.openContactless(canBytes) ?: run {
+                session?.openContactless(canBytes, read?.observer) ?: run {
                     canBytes.fill(0)
                     NativeContactlessOpenResult.Failure(
                         NativeCertificateReadFailure.CARD_UNAVAILABLE,
                     )
                 }
-            val certificate =
-                when (result) {
-                    is NativeContactlessOpenResult.Success -> result.certificate
-                    is NativeContactlessOpenResult.ActivationRequired -> null
-                    is NativeContactlessOpenResult.Failure -> null
-                }
-            val holderNameFromCert = certificate?.let(CertificateHolderName::lineFromCertificate)
-            var cardDetails: PersonCardDetails? = null
-            val holder =
-                if (certificate != null) {
-                    try {
-                        cardDetails = PersonCardDetails.fromDer(certificate.copyDer())
-                        cardDetails?.holderName ?: holderNameFromCert
-                    } catch (_: Exception) {
-                        holderNameFromCert
-                    }
-                } else {
-                    null
-                }
-            val effectiveHolder = holder ?: holderNameFromCert ?: previousHolderName
-            val snapshot =
-                when (result) {
-                    is NativeContactlessOpenResult.Success -> {
-                        val pin2ChangeRequired =
-                            if (result.preflight.referenceScheme == NativePinReferenceScheme.ESTONIAN) {
-                                val health = session?.probeCredentialHealth(readPinLengths = false)
-                                (health as? CardManagementResult.Success)
-                                    ?.value
-                                    ?.pin2RequiresChangeBeforeSigning == true
-                            } else {
-                                false
-                            }
-                        UsbReaderSnapshot(
-                            status = ReaderConnectionStatus.READY,
-                            cardPresence = CardPresence.PRESENT,
-                            holderName = effectiveHolder,
-                            accessKnown = true,
-                            citizen = result.preflight.referenceScheme == NativePinReferenceScheme.CITIZEN,
-                            cardDetails = cardDetails,
-                            pin2RequiresChangeBeforeSigning = pin2ChangeRequired,
-                        )
-                    }
-
-                    is NativeContactlessOpenResult.ActivationRequired -> {
-                        UsbReaderSnapshot(
-                            status = ReaderConnectionStatus.ACTIVATION_REQUIRED,
-                            cardPresence = CardPresence.PRESENT,
-                            holderName = null,
-                            cardDetails = null,
-                        )
-                    }
-
-                    is NativeContactlessOpenResult.Failure -> {
-                        val status = result.kind.toContactlessConnectStatus()
-                        if (status == ReaderConnectionStatus.WRONG_ACCESS_NUMBER) {
-                            CanSessionStore.drop()
-                        }
-                        UsbReaderSnapshot(
-                            status = status,
-                            cardPresence = CardPresence.PRESENT,
-                            holderName = previousHolderName,
-                            cardDetails = previousCardDetails,
-                        )
-                    }
-                }
+            if (result is NativeContactlessOpenResult.Passport) {
+                candidate.fill(0)
+                publishPassport(result, read, generation)
+                return@execute
+            }
+            val snapshot = contactlessSnapshot(result, session, previousHolderName, previousCardDetails)
             AppTrace.usbContactlessConnectCompleted(
                 result is NativeContactlessOpenResult.Success ||
                     result is NativeContactlessOpenResult.ActivationRequired,
             )
             mainHandler.post {
-                if (isStarted && generation == probeGeneration) {
-                    publish(snapshot)
+                try {
+                    if (isStarted && generation == probeGeneration) {
+                        if (read?.observer?.isLive() == false) {
+                            ioExecutor.execute { if (session === activeSession) closeActiveSession() }
+                            refresh(ReaderRefreshCause.CONTROLLER_STARTED)
+                        } else {
+                            rememberIdentityAccess(result, candidate)
+                            publish(snapshot)
+                        }
+                    }
+                } finally {
+                    candidate.fill(0)
+                    read?.finish(null)
                 }
+            }
+        }
+    }
+
+    private fun publishPassport(
+        result: NativeContactlessOpenResult.Passport,
+        read: ForegroundDocumentRead?,
+        generation: Int,
+    ) {
+        mainHandler.post {
+            if (read != null && isStarted && generation == probeGeneration) {
+                read.finish(result.document)
+                publish(UsbReaderSnapshot(ReaderConnectionStatus.ACCESS_NUMBER_REQUIRED, CardPresence.PRESENT))
+            } else {
+                result.document.close()
+                read?.finish(null)
             }
         }
     }
@@ -1228,3 +1208,87 @@ private fun UsbReaderSnapshot.withoutAuthentication(status: ReaderConnectionStat
         authenticationStatus = AuthenticationStatus.IDLE,
         pin2RequiresChangeBeforeSigning = false,
     )
+
+private fun contactlessSnapshot(
+    result: NativeContactlessOpenResult,
+    session: CcidUsbSession?,
+    previousHolderName: String?,
+    previousCardDetails: PersonCardDetails?,
+): UsbReaderSnapshot =
+    when (result) {
+        is NativeContactlessOpenResult.Success -> {
+            connectedIdentity(result, session, previousHolderName)
+        }
+
+        is NativeContactlessOpenResult.Passport -> {
+            error("Passport handled separately")
+        }
+
+        is NativeContactlessOpenResult.ActivationRequired -> {
+            UsbReaderSnapshot(
+                status = ReaderConnectionStatus.ACTIVATION_REQUIRED,
+                cardPresence = CardPresence.PRESENT,
+                holderName = null,
+                cardDetails = null,
+            )
+        }
+
+        is NativeContactlessOpenResult.Failure -> {
+            val status = result.kind.toContactlessConnectStatus()
+            UsbReaderSnapshot(
+                status = status,
+                cardPresence = CardPresence.PRESENT,
+                holderName = previousHolderName,
+                cardDetails = previousCardDetails,
+            )
+        }
+    }
+
+private fun connectedIdentity(
+    result: NativeContactlessOpenResult.Success,
+    session: CcidUsbSession?,
+    previousHolderName: String?,
+): UsbReaderSnapshot {
+    val certificate = result.certificate
+    val holderNameFromCert = CertificateHolderName.lineFromCertificate(certificate)
+    val cardDetails =
+        try {
+            PersonCardDetails.fromDer(certificate.copyDer())
+        } catch (_: Exception) {
+            null
+        }
+    val effectiveHolder = cardDetails?.holderName ?: holderNameFromCert ?: previousHolderName
+    val pin2ChangeRequired =
+        if (result.preflight.referenceScheme == NativePinReferenceScheme.ESTONIAN) {
+            val health = session?.probeCredentialHealth(readPinLengths = false)
+            (health as? CardManagementResult.Success)
+                ?.value
+                ?.pin2RequiresChangeBeforeSigning == true
+        } else {
+            false
+        }
+    return UsbReaderSnapshot(
+        status = ReaderConnectionStatus.READY,
+        cardPresence = CardPresence.PRESENT,
+        holderName = effectiveHolder,
+        accessKnown = true,
+        citizen = result.preflight.referenceScheme == NativePinReferenceScheme.CITIZEN,
+        cardDetails = cardDetails,
+        pin2RequiresChangeBeforeSigning = pin2ChangeRequired,
+    )
+}
+
+private fun rememberIdentityAccess(
+    result: NativeContactlessOpenResult,
+    candidate: ByteArray,
+) {
+    if (result is NativeContactlessOpenResult.Success ||
+        result is NativeContactlessOpenResult.ActivationRequired
+    ) {
+        CanSessionStore.remember(candidate)
+    } else if (result is NativeContactlessOpenResult.Failure &&
+        result.kind.toContactlessConnectStatus() == ReaderConnectionStatus.WRONG_ACCESS_NUMBER
+    ) {
+        CanSessionStore.dropRejected(candidate)
+    }
+}

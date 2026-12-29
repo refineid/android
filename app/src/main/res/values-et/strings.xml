@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources xmlns:tools="http://schemas.android.com/tools">
     <string name="section_document">Dokument</string>
-    <string name="read_identity_card">Loe kaart</string>
+    <string name="read_identity_card">Loe ID-kaarti</string>
     <string name="no_card_in_reader">Kaarti pole lugejas</string>
     <string name="usb_reader">USB-lugeja</string>
     <string name="not_connected">Pole ühendatud</string>
@@ -154,10 +154,26 @@
     <string name="browser_forward">Edasi</string>
     <string name="browser_reload">Laadi uuesti</string>
     <string name="browser_secure">Turvaline</string>
-    <string name="travel_read">Loe reisidokumenti</string>
+    <string name="load_portrait">Laadi foto</string>
+    <string name="load_signature">Laadi allkiri</string>
     <string name="travel_portrait">Portree</string>
     <string name="travel_signature">Käsitsi kirjutatud allkiri</string>
-    <string name="travel_name">Nimi</string>
+    <string name="travel_title">Reisidokument</string>
+    <string name="travel_surname">Perekonnanimi</string>
+    <string name="travel_given_names">Eesnimed</string>
+    <string name="travel_birth">Sünnikuupäev</string>
+    <string name="travel_sex">Sugu</string>
+    <string name="travel_personal_number">Isikukood</string>
+    <string name="travel_nationality_issuer">Kodakondsus &amp; Väljaandja riik</string>
+    <string name="travel_nationality">Kodakondsus</string>
+    <string name="travel_issuer">Väljaandja riik</string>
+    <string name="travel_type">Dokumendi tüüp</string>
+    <string name="travel_expiry">Kehtivuse lõpp</string>
+    <string name="travel_passport">Pass</string>
+    <string name="travel_card">ID-kaart</string>
+    <string name="travel_male">Mees</string>
+    <string name="travel_female">Naine</string>
+    <string name="travel_unspecified">Määramata</string>
     <string name="travel_number">Dokumendi number</string>
     <string name="travel_place">Hoia dokumenti vastu telefoni tagakülge.</string>
     <string name="travel_hold">Hoia paigal</string>
