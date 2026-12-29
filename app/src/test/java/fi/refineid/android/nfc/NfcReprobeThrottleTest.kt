@@ -16,7 +16,16 @@ class NfcReprobeThrottleTest {
         clock = PROBE_MS
         throttle.onProbe()
         clock = WITHIN_INTERVAL_MS
-        assertTrue(throttle.shouldSkip(NfcReaderStatus.CARD_RECOGNIZED))
+        assertTrue(throttle.shouldSkip(NfcReaderStatus.CARD_RECOGNIZED, sameHandle = true))
+    }
+
+    @Test
+    fun replacementMustEstablishItsOwnConnectionAndCardKind() {
+        clock = PROBE_MS
+        throttle.onProbe()
+        clock = WITHIN_INTERVAL_MS
+        assertFalse(throttle.shouldSkip(NfcReaderStatus.CARD_RECOGNIZED, sameHandle = false))
+        assertTrue(throttle.shouldSkip(NfcReaderStatus.TRANSPORT_ERROR, sameHandle = false))
     }
 
     @Test
@@ -24,7 +33,7 @@ class NfcReprobeThrottleTest {
         clock = PROBE_MS
         throttle.onProbe()
         clock = BEYOND_INTERVAL_MS
-        assertFalse(throttle.shouldSkip(NfcReaderStatus.CARD_RECOGNIZED))
+        assertFalse(throttle.shouldSkip(NfcReaderStatus.CARD_RECOGNIZED, sameHandle = true))
     }
 
     @Test
@@ -32,11 +41,11 @@ class NfcReprobeThrottleTest {
         clock = PROBE_MS
         throttle.onProbe()
         clock = WITHIN_INTERVAL_MS
-        assertTrue(throttle.shouldSkip(NfcReaderStatus.CARD_RECOGNIZED))
+        assertTrue(throttle.shouldSkip(NfcReaderStatus.CARD_RECOGNIZED, sameHandle = true))
         // A fresh probe resets the window, so a moment later still throttles.
         throttle.onProbe()
         clock = SECOND_WITHIN_MS
-        assertTrue(throttle.shouldSkip(NfcReaderStatus.CARD_RECOGNIZED))
+        assertTrue(throttle.shouldSkip(NfcReaderStatus.CARD_RECOGNIZED, sameHandle = true))
     }
 
     @Test
@@ -44,8 +53,8 @@ class NfcReprobeThrottleTest {
         clock = PROBE_MS
         throttle.onProbe()
         clock = WITHIN_INTERVAL_MS
-        assertFalse(throttle.shouldSkip(NfcReaderStatus.WAITING_FOR_CARD))
-        assertFalse(throttle.shouldSkip(NfcReaderStatus.CARD_READY))
+        assertFalse(throttle.shouldSkip(NfcReaderStatus.WAITING_FOR_CARD, sameHandle = true))
+        assertFalse(throttle.shouldSkip(NfcReaderStatus.CARD_READY, sameHandle = true))
     }
 
     @Test
@@ -54,7 +63,7 @@ class NfcReprobeThrottleTest {
         throttle.onProbe()
         clock = WITHIN_INTERVAL_MS
         for (status in RESTING_STATES) {
-            assertTrue("expected $status to be throttled", throttle.shouldSkip(status))
+            assertTrue("expected $status to be throttled", throttle.shouldSkip(status, sameHandle = true))
         }
     }
 

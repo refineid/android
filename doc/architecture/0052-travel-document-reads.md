@@ -2,8 +2,11 @@
 
 ## Scope
 
-**Read identity card** opens the same CAN entry for a personal card and
-a passport. The reader identifies the document. For a passport, show
+An available NFC reader with no identified document offers **Read
+document**. The public card access probe can identify a personal or
+organisation card without a CAN. While that tag is present, name the
+recognized card in the row and entry sheet. The organisation card uses
+its own PIN entry. A personal card and a passport share the CAN field. For a passport, show
 the surname followed by all given names in the identity row. Keep the
 passport in memory only while the activity is in front. After an NFC
 read the holder can lift the passport and inspect the result. Clearing
@@ -36,8 +39,8 @@ other issuers keep the basic text-only first read. A paired read always
 uses the requested fields.
 
 One progress meter covers the read. The app retains the final byte count
-for an NFC passport only when the last accepted count reached the total
-and matches the sum of the verified files. A failed image decode invalidates
+for an NFC passport or bound card read only when the last accepted count
+reached the total and matches the sum of the verified files. A failed image decode invalidates
 that count. The original EF.SOD inventory distinguishes an absent DG7
 from an unread or invalid signature.
 
@@ -73,9 +76,11 @@ passport. Clearing the result, changing registration, switching to a
 USB card or leaving the app wipes that copy.
 
 For a USB contact slot or contactless pad with a removal interrupt,
-the reader owns a volatile CAN for one uninterrupted insertion. A successful card open or verified
-travel read makes it available for subsequent local and paired reads,
-including new connections and a different paired requester. Closing a
+the reader owns a volatile CAN for one uninterrupted insertion. An eID
+open supplies access for the matching fingerprint. Standalone access
+requires an independently verified document binding. Neither an eID open
+nor a bound travel read supplies a standalone scan's CAN. Each new paired
+connection must qualify independently for the same source. Closing a
 page or ending a connection clears the result and approval. The reader
 can retain access only while it can establish that the same card remains
 present. Removal, unplugging, switching readers, explicit forget, rejected
@@ -136,15 +141,31 @@ request and any image permission intact.
 
 ## Consent and delivery
 
-A paired requester uses RAPP v26.12.29 section 9.4. For a new scan the phone
-names the paired device and lists each selected field before asking for approval.
-When the holder must enter a CAN, the last digit in the empty, request-specific
-field approves the displayed request and starts the read. Back, an edge
-swipe or a tap outside the dialog cancels entry. If the phone already has
-access, require one sharing action unless the image is covered below.
-Local and paired travel views hide progress during CAN entry and while
-waiting for approval. The meter starts at 0% when the read starts,
-including the wait for an NFC tap.
+RAPP v26.12.29 section 9.4 allows the authenticated paired device's
+card-status grant to authorize a travel request while the phone is
+unlocked and the app is in front. For an eligible open document, the
+matching registered NFC card with saved access, or a continuously
+monitored USB document with matching access, start without a requester
+dialog or sharing action. Apply the same rule to follow-up and repeated
+images. A new NFC tap shows placement instructions and progress from
+0%. Keep the protocol progress and approval checks for each operation.
+
+When a CAN is missing, show the paired device and selected fields with
+an empty, request-specific field. The last digit starts the read. Back,
+an edge swipe or a tap outside the dialog cancels entry. Hide progress
+during entry. Keep credentials on the phone.
+
+An open personal ID details page may supply a bound request from RAM
+only for the same authentication fingerprint and original registration
+or monitored USB insertion. Require a verified TD1 document with the
+original issuing country, type and full number. A manual picture can
+supply its own selection only after matching those identifiers. Never
+combine byte counts from separate reads. Reuse only a completed verified
+read covering the entire selection. Leave the local page in place,
+give the request its own copies of selected images and report the
+original equal byte counts once. Closing the page revokes any queued
+delivery and clears the local files. A standalone scan cannot use this
+page or the registered card's saved access.
 
 Opening a passport with a CAN authorizes standalone requests from paired
 devices while the unlocked app holds that passport in the foreground.
@@ -164,13 +185,13 @@ interrupt before reading card health or identity. A later slot change,
 including one during preflight, retires the insertion and starts a
 fresh probe. Updating CAN availability alone preserves the insertion.
 Recheck the same insertion and any requested authentication fingerprint
-against both the current status and the selected reader before showing
-consent and throughout delivery. A standalone request never borrows a
+against both the current status and the selected reader before using
+the grant and throughout delivery. A standalone request never borrows a
 local identity or its name.
 
 For full text details alone (4092), return `signature_available` from
 the same EF.SOD inventory that checked DG1. This also applies when serving
-the open passport from RAM. Core validates this boolean and forbids it
+an open passport or bound card from RAM. Core validates this boolean and forbids it
 for every other selection. Its value grants no access to the image and
 does not require a separate probe. The requester hides the signature
 action when the flag is false.
@@ -179,15 +200,12 @@ The surname and given names are separate. A personal number requires
 issuer-specific validation and an unambiguous century. The reader never
 passes through a raw optional field or a document-number continuation.
 
-On a USB reader with removal monitoring, approval of all ten text fields
-(4092) explicitly includes the photo and signature on demand. The phone
-reads only text. Permission takes effect after the transport finishes
-sending a verified successful result. A queued or expired response grants
-nothing. A later request for just one image and the three document
-identifiers (1793 or 1794) shows the requesting device, fields, progress
-and Cancel without a second approval tap. The first request for each
-image reads it from the chip and checks a fresh verified DG1 against
-the original issuer, document type and full number.
+On a monitored USB insertion, a successful full text read (4092)
+can establish a document binding for subsequent picture requests on the
+same connection. The phone reads only text initially. A queued or
+expired response establishes nothing. A request for one image and the
+three document identifiers (1793 or 1794) checks the fresh verified DG1
+against the original issuer, document type and full number.
 
 After the final successful send, the phone keeps that image's original
 encoded bytes and completed chip byte count in RAM under this permission.
@@ -195,8 +213,8 @@ Keep the portrait and signature separately. An absent signature leaves
 no entry. For an identical covered request, check the permission,
 insertion and binding again. Report the original equal counts once,
 then send a fresh response for this operation without reading the chip.
-Discard each operation's result, frames and delivery state. A local
-view can neither supply nor use these images.
+Discard each operation's result, frames and delivery state. Keep this connection's
+image copies separate from the local page and discard them with the grant.
 
 This permission requires the same authenticated session, paired device,
 optional certificate fingerprint and continuously monitored insertion
@@ -206,17 +224,16 @@ Loss of continuity, removal, forgetting the document, lock, backgrounding, cance
 failure, withdrawal or disconnect revokes outstanding use and discards
 unfinished results. Screen-off and unlock events retire the permission
 even if the activity stays visible between session checks. Each USB
-request keeps the original insertion through delivery, including reads
-with their own approval. A new built-in NFC scan or polling reader read
-requires a separate decision for each request.
+request keeps the original insertion through delivery. A reader without
+removal monitoring needs fresh local CAN entry for each request.
 
 For a standalone scan that needs a fresh NFC read, a request can borrow the
-open local passport's CAN after approval. No copy survives the approved
+open local passport's CAN under the paired grant. No copy survives the authorized
 operation outside the local passport. Otherwise, a CAN entered for the
 request can serve repeated details and image requests on the same
 foreground RAPP session and reader after delivery of the previous
 response. Both cases require the issuing country, type and full document
-number in the approved selection. Compare them with the fresh verified
+number in the requested selection. Compare them with the fresh verified
 DG1 before releasing anything. NFC registration remains separate.
 
 ## Control actions and hazards

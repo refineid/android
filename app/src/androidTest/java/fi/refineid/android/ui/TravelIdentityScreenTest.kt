@@ -34,6 +34,7 @@ import fi.refineid.android.R
 import fi.refineid.android.RefineIdApplication
 import fi.refineid.android.core.AuthenticationCardIdentity
 import fi.refineid.android.core.CanSubmission
+import fi.refineid.android.core.PersonCardDetails
 import fi.refineid.android.core.TravelFields
 import fi.refineid.android.core.TravelResult
 import fi.refineid.android.nfc.NfcReaderSnapshot
@@ -83,7 +84,7 @@ internal class TravelIdentityScreenTest {
                     app.getString(R.string.travel_meter, percent),
                 ).performScrollTo()
                 .assertIsDisplayed()
-            composeRule.onNodeWithText(app.getString(R.string.read_identity_card)).assertDoesNotExist()
+            composeRule.onNodeWithText(app.getString(R.string.read_document)).assertDoesNotExist()
         }
         expectMeter(0)
         composeRule.runOnIdle { read.accept(1, 4) }
@@ -95,7 +96,7 @@ internal class TravelIdentityScreenTest {
             read.finish(true)
         }
         composeRule.onNodeWithText(app.getString(R.string.travel_meter, 100)).assertDoesNotExist()
-        composeRule.onNodeWithText(app.getString(R.string.read_identity_card)).performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText(app.getString(R.string.read_document)).performScrollTo().assertIsDisplayed()
     }
 
     @Test
@@ -142,21 +143,28 @@ internal class TravelIdentityScreenTest {
         composeRule.onNodeWithText(app.getString(R.string.travel_hold)).assertDoesNotExist()
     }
 
+    private val identity = checkNotNull(AuthenticationCardIdentity.of("first leaf".encodeToByteArray()))
+
     private fun requestView(
         needsEntry: Boolean,
+        viaNfc: Boolean = false,
         shown: () -> Unit = {},
     ): TravelView {
         val request =
             TravelApproval(
                 "operation",
                 "Computer",
-                null,
+                identity.takeIf { viaNfc },
                 TravelFields(TravelFields.SURNAME),
                 shown = shown,
                 approve = { error("No reader in this test") },
                 progress = { _, _ -> true },
                 complete = { it?.close() },
             )
+        if (viaNfc) {
+            request.access.begin(request, RappCardLifetime.Insertion(RappCardRoute.Nfc(0L)), TravelConnection())
+            return TravelView(null, identity, false, true, needsEntry, request, 0L)
+        }
         return TravelView(null, null, true, true, needsEntry, request, null)
     }
 
@@ -226,7 +234,7 @@ internal class TravelIdentityScreenTest {
     }
 
     @Test
-    fun storedAccessWaitsForOneSharingAction() {
+    fun aViewWithoutAnAuthenticatedSourceCannotStartAutomatically() {
         val view = requestView(false)
         var starts = 0
         composeRule.setContent {
@@ -248,7 +256,28 @@ internal class TravelIdentityScreenTest {
     }
 
     @Test
-    fun coveredUsbImageShowsCancellableProgressWithoutAnotherQuestion() {
+    fun pairedNfcReadShowsOnlyTheTapInstructionAndProgress() {
+        var starts = 0
+        val view = requestView(false, viaNfc = true)
+        composeRule.setContent {
+            RefineIdTheme {
+                TravelApprovalDialog(view, onDismiss = {}) { can ->
+                    check(can == null)
+                    starts++
+                    view.begin(null)
+                }
+            }
+        }
+        composeRule.onNodeWithText(app.getString(R.string.travel_request, "Computer")).assertDoesNotExist()
+        composeRule.onNodeWithText(app.getString(R.string.travel_share)).assertDoesNotExist()
+        composeRule.onNodeWithTag("TravelCan").assertDoesNotExist()
+        composeRule.onNodeWithText(app.getString(R.string.travel_place)).assertIsDisplayed()
+        composeRule.onNodeWithText(app.getString(R.string.travel_meter, 0)).assertIsDisplayed()
+        composeRule.runOnIdle { assertEquals(1, starts) }
+    }
+
+    @Test
+    fun coveredUsbImageStartsWithoutADialog() {
         var starts = 0
         val connection = TravelConnection()
         val slot = RappCardLifetime.Insertion(RappCardRoute.Usb(0, true))
@@ -265,6 +294,7 @@ internal class TravelIdentityScreenTest {
                 progress = { _, _ -> true },
                 complete = { it?.close() },
             )
+        request.access.begin(request, slot, connection)
         request.images =
             TravelImageConsent(connection, slot, null, request.fields, grant).apply {
                 observe(0, cached = true, monitored = true) { true }
@@ -279,8 +309,9 @@ internal class TravelIdentityScreenTest {
             }
         }
         composeRule.runOnIdle { assertEquals(1, starts) }
-        composeRule.onNodeWithText(app.getString(R.string.travel_meter, 0)).performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithText(app.getString(R.string.cancel)).assertIsDisplayed()
+        composeRule.onNodeWithText(app.getString(R.string.travel_request, "Computer")).assertDoesNotExist()
+        composeRule.onNodeWithText(app.getString(R.string.travel_meter, 0)).assertDoesNotExist()
+        composeRule.onNodeWithText(app.getString(R.string.cancel)).assertDoesNotExist()
         composeRule.onNodeWithText(app.getString(R.string.travel_share)).assertDoesNotExist()
         composeRule.onNodeWithText(app.getString(R.string.travel_share_session)).assertDoesNotExist()
         composeRule.onNodeWithText(app.getString(R.string.travel_hold)).assertDoesNotExist()
@@ -379,6 +410,57 @@ internal class TravelIdentityScreenTest {
     }
 
     @Test
+    fun pairedImageRequestLeavesTheOpenCardPageInPlaceUntilDismissal() {
+        val details = PersonCardDetails("Synthetic", "Synthetic", authenticationIdentity = identity)
+        val tap =
+            NfcReaderSnapshot(
+                status = NfcReaderStatus.WAITING_FOR_CARD,
+                cardDetails = details,
+                travelIdentity = identity,
+            )
+        val travel = TravelController(app.readerController, app.nfcReaderController, { UsbReaderSnapshot() }, { tap })
+        val document = syntheticDocument(automatic = true, format = "TD1")
+        val prepared = TravelDetails.foregroundDocument(document)
+        val remote = mutableStateOf<TravelApproval?>(null)
+        var delivered: TravelResult? = null
+        val request =
+            TravelApproval(
+                "read",
+                "Computer",
+                identity,
+                DocumentPicture.SIGNATURE.fields(),
+                shown = {},
+                approve = { true },
+                progress = { accepted, total -> accepted == VERIFIED_BYTES && accepted == total },
+                waiting = { error("unexpected second tap") },
+                complete = { delivered = it },
+            )
+        val insertion = RappCardLifetime.Insertion(RappCardRoute.Nfc(tap.registrationGeneration))
+        request.access.begin(request, insertion, TravelConnection())
+        composeRule.setContent { RefineIdTheme { TravelDialog(travel, remote.value) } }
+        composeRule.runOnIdle {
+            travel.open(CardIdentityItem("test", details.holderName, "NFC", details = details))
+            checkNotNull(travel.view).details = prepared
+        }
+        composeRule.runOnIdle { remote.value = request }
+        composeRule.onNodeWithText("Two Names Example").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText(app.getString(R.string.travel_share)).assertDoesNotExist()
+        composeRule.onNodeWithTag("TravelCan").assertDoesNotExist()
+        composeRule.runOnIdle {
+            val reply = checkNotNull(delivered)
+            assertTrue(reply.signature.contentEquals(document.signature))
+            assertTrue(reply.surname == null && reply.portrait == null)
+            val frame = request.prepareDelivery()
+            var stopped = false
+            frame.onAbort { stopped = true }
+            travel.closePage()
+            assertTrue(checkNotNull(document.signature).all { it == 0.toByte() })
+            assertTrue(stopped)
+            reply.close()
+        }
+    }
+
+    @Test
     fun pairedImageRequestLeavesTheOpenPassportPageInPlaceUntilDismissal() {
         val tap = NfcReaderSnapshot(status = NfcReaderStatus.WAITING_FOR_CARD)
         val travel = TravelController(app.readerController, app.nfcReaderController, { UsbReaderSnapshot() }, { tap })
@@ -473,7 +555,6 @@ internal class TravelIdentityScreenTest {
         val document = syntheticDocument(automatic = true, format = "TD1", nationality = "EST")
         val finnish = Configuration(app.resources.configuration).apply { setLocale(Locale.forLanguageTag("fi-FI")) }
         val prepared = TravelDetails.foregroundDocument(document)
-        val identity = AuthenticationCardIdentity.of("first leaf".encodeToByteArray())
         val view = TravelView(null, identity, false, true, false, null, 0L)
         composeRule.setContent {
             RefineIdTheme {
@@ -492,7 +573,7 @@ internal class TravelIdentityScreenTest {
         composeRule.onNodeWithText(app.getString(R.string.travel_passport)).assertDoesNotExist()
         composeRule.onNodeWithText("EST").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithText("FIN").performScrollTo().assertIsDisplayed()
-        assertTrue(document.verifiedCount == null)
+        assertEquals(VERIFIED_BYTES, document.verifiedCount)
         prepared.close()
         assertTrue(checkNotNull(document.portrait).all { it == 0.toByte() })
         assertTrue(checkNotNull(document.signature).all { it == 0.toByte() })
@@ -533,7 +614,7 @@ internal class TravelIdentityScreenTest {
                 )
             }
         }
-        composeRule.onNodeWithText(app.getString(R.string.read_identity_card)).performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText(app.getString(R.string.read_document)).performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithTag("TravelDocument").assertDoesNotExist()
         val document = syntheticDocument()
         composeRule.runOnIdle { travel.showPassport(document, usb = false) }
@@ -574,7 +655,7 @@ internal class TravelIdentityScreenTest {
         composeRule.onNodeWithTag(UiAutomationIds.BACK_ACTION).performClick()
         composeRule.onNodeWithTag(UiAutomationIds.FORGET_IDENTITY_ACTION).performScrollTo().performClick()
         composeRule.onNodeWithText("EXAMPLE TWO NAMES").assertDoesNotExist()
-        composeRule.onNodeWithText(app.getString(R.string.read_identity_card)).performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText(app.getString(R.string.read_document)).performScrollTo().assertIsDisplayed()
         assertTrue(checkNotNull(face.portrait).all { it == 0.toByte() })
         assertTrue(checkNotNull(mark.signature).all { it == 0.toByte() })
     }
@@ -598,7 +679,7 @@ internal class TravelIdentityScreenTest {
         check(pixel.compress(Bitmap.CompressFormat.JPEG, JPEG_QUALITY, jpeg))
         val encoded = ByteArrayOutputStream()
         DataOutputStream(encoded).use { output ->
-            if (automatic && format == "TD3") output.writeInt(VERIFIED_BYTES)
+            if (automatic) output.writeInt(VERIFIED_BYTES)
             if (automatic || fields.mask == TravelFields.DETAILS) output.writeByte(if (absent) 1 else 0)
             listOf(fields.portrait, fields.signature && !absent).forEach { selected ->
                 output.writeInt(if (selected) jpeg.size() else 0)
@@ -625,7 +706,7 @@ internal class TravelIdentityScreenTest {
         return checkNotNull(
             when {
                 !automatic -> TravelResult.decode(reply, fields)
-                format == "TD1" -> TravelResult.decodeLocalCard(reply)
+                format == "TD1" -> TravelResult.decodeCard(reply, identity, fields, automatic = true)
                 else -> TravelResult.decodePassport(reply, extended = true)
             },
         )

@@ -9,10 +9,9 @@ import android.os.SystemClock
  * Throttles recognition re-probes of a resting card.
  *
  * The reader stack re-polls a card left in the field after every closed
- * connection. Once the card is recognized, re-probing on each poll only re-runs
- * the public read to the same result, so this collaborator suppresses those
- * repeats within a short interval. A probe still runs once the interval passes,
- * which is enough to notice the card leaving or a different card arriving.
+ * connection. Back off after failed probes. Successful recognition holds
+ * the connection open. A replacement handle needs its own public probe
+ * before the previous card's label or access method could be used.
  */
 internal class NfcReprobeThrottle(
     private val now: () -> Long = SystemClock::elapsedRealtime,
@@ -31,10 +30,14 @@ internal class NfcReprobeThrottle(
      * card ([NfcReaderStatus.WAITING_FOR_CARD]) or an open session never rests
      * here, so they are never throttled.
      */
-    fun shouldSkip(status: NfcReaderStatus): Boolean {
+    fun shouldSkip(
+        status: NfcReaderStatus,
+        sameHandle: Boolean,
+    ): Boolean {
         val resting =
             when (status) {
-                NfcReaderStatus.CARD_RECOGNIZED,
+                NfcReaderStatus.CARD_RECOGNIZED -> sameHandle
+
                 NfcReaderStatus.WRONG_CAN,
                 NfcReaderStatus.TRANSPORT_ERROR,
                 NfcReaderStatus.CARD_NOT_SUPPORTED,

@@ -152,7 +152,81 @@ internal class OpenPassportTest {
             passport.close()
         }
 
-    private fun document(signatureListed: Boolean = true): TravelResult {
+    @Test
+    fun cardPageRequiresTheSameRegistrationAndLiveAuthenticatedIdentity() =
+        runBlocking {
+            val identity = checkNotNull(AuthenticationCardIdentity.of("first leaf".encodeToByteArray()))
+            val other = checkNotNull(AuthenticationCardIdentity.of("second leaf".encodeToByteArray()))
+            val card = document(identity = identity)
+            val photo = TravelFields.PORTRAIT
+            assertFalse(request(photo).shareCard(source.route, card) {})
+            assertFalse(request(photo).sharePassport(0L, card) {})
+            assertFalse(request(photo, other).shareCard(source.route, card) {})
+            assertFalse(request(photo, identity, connection = null).shareCard(source.route, card) {})
+            assertFalse(request(photo, identity).shareCard(RappCardRoute.Nfc(1L), card) {})
+            assertNull(result)
+            assertEquals(0, progress)
+
+            repeat(2) {
+                val reader = request(photo, identity)
+                assertTrue(session.automatic(reader))
+                assertTrue(reader.shareCard(source.route, card) {})
+                val selected = checkNotNull(result)
+                assertTrue(selected.portrait.contentEquals(card.portrait))
+                assertNull(selected.signature)
+                assertNull(selected.surname)
+                assertNull(selected.documentNumber)
+                assertFalse(reader.liveIn(false))
+                if (it == 0) {
+                    reader.delivered()
+                } else {
+                    var aborted = false
+                    reader.prepareDelivery().onAbort { aborted = true }
+                    session.background()
+                    assertTrue(aborted)
+                }
+                selected.close()
+            }
+            assertEquals(2, progress)
+            assertTrue(checkNotNull(card.portrait).any { it != 0.toByte() })
+            card.close()
+        }
+
+    @Test
+    fun usbProjectionRequiresContinuousAccessUntilDelivery() =
+        runBlocking {
+            val identity = checkNotNull(AuthenticationCardIdentity.of("first leaf".encodeToByteArray()))
+            val card = document(identity = identity)
+            val slot = RappCardLifetime.Insertion(RappCardRoute.Usb(0, true))
+
+            fun next() = request(TravelFields.DETAILS, identity, inserted = slot)
+            val unmonitored = next()
+            session.observeUsb(unmonitored, 0, cached = true, monitored = false) { true }
+            assertFalse(unmonitored.shareCard(slot.route, card) {})
+            val missing = next()
+            session.observeUsb(missing, 0, cached = false, monitored = true) { true }
+            assertFalse(missing.shareCard(slot.route, card) {})
+            val approved = next()
+            var inserted = true
+            session.observeUsb(approved, 0, cached = true, monitored = true) { inserted }
+            assertTrue(approved.shareCard(slot.route, card) {})
+            val selected = checkNotNull(result)
+            assertNull(selected.portrait)
+            assertNull(selected.signature)
+            var aborted = false
+            approved.prepareDelivery().onAbort { aborted = true }
+            inserted = false
+            session.checkAccess()
+            assertTrue(aborted)
+            assertFalse(approved.liveIn(true))
+            selected.close()
+            card.close()
+        }
+
+    private fun document(
+        signatureListed: Boolean = true,
+        identity: AuthenticationCardIdentity? = null,
+    ): TravelResult {
         val values =
             listOf(
                 "face",
@@ -164,7 +238,7 @@ internal class OpenPassportTest {
                 "",
                 "FIN",
                 "FIN",
-                "TD3",
+                if (identity == null) "TD3" else "TD1",
                 "TEST",
                 "2030-01-01",
             ).map { it.encodeToByteArray() }
@@ -172,7 +246,9 @@ internal class OpenPassportTest {
         val absent: Byte = if (signatureListed) 0 else 1
         encoded.putInt(TOTAL).put(absent)
         values.forEach { encoded.putInt(it.size).put(it) }
-        return checkNotNull(TravelResult.decodePassport(encoded.array(), extended = true))
+        if (identity == null) return checkNotNull(TravelResult.decodePassport(encoded.array(), extended = true))
+        val fields = TravelFields(TravelFields.DETAILS)
+        return checkNotNull(TravelResult.decodeCard(encoded.array(), identity, fields, automatic = true))
     }
 
     private companion object {

@@ -127,13 +127,64 @@ class NativeTravelTest {
         assertNull(TravelResult.decode(document().also { ByteBuffer.wrap(it).putInt(Int.MAX_VALUE) }, all))
     }
 
+    private val identity = checkNotNull(AuthenticationCardIdentity.of("first leaf".encodeToByteArray()))
+
+    private fun decodeLocalCard(
+        body: ByteArray,
+        count: Int = 0,
+    ): TravelResult? {
+        val bytes =
+            ByteBuffer
+                .allocate(Int.SIZE_BYTES + body.size)
+                .putInt(count)
+                .put(body)
+                .array()
+        val decoded = TravelResult.decodeCard(bytes, identity, TravelFields(TravelFields.DETAILS), automatic = true)
+        assertTrue(bytes.all { it == 0.toByte() })
+        return decoded
+    }
+
+    @Test
+    fun onlyACompleteBoundReadCanProjectTheSelectedFields() {
+        val details = TravelFields(TravelFields.DETAILS)
+        val other = checkNotNull(AuthenticationCardIdentity.of("another leaf".encodeToByteArray()))
+        val body = byteArrayOf(0) + document(format = "TD1")
+        assertNull(decodeLocalCard(body, -1))
+        checkNotNull(decodeLocalCard(body)).use { assertNull(it.selectCard(identity, details)) }
+        val card = checkNotNull(decodeLocalCard(body, TOTAL))
+        card.use {
+            assertEquals(TOTAL, it.verifiedCount)
+            assertNull(it.selectCard(other, details))
+            assertNull(it.selectPassport(details))
+            checkNotNull(it.selectCard(identity, TravelFields(TravelFields.PORTRAIT))).use { photo ->
+                assertArrayEquals(it.portrait, photo.portrait)
+                assertNull(photo.signature)
+                assertNull(photo.documentNumber)
+                assertNull(photo.verifiedCount)
+            }
+            assertArrayEquals("portrait".encodeToByteArray(), it.portrait)
+        }
+        assertNull(card.selectCard(identity, details))
+        val prefix =
+            ByteBuffer
+                .allocate(Int.SIZE_BYTES + 1)
+                .putInt(TOTAL)
+                .put(0)
+                .array()
+        val text = prefix + document(format = "TD1", images = false)
+        checkNotNull(TravelResult.decodeCard(text, identity, details, automatic = false)).use {
+            assertNull(it.selectCard(identity, TravelFields(TravelFields.PORTRAIT)))
+            checkNotNull(it.selectCard(identity, details)).close()
+        }
+    }
+
     @Test
     fun localCardImagesAreIndependentAndCannotSupplyAnOpenPassport() {
         val details = TravelFields(TravelFields.DETAILS)
         for (portrait in listOf(false, true)) {
             for (signature in listOf(false, true)) {
                 val bytes = byteArrayOf(0) + document(format = "TD1", portrait = portrait, signature = signature)
-                val card = checkNotNull(TravelResult.decodeLocalCard(bytes))
+                val card = checkNotNull(decodeLocalCard(bytes))
                 card.use {
                     assertEquals("TEST FAMILY FIRST SECOND", it.displayName)
                     assertEquals(portrait, it.portrait != null)
@@ -141,16 +192,15 @@ class NativeTravelTest {
                     assertNull(it.verifiedCount)
                     assertNull(it.selectPassport(details))
                 }
-                assertTrue(bytes.all { it == 0.toByte() })
                 assertTrue(card.portrait?.all { it == 0.toByte() } != false)
                 assertTrue(card.signature?.all { it == 0.toByte() } != false)
             }
         }
         assertNull(TravelResult.decode(document(format = "TD1"), details))
-        assertNull(TravelResult.decodeLocalCard(byteArrayOf(0) + document()))
-        assertNull(TravelResult.decodeLocalCard(byteArrayOf(0) + document(format = "TD1", issuer = "EST")))
+        assertNull(decodeLocalCard(byteArrayOf(0) + document()))
+        assertNull(decodeLocalCard(byteArrayOf(0) + document(format = "TD1", issuer = "EST")))
         checkNotNull(
-            TravelResult.decodeLocalCard(byteArrayOf(0) + document(format = "TD1", issuer = "EST", images = false)),
+            decodeLocalCard(byteArrayOf(0) + document(format = "TD1", issuer = "EST", images = false)),
         ).close()
     }
 
@@ -164,14 +214,14 @@ class NativeTravelTest {
             checkNotNull(TravelResult.decode(prefix + basic, fields)).use {
                 assertEquals(absent, it.signatureAbsent)
             }
-            checkNotNull(TravelResult.decodeLocalCard(prefix + face)).use {
+            checkNotNull(decodeLocalCard(prefix + face)).use {
                 assertEquals(absent, it.signatureAbsent)
                 assertNull(it.signature)
                 assertNull(it.verifiedCount)
             }
         }
-        assertNull(TravelResult.decodeLocalCard(byteArrayOf(1) + document(format = "TD1")))
-        assertNull(TravelResult.decodeLocalCard(byteArrayOf(2) + face))
+        assertNull(decodeLocalCard(byteArrayOf(1) + document(format = "TD1")))
+        assertNull(decodeLocalCard(byteArrayOf(2) + face))
         assertNull(TravelResult.decode(byteArrayOf(2) + basic, fields))
     }
 

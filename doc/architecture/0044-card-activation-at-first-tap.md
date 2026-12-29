@@ -70,14 +70,19 @@ PIN is changed. The rules are recorded in refineid-core's
   opens the management screen immediately. Activation fields appear only
   once credential health identifies the scheme. Login and signing stay
   hidden while the selected card needs activation. The form is titled "Organisation card activation" for an
-  organization card and "Identity card activation" otherwise. A holder who leaves
-  the form can reopen it from "Activate Card" or the selected card row
-  beside a different saved identity. The identity row shows a
+  organization card and "Identity card activation" otherwise. Back on a wired reader leaves the
+  inserted card's activation row available. On phone NFC, either Back
+  action ends the activation session and releases the reader for another
+  document. Dismissal sends no activation or PIN command. Drop access for
+  the dismissed personal card before accepting another tag. Leave any
+  separate registered identity intact. Ask Android to ignore the dismissed
+  [resting tag](https://developer.android.com/reference/android/nfc/NfcAdapter#ignore(android.nfc.Tag,int,android.nfc.NfcAdapter.OnTagRemovedListener,android.os.Handler))
+  until it leaves the field. The identity row shows a
   chevron only where a tap opens a page, so the card-reading prompt has
   none.
 - **The access number stays.** PACE proved the card access number against
-  the card, so the open keeps it for a card awaiting activation as for an
-  activated one: the holder types it once, and a mismatch on a later tap
+  the card, so the open keeps it until NFC activation is dismissed or the
+  card changes. The holder types it once, and a mismatch on a later tap
   forgets it as for any card. Whatever an earlier card left in memory or
   in the store, a name or a certificate, goes with it.
 - **One name for the entry.** The credential in DVV's activation letter

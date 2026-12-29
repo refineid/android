@@ -1030,6 +1030,7 @@ internal class NfcReaderController(
     ) {
         probeExecutor.execute {
             if (travelScan !== scan || attachedActivity == null || scan.consumed) return@execute
+            val tap = latestSnapshot
             scan.onDetected()
             feedback.onCardDiscovered()
             if (!ensureIsoDepConnected(isoDep)) {
@@ -1040,7 +1041,19 @@ internal class NfcReaderController(
                 val channel = IsoDepCardChannel(isoDep)
                 scan.run(
                     NfcNativeBlockExchange(channel),
-                    { primedCanStore.read() },
+                    {
+                        synchronized(primedCanStore) {
+                            if (
+                                scan.identity == null || scan.identity != primedCanStore.travelIdentity ||
+                                tap.registrationGeneration != primedCanStore.registrationGeneration ||
+                                tap.travelRevision != primedCanStore.travelRevision
+                            ) {
+                                null
+                            } else {
+                                primedCanStore.read()
+                            }
+                        }
+                    },
                     extendedNfc = scan.localCardDetails && channel.supportsExtendedReads(),
                 ) { travelScan === scan && attachedActivity != null && scannerEnabled }
             } finally {
@@ -1051,8 +1064,8 @@ internal class NfcReaderController(
 
     /** Reader-mode callback; arrives on an NFC system thread. */
     private fun onTagDiscovered(tag: Tag) {
-        if (isForgetting) return
         val generation = probeGeneration
+        if (isForgetting) return
         val passiveTap = passiveReadProgress(generation)
         val prompted = hasTapPrompt()
         val isoDep = IsoDep.get(tag)
@@ -1084,6 +1097,7 @@ internal class NfcReaderController(
         // A resting travel document is re-polled after disconnect. Only a
         // new explicit login, card wait or signing action may claim it.
         if (travelReserved || (suppressAutomaticLogin && !tapToSign.inProgress)) return
+        val sameHandle = latestIsoDep === isoDep
         latestIsoDep = isoDep
         // A tap-to-sign in progress claims the tag before recognition, so
         // signing never depends on a card already resting in the field.
@@ -1135,13 +1149,7 @@ internal class NfcReaderController(
             }
             return
         }
-        if (reprobeThrottle.shouldSkip(latestSnapshot.status)) {
-            // The resting card is already recognized; the stack re-polls it
-            // after every closed connection, so re-probing on each poll only
-            // re-runs the public read to the same result. latestIsoDep above
-            // stays fresh so a pending unlock uses the newest handle.
-            return
-        }
+        if (reprobeThrottle.shouldSkip(latestSnapshot.status, sameHandle)) return
         feedback.onCardDiscovered()
         publishAsync(generation, NfcReaderStatus.CHECKING)
         try {
@@ -1269,8 +1277,7 @@ internal class NfcReaderController(
                 signalLostCard()
             }
         }
-        // A primed card still needs PIN1 to unlock; the UI shows a
-        // PIN-only prompt on this recognized state.
+        if (result !is NativeCardAccessResult.Success) recognizedKind = null
         publishAsync(generation, result.toReaderStatus())
     }
 
@@ -1671,6 +1678,59 @@ internal class NfcReaderController(
         activeSession = null
     }
 
+    /** Leave an NFC activation without forgetting an unrelated registered identity or a wired card. */
+    fun dismissActivation(snapshot: NfcReaderSnapshot) {
+        checkMainThread()
+        if (latestSnapshot.status != NfcReaderStatus.ACTIVATION_REQUIRED ||
+            snapshot.registrationGeneration != latestSnapshot.registrationGeneration ||
+            snapshot.cardKind != latestSnapshot.cardKind
+        ) {
+            return
+        }
+        isForgetting = true
+        probeGeneration += 1
+        val generation = probeGeneration
+        val resting = latestIsoDep
+        latestIsoDep = null
+        pinPresence.discovered(null)
+        typedOrganizationPin1.drop()
+        organizationPin1Attempts = null
+        organizationPin1Answer = null
+        recognizedKind = null
+        suppressAutomaticLogin = false
+        if (snapshot.cardKind == NfcCardKind.PERSONAL) {
+            CanSessionStore.drop()
+            primedCardStored = false
+        }
+        // Avoid immediately selecting the dismissed card again while it is still resting on the phone.
+        if (resting != null) {
+            try {
+                adapter?.ignore(resting.tag, PRESENCE_CHECK_DELAY_MILLISECONDS, null, mainHandler)
+            } catch (_: SecurityException) {
+                // A stale tag is already out of the field.
+            } catch (_: IllegalStateException) {
+                // The adapter stopped. The local session still needs closing.
+            }
+        }
+        probeExecutor.execute {
+            closeActiveSession()
+            synchronized(primedCanStore) {
+                if (snapshot.cardKind == NfcCardKind.PERSONAL &&
+                    snapshot.registrationGeneration == primedCanStore.registrationGeneration &&
+                    !primedCanStore.hasAuthCertificate()
+                ) {
+                    primedCanStore.clear()
+                }
+            }
+            mainHandler.post {
+                isForgetting = false
+                if (probeGeneration == generation) {
+                    publish(NfcReaderSnapshot(status = NfcReaderStatus.WAITING_FOR_CARD))
+                }
+            }
+        }
+    }
+
     /** Forget the primed card so the next tap requires the access number again. */
     fun forgetPrimedCard(onCleared: () -> Unit = {}) {
         checkMainThread()
@@ -1938,7 +1998,33 @@ internal class NfcReaderController(
         if (latestSnapshot.awaitingCard) {
             AppTrace.nfcAwaitingCard()
         }
+        if (snapshot.status == NfcReaderStatus.CARD_RECOGNIZED) {
+            latestIsoDep?.let { watchRecognition(it, latestSnapshot) }
+        }
         stateListeners.toList().forEach { listener -> listener(latestSnapshot) }
+    }
+
+    /** Public card recognition lasts only for this resting tag. No card commands or PIN attempts. */
+    private fun watchRecognition(
+        tag: IsoDep,
+        recognized: NfcReaderSnapshot,
+    ) {
+        probeExecutor.schedule({
+            if (latestIsoDep !== tag || latestSnapshot !== recognized || isOpeningSession.get()) return@schedule
+            val present = tagReachable { tag.isConnected }
+            mainHandler.post {
+                if (latestIsoDep !== tag || latestSnapshot !== recognized || isOpeningSession.get()) return@post
+                if (present) {
+                    watchRecognition(tag, recognized)
+                } else {
+                    latestIsoDep = null
+                    recognizedKind = null
+                    organizationPin1Attempts = null
+                    organizationPin1Answer = null
+                    publish(NfcReaderSnapshot(status = NfcReaderStatus.WAITING_FOR_CARD))
+                }
+            }
+        }, PRESENCE_CHECK_DELAY_MILLISECONDS.toLong(), TimeUnit.MILLISECONDS)
     }
 
     private fun primedOrganizationOnly(): Boolean = !primedCanStore.hasAccessNumber() && !CanSessionStore.hasCan

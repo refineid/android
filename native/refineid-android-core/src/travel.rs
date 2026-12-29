@@ -127,11 +127,13 @@ fn read_travel_native<'local>(
         Some(Sha256::from_bytes(value))
     };
     let usb = exchange.is_null();
-    let local_card = local_card_details(fields, expected.is_some(), usb);
+    let bound = expected.is_some();
+    let local_card = local_card_details(fields, bound, usb);
     if !local_card && !(1..=ALL).contains(&fields) {
         return env.byte_array_from_slice(&[]);
     }
     let reader = PassportReader::new(env, &observer, false)?;
+    let mut completed = None;
     let result = with_dispatch_transport(env, exchange, |transport| {
         let transport = Guarded::new(transport, || reader.live());
         let Ok(mut secure) = open_secure_channel(transport, can.into_vec()) else {
@@ -142,15 +144,16 @@ fn read_travel_native<'local>(
                 .is_ok_and(|cert| Sha256::of(&cert.to_der()) == fingerprint)
         });
         let document = if matches {
+            let report = |p| reader.report(p, &mut completed);
             let read = if local_card {
                 read_foreground_document(
                     &mut secure,
                     ForegroundDocument::IdentityCard,
-                    |p| reader.report(p),
+                    report,
                     || reader.live(),
                 )
             } else {
-                read_travel_document(&mut secure, image_selection(fields), |p| reader.report(p))
+                read_travel_document(&mut secure, image_selection(fields), report)
             };
             read.map_err(|error| match error {
                 EmrtdError::MalformedData | EmrtdError::EmptyFile => Failure::Validation,
@@ -173,15 +176,22 @@ fn read_travel_native<'local>(
         };
         (document, failed)
     });
-    let source = if local_card {
-        Reply::LocalCard
-    } else {
-        Reply::Selected
-    };
     let fields = if local_card { ALL } else { fields };
     let mut reply = match result {
-        Some((Ok(document), false)) => encode(&document, fields, reader.reference, source)
-            .unwrap_or_else(|| vec![VALIDATION_FAILED]),
+        Some((Ok(document), false)) => {
+            let source = if bound {
+                let count = verified_count(completed, document.verified_bytes());
+                if local_card {
+                    Reply::Foreground(count)
+                } else {
+                    Reply::Bound(count)
+                }
+            } else {
+                Reply::Selected
+            };
+            encode(&document, fields, reader.reference, source)
+                .unwrap_or_else(|| vec![VALIDATION_FAILED])
+        }
         Some((Err(Failure::Validation), false)) => vec![VALIDATION_FAILED],
         Some((Err(Failure::Open), _)) => vec![OPEN_FAILED],
         Some((Err(Failure::Binding), _)) => vec![BINDING_FAILED],
@@ -242,14 +252,19 @@ impl PassportReader {
             .unwrap_or(false)
     }
 
-    fn report(&self, progress: refineid_emrtd::TravelProgress) -> bool {
+    fn report(
+        &self,
+        progress: refineid_emrtd::TravelProgress,
+        completed: &mut Option<usize>,
+    ) -> bool {
         let (Ok(accepted), Ok(total)) = (
             jint::try_from(progress.accepted()),
             jint::try_from(progress.total()),
         ) else {
             return false;
         };
-        self.vm
+        let live = self
+            .vm
             .attach_current_thread(|env| {
                 env.call_method(
                     self.observer.as_obj(),
@@ -259,7 +274,9 @@ impl PassportReader {
                 )?
                 .z()
             })
-            .unwrap_or(false)
+            .unwrap_or(false);
+        *completed = (live && accepted == total).then_some(progress.total());
+        live
     }
 
     /// Only a TD3 document may replace a missing eID application. Never
@@ -274,11 +291,7 @@ impl PassportReader {
         // Core checks DG1 against this channel's SOD before it considers
         // either optional image on a Finnish TD3 passport.
         let mut completed = None;
-        let report = |p: refineid_emrtd::TravelProgress| {
-            let live = self.report(p);
-            completed = (live && p.accepted() == p.total()).then_some(p.total());
-            live
-        };
+        let report = |p| self.report(p, &mut completed);
         let document = if self.extended {
             read_foreground_document(secure, ForegroundDocument::Passport, report, || self.live())
         } else {
@@ -293,7 +306,7 @@ impl PassportReader {
         }
         let fields = if self.extended { ALL } else { PASSPORT_DETAILS };
         let count = verified_count(completed, document.verified_bytes());
-        encode(&document, fields, self.reference, Reply::Passport(count))
+        encode(&document, fields, self.reference, Reply::Foreground(count))
     }
 }
 
@@ -305,16 +318,17 @@ fn verified_count(completed: Option<usize>, verified: usize) -> jint {
         .unwrap_or_default()
 }
 
-/// Only a foreground passport can carry a reusable verified count.
+/// Only an open foreground page can reuse a verified count. Bound replies
+/// carry it even when a short reader selects text and pictures separately.
 enum Reply {
     Selected,
-    LocalCard,
-    Passport(jint),
+    Bound(jint),
+    Foreground(jint),
 }
 
 impl Reply {
     fn includes_inventory(&self, fields: jint) -> bool {
-        !matches!(self, Self::Selected) || fields == PASSPORT_DETAILS
+        matches!(self, Self::Foreground(_)) || fields == PASSPORT_DETAILS
     }
 }
 
@@ -369,17 +383,17 @@ fn encode(
     // reallocate a partially filled buffer or leave it unwiped on failure.
     let inventory = source.includes_inventory(fields);
     let prefix = usize::from(inventory)
-        + if matches!(source, Reply::Passport(_)) {
-            size_of::<jint>()
-        } else {
+        + if matches!(source, Reply::Selected) {
             0
+        } else {
+            size_of::<jint>()
         };
     let initial = size_of::<u8>() + prefix;
     let capacity = selected.iter().try_fold(initial, |size, field| {
         size.checked_add(size_of::<u32>())?.checked_add(field.len())
     })?;
     let mut reply = OwnedSecret(Vec::with_capacity(capacity));
-    if let Reply::Passport(count) = source {
+    if let Reply::Foreground(count) | Reply::Bound(count) = source {
         reply.0.extend_from_slice(&count.to_be_bytes());
     }
     if inventory {
@@ -409,8 +423,9 @@ mod tests {
                 mask == PASSPORT_DETAILS
             );
         }
-        assert!(Reply::Passport(0).includes_inventory(ALL));
-        assert!(Reply::LocalCard.includes_inventory(ALL));
+        assert!(Reply::Foreground(0).includes_inventory(ALL));
+        assert!(Reply::Bound(0).includes_inventory(PASSPORT_DETAILS));
+        assert!(!Reply::Bound(0).includes_inventory(ALL));
     }
 
     #[test]

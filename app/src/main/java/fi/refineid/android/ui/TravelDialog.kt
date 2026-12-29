@@ -45,7 +45,7 @@ internal fun TravelDialog(
 ) {
     LaunchedEffect(remote) {
         if (remote != null) {
-            if (!controller.sharePassport(remote)) controller.open(null, remote)
+            if (!controller.shareDocument(remote)) controller.open(null, remote)
         } else if (controller.view?.remote != null) {
             controller.closePage()
         }
@@ -116,7 +116,7 @@ private fun LocalIdentityDetails(
         }
 
         else -> {
-            // Opening the identity is the local read action. Never share these fields.
+            // Opening the identity is the local read action.
             TravelReading(view)
             LaunchedEffect(view) { controller.start(view, null) }
         }
@@ -131,8 +131,36 @@ internal fun TravelApprovalDialog(
     start: suspend (CanSubmission?) -> Unit,
 ) {
     val request = checkNotNull(view.remote)
-    val covered = request.images?.covered == true
-    val asksCan = view.canRead && !view.started && !covered && view.needsEntry
+    val automatic = remember(view) { view.canRead && !view.needsEntry && request.access.automatic(request) }
+    if (automatic) {
+        LaunchedEffect(view) {
+            if (!view.authorized || !request.access.automatic(request)) {
+                request.revoke()
+                return@LaunchedEffect
+            }
+            // Section 9.4 marks use of the paired grant with the same progress event.
+            request.shown()
+            start(null)
+        }
+        if (!view.usb && view.started) {
+            AlertDialog(
+                onDismissRequest = onDismiss,
+                properties = DialogProperties(securePolicy = SecureFlagPolicy.SecureOn),
+                text = {
+                    Column(
+                        Modifier.fillMaxWidth(),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(ROW_ITEM_SPACING),
+                    ) {
+                        TravelReading(view)
+                    }
+                },
+                confirmButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.cancel)) } },
+            )
+        }
+        return
+    }
+    val asksCan = view.canRead && !view.started && view.needsEntry
     val entry = remember(view) { TextFieldState() }
     DisposableEffect(view) { onDispose { entry.clearText() } }
     val scope = rememberCoroutineScope()
@@ -155,19 +183,15 @@ internal fun TravelApprovalDialog(
                     withFrameNanos {}
                     if (!request.active) return@LaunchedEffect
                     request.shown()
-                    if (covered) {
-                        start(null)
-                    } else {
-                        // Observe only readiness. Keep the read alive when progress replaces the field.
-                        snapshotFlow { view.needsEntry && CanSubmission.isComplete(entry.text) }.first { it }
-                        if (!view.authorized || view.started) {
-                            entry.clearText()
-                            return@LaunchedEffect
-                        }
-                        val can = CanSubmission.from(entry.text)
+                    // Observe only readiness. Keep the read alive when progress replaces the field.
+                    snapshotFlow { view.needsEntry && CanSubmission.isComplete(entry.text) }.first { it }
+                    if (!view.authorized || view.started) {
                         entry.clearText()
-                        start(can)
+                        return@LaunchedEffect
                     }
+                    val can = CanSubmission.from(entry.text)
+                    entry.clearText()
+                    start(can)
                 }
                 Text(disclosure(request.fields))
                 if (request.images?.includesImages == true) {
@@ -178,7 +202,7 @@ internal fun TravelApprovalDialog(
                         Text(stringResource(R.string.unavailable))
                     }
 
-                    view.started || covered -> {
+                    view.started -> {
                         TravelReading(view)
                     }
 
@@ -229,7 +253,7 @@ private fun LocalTravelEntry(
             when (view.requestedPicture) {
                 DocumentPicture.PORTRAIT -> R.string.load_portrait
                 DocumentPicture.SIGNATURE -> R.string.load_signature
-                null -> R.string.read_identity_card
+                null -> R.string.read_document
             }
         Text(stringResource(label))
     }
