@@ -10,6 +10,7 @@ import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import uniffi.refineid_rapp.RappCardReader
@@ -74,6 +75,24 @@ internal class OpenPassportTest {
         }
 
     @Test
+    fun onlyFullTextSharesTheSignatureInventoryEvenWhenTheImageIsOmitted() {
+        for (listed in listOf(false, true)) {
+            document(signatureListed = listed).use { passport ->
+                for (mask in 1..TravelFields.ALL) {
+                    val fields = TravelFields(mask)
+                    checkNotNull(passport.selectPassport(fields)).use { selected ->
+                        val response = selected.toRappDocument(fields)
+                        val expected = if (mask == TravelFields.DETAILS) listed else null
+                        assertEquals(expected, response.signatureAvailable)
+                        assertSame(selected.portrait, response.portrait)
+                        assertSame(selected.signature, response.signature)
+                    }
+                }
+            }
+        }
+    }
+
+    @Test
     fun requiresAnAuthenticatedStandaloneRequestOnTheSameScanner() =
         runBlocking {
             val passport = document()
@@ -133,11 +152,11 @@ internal class OpenPassportTest {
             passport.close()
         }
 
-    private fun document(): TravelResult {
+    private fun document(signatureListed: Boolean = true): TravelResult {
         val values =
             listOf(
                 "face",
-                "mark",
+                if (signatureListed) "mark" else "",
                 "TEST",
                 "NAME",
                 "1990-01-01",
@@ -150,7 +169,8 @@ internal class OpenPassportTest {
                 "2030-01-01",
             ).map { it.encodeToByteArray() }
         val encoded = ByteBuffer.allocate(Int.SIZE_BYTES + 1 + values.size * Int.SIZE_BYTES + values.sumOf { it.size })
-        encoded.putInt(TOTAL).put(0)
+        val absent: Byte = if (signatureListed) 0 else 1
+        encoded.putInt(TOTAL).put(absent)
         values.forEach { encoded.putInt(it.size).put(it) }
         return checkNotNull(TravelResult.decodePassport(encoded.array(), extended = true))
     }

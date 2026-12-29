@@ -42,9 +42,11 @@ that count. The original EF.SOD inventory distinguishes an absent DG7
 from an unread or invalid signature.
 
 Center the photo above the signature and the name. In the local preview,
-fade near-white paper connected to the top or side edges. Preserve
+fade the connected neutral backdrop. Matching light grey upper margins
+can identify paper behind a scan border. Preserve
 enclosed highlights and the original bytes for copy, save and delivery.
-Each missing or unreadable image keeps its own load action.
+Offer a retry for an unread or undecodable listed image. Omit the
+signature and its action entirely when the inventory lacks DG7.
 Draw the signature in the theme's text color
 on transparent paper over a short baseline. Only the local heading puts all
 given names before the surname and title-cases the words. Keep the
@@ -165,6 +167,13 @@ Recheck the same insertion and any requested authentication fingerprint
 against both the current status and the selected reader before showing
 consent and throughout delivery. A standalone request never borrows a
 local identity or its name.
+
+For full text details alone (4092), return `signature_available` from
+the same EF.SOD inventory that checked DG1. This also applies when serving
+the open passport from RAM. Core validates this boolean and forbids it
+for every other selection. Its value grants no access to the image and
+does not require a separate probe. The requester hides the signature
+action when the flag is false.
 
 The surname and given names are separate. A personal number requires
 issuer-specific validation and an unambiguous century. The reader never

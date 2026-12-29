@@ -87,7 +87,7 @@ internal class TravelDetails private constructor(
         private set
     var signature by mutableStateOf(signature)
         private set
-    var signatureMissing by mutableStateOf(false)
+    var signatureMissing by mutableStateOf(data.signatureAbsent)
         private set
 
     /** Adopt the selected image only after the new, hash-checked DG1 matches. */
@@ -215,7 +215,8 @@ internal class TravelView(
             travelSourceAvailable(usb, identity, remote == null, reader, tap)
 
     fun supports(picture: DocumentPicture?): Boolean =
-        canRead && !started && (picture == null || (remote == null && details != null))
+        canRead && !started && (picture == null || (remote == null && details != null)) &&
+            (picture != DocumentPicture.SIGNATURE || details?.signatureMissing == false)
 
     fun opensLocalCard(picture: DocumentPicture?): Boolean =
         !usb && remote == null && identity != null && picture == null

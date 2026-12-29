@@ -3,6 +3,7 @@
 
 package fi.refineid.android.rapp
 
+import fi.refineid.android.core.TravelFields
 import fi.refineid.android.usb.CardPresence
 import fi.refineid.android.usb.ReaderConnectionStatus
 import fi.refineid.android.usb.UsbReaderSnapshot
@@ -230,21 +231,42 @@ class RappSessionFlowTest {
 
     @Test
     fun standaloneTravelReadRequiresApprovalAndPublishesOnlyRequestedName() {
+        val document = standaloneTravel(TravelFields(TravelFields.SURNAME))
+        assertEquals("TEST", document.surname)
+        assertNull(document.documentNumber)
+        assertNull(document.portrait)
+        assertNull(document.signature)
+        assertNull(document.signatureAvailable)
+    }
+
+    @Test
+    fun fullTextReportsWhetherTheSignatureWasListedWithoutReadingItsImage() {
+        for (absent in listOf(false, true)) {
+            val document = standaloneTravel(TravelFields(TravelFields.DETAILS), signatureAbsent = absent)
+            assertEquals(!absent, document.signatureAvailable)
+            assertEquals("TD3", document.documentType)
+            assertNull(document.portrait)
+            assertNull(document.signature)
+        }
+    }
+
+    private fun standaloneTravel(
+        fields: TravelFields,
+        signatureAbsent: Boolean = false,
+    ): RappTravelDocument {
         val (requester, custodian) = establish()
         val id = RappOperationId.random(random).toWire()
-        val name = "SYNTHETIC"
-        val nameOnly: UShort = 4u
         val fileSize = 700UL
         val scanner = RappCardReport(RappOfferedCard.Absent, RappCardReader.ABSENT, travel = true)
         report(custodian, scanner).deliverTo(requester)
         val admitted =
             send {
-                requester.beginReadTravelDocument(id, nameOnly, null, NOW, LIFETIME_MS)
+                requester.beginReadTravelDocument(id, fields.mask.toUShort(), null, NOW, LIFETIME_MS)
             }.deliverTo(custodian)
         assertTrue(admitted is RappBridgeOutcome.Admitted)
         val pending = send { custodian.prerequisitesComplete(id, NOW) } as RappBridgeOutcome.AwaitApproval
         val prompt = pending.request as RappRequest.ReadTravel
-        assertEquals(nameOnly.toInt(), prompt.fields.mask)
+        assertEquals(fields.mask, prompt.fields.mask)
         assertNull(prompt.identity)
         send { custodian.reportProgress(id, RappProgressEvent.CONSENT_SHOWN) }.deliverTo(requester)
         val command = send { custodian.approve(id, NOW) } as RappBridgeOutcome.ExecuteCommand
@@ -252,33 +274,17 @@ class RappSessionFlowTest {
         send { custodian.reportProgress(id, RappProgressEvent.WAITING_FOR_CARD) }.deliverTo(requester)
         send { custodian.reportProgress(id, RappProgressEvent.CARD_WAIT_ENDED) }.deliverTo(requester)
         send { custodian.reportTravelProgress(id, fileSize, fileSize, NOW) }.deliverTo(requester)
-        val response =
-            RappTravelDocument(
-                null,
-                null,
-                name,
-                null,
-                null,
-                null,
-                null,
-                null,
-                null,
-                null,
-                null,
-                null,
-            )
-        var action = custodian.completeTravel(id, response, NOW)
+        var action =
+            testTravelDocument(prompt.fields, signatureAbsent = signatureAbsent).use { read ->
+                custodian.completeTravel(id, read.toRappDocument(prompt.fields), NOW)
+            }
         var result = requester.receiveFrame(checkNotNull(action.frame), NOW)
         while (action.moreTravelFrames) {
             assertNull(result.result)
             action = custodian.nextTravelFrame(id, NOW)
             result = requester.receiveFrame(checkNotNull(action.frame), NOW)
         }
-        val document = checkNotNull(result.result?.travelDocument)
-        assertEquals(name, document.surname)
-        assertNull(document.documentNumber)
-        assertNull(document.portrait)
-        assertNull(document.signature)
+        return checkNotNull(result.result?.travelDocument)
     }
 
     @Test
