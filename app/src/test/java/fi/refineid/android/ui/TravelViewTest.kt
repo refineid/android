@@ -5,6 +5,8 @@ package fi.refineid.android.ui
 
 import fi.refineid.android.R
 import fi.refineid.android.core.AuthenticationCardIdentity
+import fi.refineid.android.core.CanSubmission
+import fi.refineid.android.core.ForegroundDocumentRead
 import fi.refineid.android.core.NfcCardKind
 import fi.refineid.android.core.PersonCardDetails
 import fi.refineid.android.core.TravelFields
@@ -55,6 +57,121 @@ class TravelViewTest {
         assertEquals(card.title, view.title)
         assertFalse(view.started)
         assertNull(view.details)
+    }
+
+    @Test
+    fun usbInsertionAccessRemovesOnlyTheEntryForLocalAndFreshRemoteRequests() {
+        val held = wired.copy(accessKnown = true)
+        assertTrue(travelView(card, null, wired, tap).needsEntry)
+        assertFalse(travelView(card, null, held, tap).needsEntry)
+        for (requester in listOf("Desktop", "Tablet")) {
+            val request =
+                TravelApproval(
+                    "operation",
+                    requester,
+                    details.authenticationIdentity,
+                    TravelFields(TravelFields.DETAILS),
+                    shown = {},
+                    approve = { error("unexpected approval") },
+                    progress = { _, _ -> true },
+                    complete = { error("unexpected delivery") },
+                )
+            val view = travelView(null, request, held, tap)
+            assertTrue(view.canRead)
+            assertTrue(view.usb)
+            assertFalse(view.needsEntry)
+            assertFalse(view.started)
+            assertFalse(request.approved)
+            assertNull(view.details)
+            assertTrue(travelView(null, request, held, tap, usbAccess = false).needsEntry)
+        }
+    }
+
+    @Test
+    fun aPendingPhoneReadCannotInstallAPassportAfterUsbInsertionOrNewRegistration() {
+        val original = tap.registrationGeneration
+        val empty = UsbReaderSnapshot()
+        val replaced = tap.copy(registrationGeneration = original + 1)
+        for ((phone, usb) in listOf(tap to wired, replaced to empty)) {
+            var current = true
+            val read =
+                ForegroundDocumentRead(
+                    entry = CanSubmission.fromOwnedBytes(ByteArray(CanSubmission.CAN_DIGITS) { '0'.code.toByte() }),
+                    current = { current },
+                    update = { _, _ -> error("unexpected progress") },
+                    complete = { error("unexpected result") },
+                )
+            assertTrue(tap.ownsDocument(original, empty))
+            assertTrue(read.observer.isLive())
+            current = phone.ownsDocument(original, usb)
+            assertFalse(read.observer.isLive())
+            val fields = TravelFields(TravelFields.SIGNATURE)
+            read.finish(checkNotNull(TravelResult.decode(ByteArray(Int.SIZE_BYTES * FIELD_COUNT), fields)))
+            assertNull(read.take())
+        }
+    }
+
+    @Test
+    fun verifiedStandaloneUsbAccessRestoresTheDocumentRowAfterAnEarlierWrongEntry() {
+        val states = listOf(ReaderConnectionStatus.ACCESS_NUMBER_REQUIRED, ReaderConnectionStatus.WRONG_ACCESS_NUMBER)
+        for (state in states) {
+            val reader = UsbReaderSnapshot(state, CardPresence.PRESENT)
+            assertTrue(reader.requestsAccess)
+            assertFalse(reader.showsTravelDocument)
+            val document = reader.copy(accessKnown = true)
+            assertTrue(document.showsTravelDocument)
+            assertFalse(document.readyWithCard)
+            assertFalse(document.copy(cardPresence = CardPresence.NOT_PRESENT).showsTravelDocument)
+        }
+        assertFalse(wired.copy(accessKnown = true).showsTravelDocument)
+    }
+
+    @Test
+    fun eachBuiltInViewExpiresWithItsOriginalRegistration() {
+        val noUsb = UsbReaderSnapshot()
+        val replaced = tap.copy(registrationGeneration = tap.registrationGeneration + 1)
+        for (selected in listOf(card, null)) {
+            val view = travelView(selected, null, noUsb, tap)
+            assertFalse(view.usb)
+            assertTrue(view.sameRegistration(tap))
+            assertFalse(view.sameRegistration(replaced))
+        }
+        assertTrue(travelView(card, null, wired, tap).sameRegistration(replaced))
+    }
+
+    @Test
+    fun aReaderWithoutReusableAccessAsksOnlyWhenALocalImageIsSelected() {
+        val view = travelView(card, null, wired, tap)
+        assertTrue(view.needsEntry)
+        view.begin(null)
+        view.started = false
+        for (picture in DocumentPicture.entries) {
+            assertFalse(view.needsEntry)
+            assertTrue(view.waitForAccess(picture, typed = false, cached = false))
+            assertTrue(view.needsEntry)
+            assertEquals(picture, view.requestedPicture)
+            assertFalse(view.waitForAccess(picture, typed = true, cached = false))
+            view.begin(view.requestedPicture)
+            assertNull(view.requestedPicture)
+            assertEquals(picture, view.loading)
+            view.started = false
+        }
+    }
+
+    @Test
+    fun aRejectedCachedReadCanAskAgainInTheSameView() {
+        val view = travelView(card, null, wired.copy(accessKnown = true), tap)
+        assertFalse(view.needsEntry)
+        assertFalse(view.waitForAccess(null, typed = false, cached = true))
+        view.begin(null)
+        view.started = false
+        view.failed = true
+        view.requireAccess(null)
+        assertTrue(view.needsEntry)
+        assertNull(view.requestedPicture)
+        view.begin(null)
+        assertFalse(view.failed)
+        assertFalse(view.needsEntry)
     }
 
     @Test

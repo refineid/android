@@ -28,6 +28,9 @@ internal class TravelApproval(
     private val withdrawal = CompletableDeferred<Unit>()
 
     @Volatile
+    var images: TravelImageConsent? = null
+
+    @Volatile
     private var pending: TravelDelivery? = null
 
     @Volatile
@@ -35,7 +38,8 @@ internal class TravelApproval(
         private set
 
     suspend fun approve(): Boolean {
-        approved = authorize() && active
+        if (!active || !access.permitted(this)) return false
+        approved = authorize() && active && access.permitted(this)
         return approved
     }
 
@@ -93,27 +97,29 @@ internal class TravelApproval(
     val active: Boolean get() = !revoked.get()
 
     /** A request may wait in a notification. An approved read requires the foreground. */
-    fun liveIn(foreground: Boolean): Boolean = active && (!approved || foreground)
+    fun liveIn(foreground: Boolean): Boolean = active && (!approved || foreground) && access.permitted(this)
 
-    fun finish(result: TravelResult?) {
+    fun finish(result: TravelResult?): Boolean {
         if (!active) {
             result?.close()
-            return
+            return false
         }
         if (result != null && !access.accepts(this, result)) {
             result.close()
             validationFailed()
             complete(null)
-        } else {
-            if (result == null) access.end(this, delivered = false)
-            complete(result)
+            return false
         }
+        if (result == null) access.end(this, delivered = false)
+        complete(result)
+        return result != null
     }
 
     /** Terminal delivery retires the approval before normal UI dismissal. */
-    fun delivered() {
+    fun delivered(success: Boolean = true) {
         pending = null
-        if (revoked.compareAndSet(false, true)) access.end(this, delivered = true)
+        val released = success && approved && authorized()
+        if (revoked.compareAndSet(false, true)) access.end(this, delivered = released)
     }
 
     fun revoke() {

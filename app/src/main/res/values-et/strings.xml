@@ -169,8 +169,6 @@
     <string name="travel_issuer">Väljaandja riik</string>
     <string name="travel_type">Dokumendi tüüp</string>
     <string name="travel_expiry">Kehtivuse lõpp</string>
-    <string name="travel_passport">Pass</string>
-    <string name="travel_card">ID-kaart</string>
     <string name="travel_male">Mees</string>
     <string name="travel_female">Naine</string>
     <string name="travel_unspecified">Määramata</string>
@@ -180,6 +178,8 @@
     <string name="travel_meter">%1$d %%</string>
     <string name="travel_request">%1$s küsib järgmisi andmeid</string>
     <string name="travel_share">Loe ja jaga üks kord</string>
+    <string name="travel_share_session">Loe ja jaga</string>
+    <string name="travel_images_on_demand">%1$s võib soovi korral laadida ka foto ja allkirja, kuni ühendus püsib ja dokument on lugejas.</string>
     <string name="travel_save">Salvesta allalaadimistesse</string>
     <string name="travel_saved">Salvestatud allalaadimiste kausta</string>
     <string name="travel_unavailable">Kuvatavaid pilte ei ole</string>

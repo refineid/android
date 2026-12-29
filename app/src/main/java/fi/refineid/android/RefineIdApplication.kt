@@ -6,6 +6,10 @@
 package fi.refineid.android
 
 import android.app.Application
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.widget.Toast
 import fi.refineid.android.core.AuthenticationPinCache
 import fi.refineid.android.core.Pin1Retention
@@ -19,6 +23,7 @@ import fi.refineid.android.rapp.RappOfferedCard
 import fi.refineid.android.settings.TimestampAuthorityStore
 import fi.refineid.android.usb.CardPresence
 import fi.refineid.android.usb.ReaderCardPresenceWatch
+import fi.refineid.android.usb.ReaderCardReportWatch
 import fi.refineid.android.usb.UsbReaderController
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -115,6 +120,18 @@ class RefineIdApplication : Application() {
             .of(this)
     }
 
+    private val travelLockReceiver =
+        object : BroadcastReceiver() {
+            override fun onReceive(
+                context: Context,
+                intent: Intent,
+            ) {
+                if (intent.action == Intent.ACTION_SCREEN_OFF || intent.action == Intent.ACTION_USER_PRESENT) {
+                    rappAuthorizationInbox.travelCan.background()
+                }
+            }
+        }
+
     override fun onCreate() {
         super.onCreate()
         val defaultHandler = Thread.getDefaultUncaughtExceptionHandler()
@@ -156,6 +173,13 @@ class RefineIdApplication : Application() {
                     nfcReaderController.reserveForRemoteTravel(reserved)
                     readerController.remoteTravelReserved = reserved
                 }
+        // A complete lock/unlock can occur between session checks without pausing the activity.
+        // The application owns this receiver for its lifetime, just like the authorization inbox.
+        registerReceiver(
+            travelLockReceiver,
+            IntentFilter(Intent.ACTION_SCREEN_OFF).apply { addAction(Intent.ACTION_USER_PRESENT) },
+            Context.RECEIVER_NOT_EXPORTED,
+        )
         registerActivityLifecycleCallbacks(
             object : ActivityLifecycleCallbacks {
                 private var resumedActivities = 0
@@ -219,7 +243,12 @@ class RefineIdApplication : Application() {
         // Either reader's card arriving or leaving, and the USB reader's
         // attachment or detachment, are reported on the open RAPP session
         // (RAPP v26.11.2 section 8.4 item 1).
-        readerController.addStateListener { rappProxyDispatcher.cardChanged() }
+        val reports = ReaderCardReportWatch()
+        readerController.addStateListener { snapshot ->
+            if (reports.shouldReport(snapshot, readerController.authenticationSessionGeneration)) {
+                rappProxyDispatcher.cardChanged()
+            }
+        }
         nfcReaderController.addStateListener { rappProxyDispatcher.cardChanged() }
         startRappProxyListening()
     }
@@ -256,6 +285,7 @@ class RefineIdApplication : Application() {
     }
 
     override fun onTerminate() {
+        unregisterReceiver(travelLockReceiver)
         rappProxyDispatcher.close()
         nfcReaderController.stop()
         readerController.stop()

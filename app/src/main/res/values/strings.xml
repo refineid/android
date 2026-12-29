@@ -172,8 +172,6 @@ A code from the issuer can still be tried: the card decides and spends nothing.<
     <string name="travel_issuer">Issuing Country</string>
     <string name="travel_type">Document Type</string>
     <string name="travel_expiry">Date of Expiry</string>
-    <string name="travel_passport">Passport</string>
-    <string name="travel_card">Identity Card</string>
     <string name="travel_male">Male</string>
     <string name="travel_female">Female</string>
     <string name="travel_unspecified">Unspecified</string>
@@ -183,6 +181,8 @@ A code from the issuer can still be tried: the card decides and spends nothing.<
     <string name="travel_meter">%1$d %%</string>
     <string name="travel_request">%1$s requests the following</string>
     <string name="travel_share">Read and share once</string>
+    <string name="travel_share_session">Read and share</string>
+    <string name="travel_images_on_demand">%1$s may also load the photo and signature on demand while connected and the document stays in the reader.</string>
     <string name="travel_save">Save to Downloads</string>
     <string name="travel_saved">Saved to Downloads</string>
     <string name="travel_unavailable">No displayable images</string>

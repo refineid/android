@@ -38,7 +38,6 @@ internal class UsbContactlessChannelTest {
         val result = channel.open("123456".encodeToByteArray(), observer)
         assertTrue(result is NativeContactlessOpenResult.Failure)
         assertFalse(channel.hasHeldSession)
-        assertNull(channel.travelCan())
         assertEquals(listOf(CONNECT, CLOSE), ops.steps)
         val unused = "123456".encodeToByteArray()
         channel.open(unused, observer)

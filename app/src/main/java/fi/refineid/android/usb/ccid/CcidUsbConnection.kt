@@ -119,6 +119,7 @@ internal class CcidUsbHostIo(
             return TRANSFER_FAILED
         }
         return try {
+            UsbContactlessProgress.sending()
             val transferred =
                 try {
                     connection.bulkTransfer(
@@ -167,6 +168,7 @@ internal class CcidUsbHostIo(
         } catch (_: SecurityException) {
             TRANSFER_FAILED
         }.also { transferred ->
+            if (transferred > 0) UsbContactlessProgress.received()
             AppTrace.ccidBulkIn(
                 capacity = buffer.size,
                 transferred = transferred,

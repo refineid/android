@@ -68,7 +68,12 @@ internal fun AuthenticationPreparationDialog(
                 onDismissRequest = preparation::cancel,
                 properties = DialogProperties(securePolicy = ScreenSecurity.dialogPolicy),
                 title = { Text(stringResource(title)) },
-                text = { Text(stringResource(nfcProblem?.let(::cardProblemMessage) ?: cardMessage(state, nfcStatus))) },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(stringResource(nfcProblem?.let(::cardProblemMessage) ?: cardMessage(state, nfcStatus)))
+                        NfcPromptProgress(waitingForTap = nfcStatus != null)
+                    }
+                },
                 confirmButton = { TextButton(onClick = preparation::cancel) { Text(stringResource(R.string.cancel)) } },
             )
         }
@@ -153,6 +158,7 @@ private fun PreparationCredentialsDialog(
         title = { Text(stringResource(title)) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                NfcPromptProgress(waitingForTap = asksCan || organizationCard)
                 if (asksCan) {
                     CanField(
                         state = can,

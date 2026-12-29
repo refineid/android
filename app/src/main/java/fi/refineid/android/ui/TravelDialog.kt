@@ -21,6 +21,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
@@ -82,6 +83,10 @@ private fun LocalIdentityDetails(
 ) {
     val details = view.details
     when {
+        view.canRead && !view.started && view.needsEntry -> {
+            TravelEntry(controller, view, rememberCoroutineScope())
+        }
+
         details != null -> {
             val scope = rememberCoroutineScope()
             TravelDocumentDetails(details, view) { picture ->
@@ -102,12 +107,9 @@ private fun LocalIdentityDetails(
             TravelReading(view)
         }
 
-        view.needsEntry -> {
-            TravelEntry(controller, view, rememberCoroutineScope())
-        }
-
         else -> {
             // Opening the identity is the local read action. Never share these fields.
+            TravelReading(view)
             LaunchedEffect(view) { controller.start(view, null) }
         }
     }
@@ -115,7 +117,7 @@ private fun LocalIdentityDetails(
 
 @Suppress("FunctionName", "ktlint:standard:function-naming")
 @Composable
-private fun TravelApprovalDialog(
+internal fun TravelApprovalDialog(
     controller: TravelController,
     view: TravelView,
     request: TravelApproval,
@@ -131,11 +133,21 @@ private fun TravelApprovalDialog(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(ROW_ITEM_SPACING),
             ) {
-                LaunchedEffect(request) { request.shown() }
+                val covered = request.images?.covered == true
+                LaunchedEffect(request) {
+                    withFrameNanos {}
+                    if (controller.view === view && request.active) {
+                        request.shown()
+                        if (covered) controller.start(view, null)
+                    }
+                }
                 Text(disclosure(request.fields))
+                if (request.images?.includesImages == true) {
+                    Text(stringResource(R.string.travel_images_on_demand, request.requester))
+                }
                 when {
                     !view.canRead -> Text(stringResource(R.string.unavailable))
-                    view.started -> TravelReading(view)
+                    view.started || covered -> TravelReading(view)
                     else -> TravelEntry(controller, view, scope)
                 }
             }
@@ -163,11 +175,29 @@ private fun TravelEntry(
                 if (view.started || (view.needsEntry && !CanSubmission.isComplete(entry.text))) return@launch
                 val can = if (view.needsEntry) CanSubmission.from(entry.text) else null
                 entry.clearText()
-                controller.start(view, can)
+                controller.start(view, can, view.requestedPicture)
             }
         },
     ) {
-        Text(stringResource(if (view.remote == null) R.string.read_identity_card else R.string.travel_share))
+        val label =
+            when (view.requestedPicture) {
+                DocumentPicture.PORTRAIT -> {
+                    R.string.load_portrait
+                }
+
+                DocumentPicture.SIGNATURE -> {
+                    R.string.load_signature
+                }
+
+                null -> {
+                    when {
+                        view.remote == null -> R.string.read_identity_card
+                        view.remote.images?.includesImages == true -> R.string.travel_share_session
+                        else -> R.string.travel_share
+                    }
+                }
+            }
+        Text(stringResource(label))
     }
 }
 
@@ -198,8 +228,10 @@ internal fun travelDisclosureLabels(fields: TravelFields): List<Int> {
 @Suppress("FunctionName", "ktlint:standard:function-naming")
 @Composable
 internal fun TravelReading(view: TravelView) {
-    Text(stringResource(if (view.detected || view.usb) R.string.travel_hold else R.string.travel_place))
-    view.percent?.let { DocumentProgress(it) }
+    if (!view.usb) {
+        Text(stringResource(if (view.detected) R.string.travel_hold else R.string.travel_place))
+    }
+    DocumentProgress(view.percent)
 }
 
 @Suppress("FunctionName", "ktlint:standard:function-naming")

@@ -49,6 +49,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 @Suppress("TooManyFunctions")
 internal class PasskeyCeremonyActivity : Activity() {
     private lateinit var message: TextView
+    private var progress: PasskeyCardProgress? = null
     private lateinit var pinField: EditText
     private lateinit var unlock: Button
     private var hasReusedHeldPin = false
@@ -146,16 +147,17 @@ internal class PasskeyCeremonyActivity : Activity() {
         super.onResume()
         val application = application as RefineIdApplication
         application.nfcReaderController.attach(this)
+        val service = cardService()
+        if (::message.isInitialized && message.visibility != View.VISIBLE) progress?.start(service)
         if (!hasReusedHeldPin) {
             hasReusedHeldPin = true
-            reuseHeldPin()
+            reuseHeldPin(service)
         }
     }
 
     /** Runs the ceremony on the PIN 1 the app already holds, instead of asking for it again. */
-    private fun reuseHeldPin() {
+    private fun reuseHeldPin(service: AuthenticationCardService) {
         Thread {
-            val service = cardService()
             val held = awaitHeldPin(service) ?: return@Thread
             // A PIN the holder typed while the card was being waited for wins.
             if (holderTypedPin.get() || !ceremonyStarted.compareAndSet(false, true)) {
@@ -201,6 +203,7 @@ internal class PasskeyCeremonyActivity : Activity() {
     }
 
     override fun onPause() {
+        progress?.stop()
         super.onPause()
         if (::pinField.isInitialized) {
             pinField.text.clear()
@@ -291,6 +294,9 @@ internal class PasskeyCeremonyActivity : Activity() {
                 visibility = TextView.GONE
             }
         layout.addView(message)
+        val counter = TextView(this).apply { visibility = View.GONE }
+        layout.addView(counter)
+        progress = PasskeyCardProgress(counter, application as RefineIdApplication)
         setContentView(layout)
     }
 
@@ -309,6 +315,7 @@ internal class PasskeyCeremonyActivity : Activity() {
         unlock.isEnabled = false
         message.visibility = TextView.GONE
         val service = cardService()
+        progress?.start(service)
         Thread { performGuarded(service, submission) }.start()
     }
 
@@ -653,6 +660,7 @@ internal class PasskeyCeremonyActivity : Activity() {
         }
 
     private fun show(stringId: Int) {
+        progress?.stop()
         message.setText(stringId)
         message.visibility = TextView.VISIBLE
     }

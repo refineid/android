@@ -50,6 +50,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import uniffi.refineid_rapp.RappAnnouncementCandidate
 import uniffi.refineid_rapp.RappBridgeAction
+import uniffi.refineid_rapp.RappBridgeActionKind
 import uniffi.refineid_rapp.RappCardKeyProfile
 import uniffi.refineid_rapp.RappCardReader
 import uniffi.refineid_rapp.RappCloseReason
@@ -175,7 +176,7 @@ internal class RappPhoneProxyDispatcher(
 
     private var livenessJob: Job? = null
     private var operationJob: Job? = null
-    private var travelDeadline = 0UL
+    private var travelConnection = TravelConnection()
     private var runningOperation: RappOperationId? = null
 
     /** Guards the session's state and its transport; frames are queued in the order their bridge sealed them. */
@@ -1018,6 +1019,7 @@ internal class RappPhoneProxyDispatcher(
         cardReported = CompletableDeferred()
         selectedLeaf = null
         routes.endSession()
+        travelConnection = TravelConnection()
         operationBridge = bridge
         startLivenessLoop(bridge)
         cardChanged()
@@ -1215,7 +1217,6 @@ internal class RappPhoneProxyDispatcher(
             }
 
             is RappBridgeOutcome.Admitted -> {
-                travelDeadline = received + MAXIMUM_OPERATION_LIFETIME_MS
                 startOperation(bridge, outcome.operationId)
             }
 
@@ -1249,6 +1250,7 @@ internal class RappPhoneProxyDispatcher(
                 val random = SecureRandom()
                 while (isActive && bridge === operationBridge) {
                     delay(LIVENESS_POLL_INTERVAL_MS)
+                    if (keyguard.isLocked) inbox.travelCan.background()
                     val challenge = ByteArray(RANDOM_BYTE_COUNTS.livenessChallenge.toInt()).also(random::nextBytes)
                     val polled =
                         try {
@@ -1504,7 +1506,7 @@ internal class RappPhoneProxyDispatcher(
         val shown = CompletableDeferred<Boolean>()
         val answer = Channel<TravelResult?>(capacity = 1, onUndeliveredElement = { it?.close() })
 
-        val deadline = travelDeadline
+        val deadline = bridge.travelConsentDeadlineMs(wire)
         val source = checkNotNull(routes.current)
         val requester = RappDisplayText.inert(requesterName())
         check(requester.isNotBlank())
@@ -1515,6 +1517,15 @@ internal class RappPhoneProxyDispatcher(
                 prompt.liveIn(inbox.isForeground) &&
                 routes.current === source && source.route == cardRoute() &&
                 travelAvailable() && RappClock.monotonicMs() < deadline
+
+        // Check before sealing. A status already queued must stay ahead of the terminal
+        // response in sequence. Only image and result frames use revocable delivery.
+        fun report(call: (RappOperationBridge) -> RappBridgeAction): Boolean =
+            act(bridge) {
+                check(live())
+                call(it)
+            } is RappBridgeOutcome.Send
+
         prompt =
             TravelApproval(
                 operationId.key,
@@ -1526,8 +1537,7 @@ internal class RappPhoneProxyDispatcher(
                     if (!live()) {
                         prompt.revoke()
                     } else if (!shown.isCompleted) {
-                        val sent = act(bridge) { it.reportProgress(wire, RappProgressEvent.CONSENT_SHOWN) }
-                        shown.complete(sent is RappBridgeOutcome.Send)
+                        shown.complete(report { it.reportProgress(wire, RappProgressEvent.CONSENT_SHOWN) })
                     }
                 },
                 approve = {
@@ -1541,13 +1551,12 @@ internal class RappPhoneProxyDispatcher(
                 authorized = ::live,
                 waiting = { waiting ->
                     val event = if (waiting) RappProgressEvent.WAITING_FOR_CARD else RappProgressEvent.CARD_WAIT_ENDED
-                    live() && act(bridge) { it.reportProgress(wire, event) } is RappBridgeOutcome.Send
+                    report { it.reportProgress(wire, event) }
                 },
                 progress = { accepted, total ->
-                    live() &&
-                        act(bridge) {
-                            it.reportTravelProgress(wire, accepted.toULong(), total.toULong(), RappClock.monotonicMs())
-                        } is RappBridgeOutcome.Send
+                    report {
+                        it.reportTravelProgress(wire, accepted.toULong(), total.toULong(), RappClock.monotonicMs())
+                    }
                 },
                 complete = { result ->
                     if (answer.trySend(result).isFailure) result?.close()
@@ -1556,7 +1565,7 @@ internal class RappPhoneProxyDispatcher(
         try {
             synchronized(sessionLock) {
                 check(live())
-                prompt.access.begin(prompt, source)
+                prompt.access.begin(prompt, source, travelConnection)
                 activeTravel = prompt
             }
             withContext(Dispatchers.Main) { if (prompt.active) inbox.askTravel(prompt) }
@@ -1619,16 +1628,26 @@ internal class RappPhoneProxyDispatcher(
         document: RappTravelDocument,
         prompt: TravelApproval,
     ) {
+        val startedNs = System.nanoTime()
         val live = prompt.authorized
         val wire = operationId.toWire()
         var first = true
+        var expired = false
         do {
             val delivery = prompt.prepareDelivery()
             val action =
                 act(bridge, delivery) {
                     check(live())
                     val now = RappClock.monotonicMs()
-                    if (first) it.completeTravel(wire, document, now) else it.nextTravelFrame(wire, now)
+                    // An encrypted expiry terminal is also a final Send. Decide at the same
+                    // instant, under the same lock, before asking Core to seal a success.
+                    val due = it.expireDue(now)
+                    expired = due.kind != RappBridgeActionKind.NO_ACTION
+                    when {
+                        expired -> due
+                        first -> it.completeTravel(wire, document, now)
+                        else -> it.nextTravelFrame(wire, now)
+                    }
                 } as? RappBridgeOutcome.Send
             if (action == null) {
                 if (live()) prompt.validationFailed()
@@ -1643,7 +1662,8 @@ internal class RappPhoneProxyDispatcher(
             }
             first = false
         } while (action.moreTravelFrames)
-        prompt.delivered()
+        prompt.delivered(success = !expired)
+        if (!expired) AppTrace.rappOperationCompleted("travel_transfer", elapsedMicros(startedNs))
     }
 
     /** Ends the operation with [failure], telling the holder when the retry floor refused (section 10.2). */
@@ -2264,6 +2284,8 @@ internal class RappPhoneProxyDispatcher(
                 waitForKeyguard(bridge, operationId, action)
             }
         if (waited == false) return false
+        // A lock ends foreground travel consent even if unlock and resume were immediate.
+        inbox.travelCan.clear()
         requireLive(bridge)
         // Bound a relock between commands even after the engine released the first one.
         check(waited != null && RappClock.monotonicMs() - started < MAXIMUM_OPERATION_LIFETIME_MS)

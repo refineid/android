@@ -652,6 +652,7 @@ private fun BrowserCardUnlockDialog(
                         style = MaterialTheme.typography.bodyMedium,
                     )
                 }
+                NfcPromptProgress(waitingForTap = status != null)
                 if (asksCan) {
                     CanField(
                         state = canState,
@@ -745,6 +746,7 @@ private fun BrowserPinDialog(request: BrowserPinRequest) {
                     text = stringResource(R.string.pin1),
                     style = MaterialTheme.typography.titleLarge,
                 )
+                NfcPromptProgress()
                 SecretField(
                     state = pinState,
                     testTag = UiAutomationIds.BROWSER_PIN1_FIELD,

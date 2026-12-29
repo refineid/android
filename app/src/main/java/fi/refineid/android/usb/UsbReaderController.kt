@@ -34,14 +34,19 @@ import fi.refineid.android.core.Pin1VerificationResult
 import fi.refineid.android.core.QualifiedCardService
 import fi.refineid.android.core.QueuedCardManagementService
 import fi.refineid.android.core.QueuedQualifiedCardService
+import fi.refineid.android.core.TravelReadFailure
 import fi.refineid.android.core.WebEidCommandGuard
 import fi.refineid.android.core.readOnOwnerThread
 import fi.refineid.android.diagnostics.AppTrace
+import fi.refineid.android.nfc.MeteredSessionOps
+import fi.refineid.android.nfc.NfcOperationProgress
 import fi.refineid.android.rapp.RappCardRead
 import fi.refineid.android.rapp.RappSigningEvidence
 import fi.refineid.android.usb.ccid.CcidSessionOpenResult
 import fi.refineid.android.usb.ccid.CcidUsbSession
 import fi.refineid.android.usb.ccid.CcidUsbSessionOpener
+import fi.refineid.android.usb.ccid.UsbContactlessProgress
+import fi.refineid.android.usb.ccid.UsbTravelAccess
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withTimeoutOrNull
@@ -152,15 +157,44 @@ internal class UsbReaderController(
                     }
                     if (latestSnapshot.cardPresence != CardPresence.PRESENT) {
                         beginSessionOpen(device, probeGeneration, backgroundPoll = latestSnapshot.confirmedEmpty)
-                    } else if (activeSession?.hasInterruptEndpoint != true) {
+                    } else if (!monitorsRemoval) {
                         checkCardPresence(device, probeGeneration)
                     }
                 }
             }
         }
 
+    @Volatile
+    private var travelSlot: UsbTravelAccess? = null
+    val hasTravelAccess: Boolean get() = travelSlot?.available == true
+    val monitorsRemoval: Boolean get() = travelSlot?.monitorsRemoval == true
+
+    /** A removal interrupt or explicit forget permanently retires this exact checkout. */
+    fun travelContinuity(): () -> Boolean {
+        val slot = travelSlot ?: return { false }
+        val proof = slot.checkout()
+        return { travelSlot === slot && proof.live() }
+    }
+
+    fun forgetTravelAccess() {
+        checkMainThread()
+        travelSlot?.clear()
+        publishAccessChange()
+    }
+
+    private fun publishAccessChange() {
+        if (isStarted && latestSnapshot.cardPresence == CardPresence.PRESENT &&
+            latestSnapshot.accessKnown != hasTravelAccess
+        ) {
+            publish(latestSnapshot)
+        }
+    }
+
     // Worker-thread confined. Main-thread state never owns a USB connection.
     private var activeSession: CcidUsbSession? = null
+    private var padOperations: MeteredSessionOps<CcidUsbSession>? = null
+    private val pad = UsbContactlessProgress()
+    val contactlessProgress = pad.worker.frames
 
     internal val qualifiedCardService: QualifiedCardService =
         QueuedQualifiedCardService(
@@ -175,7 +209,7 @@ internal class UsbReaderController(
             isCurrentGeneration = { generation ->
                 isStarted && generation == probeGeneration
             },
-            activeSession = { activeSession },
+            activeSession = { padOperations ?: activeSession },
         )
 
     internal val cardManagementService: CardManagementService =
@@ -195,7 +229,7 @@ internal class UsbReaderController(
                 isStarted && generation == probeGeneration
             },
             onPin2Updated = { if (isCardReady) publish(latestSnapshot) },
-            activeSession = { activeSession },
+            activeSession = { padOperations ?: activeSession },
         )
 
     private val permissionReceiver =
@@ -340,7 +374,7 @@ internal class UsbReaderController(
         applicationContext.unregisterReceiver(usbEventReceiver)
         isStarted = false
         mainHandler.removeCallbacks(cardPresencePollRunnable)
-        probeGeneration += 1
+        advanceGeneration()
         ioExecutor.execute(::closeActiveSession)
         ioExecutor.shutdown()
         AppTrace.usbControllerStopped()
@@ -372,7 +406,7 @@ internal class UsbReaderController(
 
     fun invalidateAuthenticationSession() {
         checkMainThread()
-        probeGeneration += 1
+        advanceGeneration()
         val generation = probeGeneration
         mainHandler.removeCallbacks(cardPresencePollRunnable)
         ioExecutor.execute {
@@ -432,7 +466,7 @@ internal class UsbReaderController(
             publish(latestSnapshot.copy(availableReaders = emptyList()))
             return
         }
-        probeGeneration += 1
+        advanceGeneration()
         publish(
             when {
                 device == null || match == null -> {
@@ -533,10 +567,12 @@ internal class UsbReaderController(
             }
             val message = DIAGNOSTIC_AUTHENTICATION_MESSAGE.encodeToByteArray()
             val result =
-                activeSession?.authenticateAndSignWithDiagnosticAlgorithm(
-                    pin1 = pin1,
-                    message = message,
-                ) ?: run {
+                pad.observe(succeeded = { it is AuthenticationSignResult.Success }) {
+                    activeSession?.authenticateAndSignWithDiagnosticAlgorithm(
+                        pin1 = pin1,
+                        message = message,
+                    )
+                } ?: run {
                     pin1.close()
                     AuthenticationSignResult.Failure(AuthenticationSignFailure.CARD_UNAVAILABLE)
                 }
@@ -590,6 +626,7 @@ internal class UsbReaderController(
         val previousHolderName = latestSnapshot.holderName
         val previousCardDetails = latestSnapshot.cardDetails
         val generation = probeGeneration
+        val access = travelSlot?.checkout()
         publish(
             UsbReaderSnapshot(
                 status = ReaderConnectionStatus.CHECKING,
@@ -606,19 +643,13 @@ internal class UsbReaderController(
             val canBytes = can.transfer()
             val candidate = canBytes.copyOf()
             val session = activeSession
-            val result =
-                session?.openContactless(canBytes, read?.observer) ?: run {
-                    canBytes.fill(0)
-                    NativeContactlessOpenResult.Failure(
-                        NativeCertificateReadFailure.CARD_UNAVAILABLE,
-                    )
-                }
+            val (result, snapshot) =
+                pad.open(session, canBytes, read, previousHolderName, previousCardDetails)
             if (result is NativeContactlessOpenResult.Passport) {
-                candidate.fill(0)
-                publishPassport(result, read, generation)
+                publishPassport(result, read, generation, access, candidate)
                 return@execute
             }
-            val snapshot = contactlessSnapshot(result, session, previousHolderName, previousCardDetails)
+            checkNotNull(snapshot)
             AppTrace.usbContactlessConnectCompleted(
                 result is NativeContactlessOpenResult.Success ||
                     result is NativeContactlessOpenResult.ActivationRequired,
@@ -630,7 +661,7 @@ internal class UsbReaderController(
                             ioExecutor.execute { if (session === activeSession) closeActiveSession() }
                             refresh(ReaderRefreshCause.CONTROLLER_STARTED)
                         } else {
-                            rememberIdentityAccess(result, candidate)
+                            rememberIdentityAccess(result, candidate, access)
                             publish(snapshot)
                         }
                     }
@@ -646,32 +677,52 @@ internal class UsbReaderController(
         result: NativeContactlessOpenResult.Passport,
         read: ForegroundDocumentRead?,
         generation: Int,
+        access: UsbTravelAccess.Read?,
+        candidate: ByteArray,
     ) {
         mainHandler.post {
-            if (read != null && isStarted && generation == probeGeneration) {
-                read.finish(result.document)
-                publish(UsbReaderSnapshot(ReaderConnectionStatus.ACCESS_NUMBER_REQUIRED, CardPresence.PRESENT))
-            } else {
-                result.document.close()
-                read?.finish(null)
-            }
+            val current = isStarted && generation == probeGeneration
+            result.deliver(read, if (current) access else null, candidate)
+            if (current) publish(UsbReaderSnapshot(ReaderConnectionStatus.ACCESS_NUMBER_REQUIRED, CardPresence.PRESENT))
         }
     }
 
+    @Volatile
     var travelReserved: Boolean = false
+        set(value) {
+            field = value
+            if (value) pad.clear()
+        }
+
+    @Volatile
     var remoteTravelReserved: Boolean = false
+        set(value) {
+            field = value
+            if (value) pad.clear()
+        }
 
     fun travel(scan: fi.refineid.android.core.TravelScan) {
         checkMainThread()
         val generation = probeGeneration
+        val access = travelSlot?.checkout()
         ioExecutor.execute {
             fun current() = isStarted && generation == probeGeneration
             val session = activeSession
-            if (current() && session != null && session.isCardPresent()) {
-                session.travel(scan, ::current)
-            } else {
-                scan.finish(null)
+            when {
+                !current() || access?.live() == false -> {
+                    scan.unavailable(TravelReadFailure.RETIRED)
+                }
+
+                access == null || session?.isCardPresent() != true -> {
+                    access?.reject()
+                    scan.unavailable(TravelReadFailure.NO_SLOT)
+                }
+
+                else -> {
+                    session.travel(scan, access, ::current)
+                }
             }
+            mainHandler.post { if (current()) publishAccessChange() }
         }
     }
 
@@ -689,15 +740,28 @@ internal class UsbReaderController(
     internal suspend fun signingEvidence(): RappSigningEvidence {
         val generation = probeGeneration
         val result = CompletableDeferred<RappSigningEvidence?>()
+        val observation = UsbContactlessProgress.Observation()
         readOnOwnerThread(ioExecutor, mainHandler, {
             servesReads(generation)
         }, { activeSession }, {}, { value: RappSigningEvidence? -> result.complete(value) }) { session ->
-            session?.let {
-                val health = it.probeCredentialHealth(readPinLengths = false)
-                RappSigningEvidence.read(health, it::readQualifiedCertificate)
+            session?.let { card ->
+                pad.observe(
+                    live = { result.isActive },
+                    observation = observation,
+                    succeeded = { it.qualified != null },
+                ) {
+                    val health = card.probeCredentialHealth(readPinLengths = false)
+                    RappSigningEvidence.read(health, card::readQualifiedCertificate)
+                }
             }
         }
-        return withTimeoutOrNull(RappCardRead.TIMEOUT_MS) { result.await() } ?: RappSigningEvidence.unavailable()
+        return try {
+            withTimeoutOrNull(RappCardRead.TIMEOUT_MS) { result.await() } ?: RappSigningEvidence.unavailable()
+        } finally {
+            // A timeout retires only this observation. Let any card command in flight finish.
+            if (!result.isCompleted) observation.cancel()
+            result.cancel()
+        }
     }
 
     override fun requestPin1AttemptsLeft(onResult: (Int?) -> Unit) {
@@ -724,7 +788,11 @@ internal class UsbReaderController(
             { isCardReady },
             { probeGeneration },
             expectedGeneration ?: probeGeneration,
-        ) { submission -> activeSession?.verifyAuthenticationPin(submission) }
+        ) { submission ->
+            pad.observe(succeeded = { it?.result == Pin1VerificationResult.VERIFIED }) {
+                activeSession?.verifyAuthenticationPin(submission)
+            }
+        }
 
     /** Blocks a browser crypto worker while one card operation runs on the USB owner thread. */
     override fun signAuthenticationMessage(
@@ -793,12 +861,14 @@ internal class UsbReaderController(
                                     isStarted && generation == probeGeneration &&
                                         isLive()
                                 }) {
-                                    session.authenticateAndSignInput(
-                                        algorithm = algorithm,
-                                        inputMode = inputMode,
-                                        pin1 = pin1,
-                                        input = input,
-                                    )
+                                    pad.observe(succeeded = { it is AuthenticationSignResult.Success && isLive() }) {
+                                        session.authenticateAndSignInput(
+                                            algorithm = algorithm,
+                                            inputMode = inputMode,
+                                            pin1 = pin1,
+                                            input = input,
+                                        )
+                                    }
                                 }
                             } ?: run {
                                 pin1.close()
@@ -827,6 +897,17 @@ internal class UsbReaderController(
         return completion.awaitPreservingInterrupt()
     }
 
+    private fun bindPad(
+        session: CcidUsbSession,
+        generation: Int,
+    ) {
+        pad.bind {
+            isStarted && generation == probeGeneration && session.availableForProgress &&
+                !travelReserved && !remoteTravelReserved
+        }
+        padOperations = MeteredSessionOps(session, pad.worker)
+    }
+
     private fun beginSessionOpen(
         device: UsbDevice,
         generation: Int,
@@ -842,41 +923,21 @@ internal class UsbReaderController(
         ioExecutor.execute {
             closeActiveSession()
             val result = ccidSessionOpener.open(device)
-            var holder: String? = null
-            var cardDetails: PersonCardDetails? = null
-            if (result is CcidSessionOpenResult.Ready) {
-                activeSession = result.session
-                setupRemovalListener(result.session, device, generation)
-                try {
-                    val cert = result.session.copyAuthenticationCertificate()
-                    try {
-                        cardDetails = PersonCardDetails.fromDer(cert.copyDer())
-                        holder = cardDetails?.holderName ?: CertificateHolderName.lineFromCertificate(cert)
-                    } finally {
-                        cert.close()
-                    }
-                } catch (_: Exception) {
-                    // Fallback
+            val session =
+                when (result) {
+                    is CcidSessionOpenResult.Ready -> result.session
+                    is CcidSessionOpenResult.ActivationRequired -> result.session
+                    is CcidSessionOpenResult.AccessNumberRequired -> result.session.also { bindPad(it, generation) }
+                    else -> null
                 }
-            } else if (result is CcidSessionOpenResult.AccessNumberRequired) {
-                // Hold the contactless session so a CAN entry can run PACE on it.
-                activeSession = result.session
-                setupRemovalListener(result.session, device, generation)
-            } else if (result is CcidSessionOpenResult.ActivationRequired) {
-                activeSession = result.session
-                setupRemovalListener(result.session, device, generation)
-                try {
-                    val cert = result.session.copyAuthenticationCertificate()
-                    try {
-                        cardDetails = PersonCardDetails.fromDer(cert.copyDer())
-                        holder = cardDetails?.holderName ?: CertificateHolderName.lineFromCertificate(cert)
-                    } finally {
-                        cert.close()
-                    }
-                } catch (_: Exception) {
-                    // Fallback
+            activeSession = session
+            if (session != null) setupRemovalListener(session, device, generation)
+            val (holder, cardDetails) =
+                if (session != null && result !is CcidSessionOpenResult.AccessNumberRequired) {
+                    session.holderDetails()
+                } else {
+                    null to null
                 }
-            }
             mainHandler.post {
                 if (
                     isStarted &&
@@ -884,55 +945,7 @@ internal class UsbReaderController(
                     selectedDevice?.deviceId == device.deviceId
                 ) {
                     AppTrace.usbSessionOpenCompleted(result)
-                    publish(
-                        when (result) {
-                            is CcidSessionOpenResult.Ready -> {
-                                UsbReaderSnapshot(
-                                    status = ReaderConnectionStatus.READY,
-                                    cardPresence = CardPresence.PRESENT,
-                                    holderName = holder,
-                                    citizen = result.citizen,
-                                    cardDetails = cardDetails,
-                                    pin2RequiresChangeBeforeSigning = result.pin2RequiresChangeBeforeSigning,
-                                )
-                            }
-
-                            is CcidSessionOpenResult.AccessNumberRequired -> {
-                                UsbReaderSnapshot(
-                                    status = ReaderConnectionStatus.ACCESS_NUMBER_REQUIRED,
-                                    cardPresence = CardPresence.PRESENT,
-                                )
-                            }
-
-                            is CcidSessionOpenResult.ActivationRequired -> {
-                                UsbReaderSnapshot(
-                                    status = ReaderConnectionStatus.ACTIVATION_REQUIRED,
-                                    cardPresence = CardPresence.PRESENT,
-                                    holderName = holder,
-                                    cardDetails = cardDetails,
-                                )
-                            }
-
-                            CcidSessionOpenResult.NoCard -> {
-                                UsbReaderSnapshot(
-                                    status = ReaderConnectionStatus.READY,
-                                    cardPresence = CardPresence.NOT_PRESENT,
-                                )
-                            }
-
-                            CcidSessionOpenResult.CardError -> {
-                                UsbReaderSnapshot(
-                                    status = ReaderConnectionStatus.CARD_ERROR,
-                                )
-                            }
-
-                            CcidSessionOpenResult.TransportError -> {
-                                UsbReaderSnapshot(
-                                    status = ReaderConnectionStatus.TRANSPORT_ERROR,
-                                )
-                            }
-                        },
-                    )
+                    publish(result.initialSnapshot(holder, cardDetails))
                     if (!travelReserved && !remoteTravelReserved &&
                         result is CcidSessionOpenResult.AccessNumberRequired
                     ) {
@@ -977,7 +990,7 @@ internal class UsbReaderController(
                         publishRemoval()
                     }
                 }
-            } else if (session.hasInterruptEndpoint != true) {
+            } else if (!monitorsRemoval) {
                 mainHandler.post {
                     if (
                         isStarted &&
@@ -998,10 +1011,27 @@ internal class UsbReaderController(
         device: UsbDevice,
         generation: Int,
     ) {
+        val slot =
+            UsbTravelAccess(session.hasInterruptEndpoint) {
+                isStarted && generation == probeGeneration && session.availableForProgress
+            }
         if (!session.hasInterruptEndpoint) {
+            travelSlot = slot
             return
         }
-        session.startRemovalListener {
+        session.startRemovalListener(
+            onMonitoringLost = {
+                slot.monitoringLost()
+                mainHandler.post { if (travelSlot === slot) publish(latestSnapshot) }
+            },
+            onSlotChanged = {
+                // Initial insertion and a coalesced swap can both report changed and present.
+                // Retire prior reads without reopening an interface that reports insertion on open.
+                slot.clear()
+                mainHandler.post { if (travelSlot === slot) publishAccessChange() }
+            },
+        ) {
+            slot.clear()
             mainHandler.post {
                 if (
                     !isStarted ||
@@ -1015,11 +1045,18 @@ internal class UsbReaderController(
                 publishRemoval()
             }
         }
+        travelSlot = slot
+    }
+
+    private fun advanceGeneration() {
+        probeGeneration += 1
+        travelSlot?.clear()
+        pad.clear()
     }
 
     private fun publishRemoval() {
         // Expire queued work before a poll can reopen even the same card.
-        probeGeneration += 1
+        advanceGeneration()
         publish(UsbReaderSnapshot(status = ReaderConnectionStatus.READY, cardPresence = CardPresence.NOT_PRESENT))
     }
 
@@ -1028,45 +1065,23 @@ internal class UsbReaderController(
     }
 
     private fun closeActiveSession() {
+        travelSlot?.clear()
+        travelSlot = null
+        padOperations = null
+        pad.unbind()
         activeSession?.close()
         activeSession = null
     }
 
-    private fun buildCurrentReaderInfos(snapshot: UsbReaderSnapshot): List<UsbReaderInfo> {
-        val devices = usbManager.deviceList.values.toList()
-        val descriptors = devices.map { it.toDescriptor() }
-        val allMatches = CcidReaderClassifier.classifyAll(descriptors)
-        val ccidDevices = devices.filter { dev -> allMatches.any { it.deviceId == dev.deviceId } }
-        return ccidDevices.map { dev ->
-            val isSelected = dev.deviceId == selectedDevice?.deviceId
-            val name =
-                dev.productName?.ifBlank { null }
-                    ?: dev.manufacturerName?.let { "$it Smart Card Reader" }
-                    ?: ("Smart Card Reader (" + dev.deviceId + ")")
-            UsbReaderInfo(
-                deviceId = dev.deviceId,
-                name = name,
-                isSelected = isSelected,
-                hasPermission = usbManager.hasPermission(dev),
-                cardPresence = if (isSelected) snapshot.cardPresence else null,
-                holderName = if (isSelected) snapshot.holderName else null,
-                isActivationRequired =
-                    if (isSelected) {
-                        snapshot.status == ReaderConnectionStatus.ACTIVATION_REQUIRED
-                    } else {
-                        false
-                    },
-            )
-        }
-    }
-
     private fun publish(snapshot: UsbReaderSnapshot) {
         val enrichedSnapshot =
-            if (snapshot.availableReaders.isEmpty()) {
-                snapshot.copy(availableReaders = buildCurrentReaderInfos(snapshot))
-            } else {
-                snapshot
-            }
+            snapshot.copy(
+                accessKnown = snapshot.cardPresence == CardPresence.PRESENT && hasTravelAccess,
+                availableReaders =
+                    snapshot.availableReaders.ifEmpty {
+                        usbManager.buildCurrentReaderInfos(snapshot, selectedDevice)
+                    },
+            )
         latestSnapshot = enrichedSnapshot
         AppTrace.usbSnapshotPublished(
             status = enrichedSnapshot.status,
@@ -1087,7 +1102,7 @@ internal class UsbReaderController(
             return false
         }
         return snapshot.cardPresence != CardPresence.PRESENT ||
-            activeSession?.hasInterruptEndpoint != true
+            !monitorsRemoval
     }
 
     private companion object {
@@ -1108,6 +1123,7 @@ private fun ReaderConnectionStatus.isPollable(): Boolean =
     when (this) {
         ReaderConnectionStatus.READY,
         ReaderConnectionStatus.ACCESS_NUMBER_REQUIRED,
+        ReaderConnectionStatus.WRONG_ACCESS_NUMBER,
         ReaderConnectionStatus.ACTIVATION_REQUIRED,
         ReaderConnectionStatus.CARD_ERROR,
         ReaderConnectionStatus.TRANSPORT_ERROR,
@@ -1166,6 +1182,146 @@ private fun AuthenticationSignResult.toAuthenticationStatus(): AuthenticationSta
                 AuthenticationSignFailure.BRIDGE_ERROR,
                 -> AuthenticationStatus.ERROR
             }
+        }
+    }
+
+private fun UsbManager.buildCurrentReaderInfos(
+    snapshot: UsbReaderSnapshot,
+    selectedDevice: UsbDevice?,
+): List<UsbReaderInfo> {
+    val devices = deviceList.values.toList()
+    val descriptors = devices.map { it.toDescriptor() }
+    val allMatches = CcidReaderClassifier.classifyAll(descriptors)
+    val ccidDevices = devices.filter { dev -> allMatches.any { it.deviceId == dev.deviceId } }
+    return ccidDevices.map { dev ->
+        val isSelected = dev.deviceId == selectedDevice?.deviceId
+        val name =
+            dev.productName?.ifBlank { null }
+                ?: dev.manufacturerName?.let { "$it Smart Card Reader" }
+                ?: ("Smart Card Reader (" + dev.deviceId + ")")
+        UsbReaderInfo(
+            deviceId = dev.deviceId,
+            name = name,
+            isSelected = isSelected,
+            hasPermission = hasPermission(dev),
+            cardPresence = if (isSelected) snapshot.cardPresence else null,
+            holderName = if (isSelected) snapshot.holderName else null,
+            isActivationRequired =
+                if (isSelected) {
+                    snapshot.status == ReaderConnectionStatus.ACTIVATION_REQUIRED
+                } else {
+                    false
+                },
+        )
+    }
+}
+
+private fun CcidUsbSession.holderDetails(): Pair<String?, PersonCardDetails?> =
+    try {
+        copyAuthenticationCertificate().use { cert ->
+            val details = PersonCardDetails.fromDer(cert.copyDer())
+            (details?.holderName ?: CertificateHolderName.lineFromCertificate(cert)) to details
+        }
+    } catch (_: Exception) {
+        null to null
+    }
+
+private fun UsbContactlessProgress.open(
+    session: CcidUsbSession?,
+    canBytes: ByteArray,
+    read: ForegroundDocumentRead?,
+    previousHolderName: String?,
+    previousCardDetails: PersonCardDetails?,
+): Pair<NativeContactlessOpenResult, UsbReaderSnapshot?> =
+    observe(
+        work = NfcOperationProgress.Work.OPEN,
+        live = { read?.observer?.isLive() != false },
+        succeeded = { it.first is NativeContactlessOpenResult.Success },
+    ) {
+        val opened =
+            session?.openContactless(canBytes, read?.observer) ?: run {
+                canBytes.fill(0)
+                NativeContactlessOpenResult.Failure(NativeCertificateReadFailure.CARD_UNAVAILABLE)
+            }
+        // A passport has its own byte meter. Include any identity health read in this opening.
+        val identity =
+            if (opened is NativeContactlessOpenResult.Passport) {
+                null
+            } else {
+                contactlessSnapshot(opened, session, previousHolderName, previousCardDetails)
+            }
+        opened to identity
+    }
+
+private fun NativeContactlessOpenResult.Passport.deliver(
+    read: ForegroundDocumentRead?,
+    access: UsbTravelAccess.Read?,
+    candidate: ByteArray,
+) {
+    try {
+        val valid =
+            document.binding() != null && !document.displayName.isNullOrBlank() &&
+                document.portrait == null && document.signature == null
+        if (read != null && read.observer.isLive() && valid && access?.accept(candidate, document) == true) {
+            read.finish(document)
+        } else {
+            document.close()
+            read?.finish(null)
+        }
+    } finally {
+        candidate.fill(0)
+    }
+}
+
+private fun CcidSessionOpenResult.initialSnapshot(
+    holder: String?,
+    cardDetails: PersonCardDetails?,
+): UsbReaderSnapshot =
+    when (this) {
+        is CcidSessionOpenResult.Ready -> {
+            UsbReaderSnapshot(
+                status = ReaderConnectionStatus.READY,
+                cardPresence = CardPresence.PRESENT,
+                holderName = holder,
+                citizen = citizen,
+                cardDetails = cardDetails,
+                pin2RequiresChangeBeforeSigning = pin2RequiresChangeBeforeSigning,
+            )
+        }
+
+        is CcidSessionOpenResult.AccessNumberRequired -> {
+            UsbReaderSnapshot(
+                status = ReaderConnectionStatus.ACCESS_NUMBER_REQUIRED,
+                cardPresence = CardPresence.PRESENT,
+            )
+        }
+
+        is CcidSessionOpenResult.ActivationRequired -> {
+            UsbReaderSnapshot(
+                status = ReaderConnectionStatus.ACTIVATION_REQUIRED,
+                cardPresence = CardPresence.PRESENT,
+                holderName = holder,
+                cardDetails = cardDetails,
+            )
+        }
+
+        CcidSessionOpenResult.NoCard -> {
+            UsbReaderSnapshot(
+                status = ReaderConnectionStatus.READY,
+                cardPresence = CardPresence.NOT_PRESENT,
+            )
+        }
+
+        CcidSessionOpenResult.CardError -> {
+            UsbReaderSnapshot(
+                status = ReaderConnectionStatus.CARD_ERROR,
+            )
+        }
+
+        CcidSessionOpenResult.TransportError -> {
+            UsbReaderSnapshot(
+                status = ReaderConnectionStatus.TRANSPORT_ERROR,
+            )
         }
     }
 
@@ -1271,7 +1427,6 @@ private fun connectedIdentity(
         status = ReaderConnectionStatus.READY,
         cardPresence = CardPresence.PRESENT,
         holderName = effectiveHolder,
-        accessKnown = true,
         citizen = result.preflight.referenceScheme == NativePinReferenceScheme.CITIZEN,
         cardDetails = cardDetails,
         pin2RequiresChangeBeforeSigning = pin2ChangeRequired,
@@ -1281,14 +1436,16 @@ private fun connectedIdentity(
 private fun rememberIdentityAccess(
     result: NativeContactlessOpenResult,
     candidate: ByteArray,
+    access: UsbTravelAccess.Read?,
 ) {
     if (result is NativeContactlessOpenResult.Success ||
         result is NativeContactlessOpenResult.ActivationRequired
     ) {
-        CanSessionStore.remember(candidate)
-    } else if (result is NativeContactlessOpenResult.Failure &&
-        result.kind.toContactlessConnectStatus() == ReaderConnectionStatus.WRONG_ACCESS_NUMBER
-    ) {
-        CanSessionStore.dropRejected(candidate)
+        if (access?.rememberIdentity(candidate) == true) CanSessionStore.remember(candidate)
+    } else if (result is NativeContactlessOpenResult.Failure) {
+        access?.reject()
+        if (result.kind.toContactlessConnectStatus() == ReaderConnectionStatus.WRONG_ACCESS_NUMBER) {
+            CanSessionStore.dropRejected(candidate)
+        }
     }
 }

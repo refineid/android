@@ -431,6 +431,7 @@ internal class MainScreenTest {
             }
         val prompt = composeRule.onNodeWithTag("RappCardTapMessage")
         prompt.assertIsDisplayed().assertTextEquals(context.getString(R.string.hold_card_against_back))
+        composeRule.onNodeWithText(context.getString(R.string.travel_meter, 0)).assertIsDisplayed()
         composeRule.runOnIdle { waiting.value = prompts.showLocal(true) }
         prompt.assertIsDisplayed()
         composeRule.onNodeWithTag(UiAutomationIds.NFC_CARD_TAP_DIALOG).assertDoesNotExist()
@@ -453,6 +454,7 @@ internal class MainScreenTest {
 
     @Test
     fun awaitingCardShowsNfcCardTapDialogAndCancelInvokesCallback() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
         var cancelInvoked = false
         composeRule.setContent {
             RefineIdTheme {
@@ -473,6 +475,7 @@ internal class MainScreenTest {
             .onNodeWithTag(UiAutomationIds.NFC_CARD_TAP_DIALOG)
             .assertIsDisplayed()
 
+        composeRule.onNodeWithText(context.getString(R.string.travel_meter, 0)).assertIsDisplayed()
         composeRule
             .onNodeWithTag(UiAutomationIds.NFC_CARD_TAP_CANCEL_ACTION)
             .assertIsDisplayed()
