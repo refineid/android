@@ -148,6 +148,7 @@ internal fun MainScreen(
     onOpenNfcSettings: () -> Unit = {},
     onNfcConnect: (CanSubmission?, Pin1Submission?) -> Unit = { _, _ -> },
     onForgetPrimedCard: () -> Unit = {},
+    onDismissNfcActivation: (NfcReaderSnapshot) -> Unit = {},
     onCancelAwaitingCard: () -> Unit = {},
     nfcCardService: AuthenticationCardService? = null,
     onSignBeginTap: (ByteArray?, () -> Unit, (SignTapFailure) -> Unit) -> Unit = { _, _, _ -> },
@@ -377,12 +378,17 @@ internal fun MainScreen(
             }
         }
 
+    val leaveCard: () -> Unit = {
+        if (isActivationRequired) {
+            if (usbActivationRequired) activationDismissed = true else onDismissNfcActivation(nfcSnapshot)
+        }
+        healthReading.forget()
+        destination = MainDestination.HOME
+    }
     BackHandler(enabled = wantedDestination != MainDestination.HOME) {
         rappPairingModel?.reset()
         validationUri = null
-        if (isActivationRequired) activationDismissed = true
-        healthReading.forget()
-        destination = MainDestination.HOME
+        leaveCard()
     }
 
     val effectiveHolderName =
@@ -719,11 +725,7 @@ internal fun MainScreen(
                         }
                     },
                 tag = "CardManagementScreen",
-                onBack = {
-                    if (isActivationRequired) activationDismissed = true
-                    healthReading.forget()
-                    destination = MainDestination.HOME
-                },
+                onBack = leaveCard,
             ) {
                 CardManagementScreen(
                     cardManagementService = managementService,
@@ -1165,6 +1167,7 @@ private fun IdentitySection(
                 SingleIdentityRow(
                     holderName = holderName,
                     rowAction = rowAction,
+                    readLabel = nfcSnapshot.readLabel(),
                     onDetails =
                         cards.singleOrNull()?.let { card ->
                             if (travel?.canOpen(card) == true) {
@@ -1218,6 +1221,7 @@ private fun SingleIdentityRow(
     onOpenActivation: () -> Unit,
     onShowNfcRead: () -> Unit,
     onRequestUsbCan: (() -> Unit)?,
+    readLabel: Int = R.string.read_document,
 ) {
     Row(
         modifier =
@@ -1280,7 +1284,7 @@ private fun SingleIdentityRow(
                     stringResource(
                         when (rowAction) {
                             IdentityRowAction.REQUEST_USB_CAN -> R.string.access_number_required
-                            IdentityRowAction.ASK_NFC_READ -> R.string.read_identity_card
+                            IdentityRowAction.ASK_NFC_READ -> readLabel
                             IdentityRowAction.NOTHING -> R.string.no_card_in_reader
                             IdentityRowAction.CONNECT_CARD, IdentityRowAction.ACTIVATE_CARD -> R.string.connect_id_card
                         },
@@ -1339,7 +1343,7 @@ private fun ReadCardNfcDialog(
         properties = DialogProperties(securePolicy = ScreenSecurity.dialogPolicy),
         title = {
             Text(
-                text = stringResource(R.string.read_identity_card),
+                text = stringResource(snapshot.readLabel()),
                 style = MaterialTheme.typography.titleLarge,
                 fontWeight = FontWeight.SemiBold,
             )
@@ -1381,7 +1385,7 @@ private fun ReadCardNfcDialog(
                     enabled = canReady,
                     modifier = Modifier.testTag(UiAutomationIds.NFC_CONNECT_ACTION),
                 ) {
-                    Text(stringResource(R.string.read_identity_card))
+                    Text(stringResource(snapshot.readLabel()))
                 }
             }
         },

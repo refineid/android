@@ -10,7 +10,7 @@ import fi.refineid.android.core.TravelResult
 /** New for each authenticated bridge, even when the same paired computer reconnects. */
 internal class TravelConnection
 
-/** Section 9.4. No CAN or previous result is a decision to share an image. */
+/** Section 9.4. The live USB checkout and any images delivered on this connection. */
 internal class TravelImageConsent(
     private val connection: TravelConnection,
     private val source: RappCardLifetime.Insertion,
@@ -61,6 +61,10 @@ internal class TravelImageConsent(
     private var present: (() -> Boolean)? = null
 
     @Volatile
+    var continuousAccess = false
+        private set
+
+    @Volatile
     private var reusable = false
     private var verified: TravelResult.Binding? = null
 
@@ -75,6 +79,7 @@ internal class TravelImageConsent(
         if (present != null) return
         present = { usb.generation == generation && current() }
         if (!monitored || !live()) return
+        continuousAccess = cached
         reusable =
             when (fields.mask) {
                 TravelFields.DETAILS -> true

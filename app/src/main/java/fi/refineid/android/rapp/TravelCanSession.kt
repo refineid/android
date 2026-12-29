@@ -16,7 +16,7 @@ internal class TravelCanSession {
     private var entry: CanSubmission? = null
     private var pending: CanSubmission? = null
     private var borrowed: CanSubmission? = null
-    private var scanner: RappCardLifetime.Insertion? = null
+    private var pairedSource: RappCardLifetime.Insertion? = null
     private var selected: TravelResult? = null
 
     /** Standalone NFC reads can continue only when all three document identifiers are requested. */
@@ -38,7 +38,7 @@ internal class TravelCanSession {
             clear()
         }
         if (bound && entry != null) request.bindToRegistration()
-        scanner = source.takeIf { connection != null && request.identity == null && it.route is RappCardRoute.Nfc }
+        pairedSource = source.takeIf { connection != null }
         owner = request
         insertion = if (bound) source else null
     }
@@ -48,7 +48,7 @@ internal class TravelCanSession {
     fun keepStandaloneScan(): Boolean {
         if (owner?.requiresRegistration != false) return false
         insertion = null
-        scanner = null
+        pairedSource = null
         return true
     }
 
@@ -72,8 +72,8 @@ internal class TravelCanSession {
             synchronized(this) {
                 val grant = images
                 if (grant == null) {
-                    // Only a standalone NFC scan retains a foreground entry between requests.
-                    if ((insertion == null && scanner == null) || report?.travel != false) return
+                    if (insertion == null && pairedSource == null) return
+                    if (report?.permits(owner?.identity) != false && owner?.images?.live() != false) return
                 } else if (report?.permits(grant.identity) != false && grant.present()) {
                     return
                 }
@@ -93,31 +93,58 @@ internal class TravelCanSession {
 
     @Synchronized
     fun permitted(request: TravelApproval): Boolean {
-        if (request.fromPassport) return owner === request && selected != null
+        if (request.fromOpenDocument) return owner === request && selected != null && request.images?.live() != false
         val consent = request.images ?: return true
         return owner === request && consent.live()
     }
 
-    /** The caller owns the unlocked foreground passport. No access number is borrowed here. */
+    /** The authenticated card-status grant and original source must both still be live. */
     @Synchronized
-    fun selectPassport(
+    fun automatic(request: TravelApproval): Boolean {
+        if (owner !== request || !request.active || !permitted(request)) return false
+        return when (val route = pairedSource?.route) {
+            is RappCardRoute.Nfc -> {
+                request.identity != null || available(request)
+            }
+
+            is RappCardRoute.Usb -> {
+                (route.ready || request.identity == null) && request.images?.continuousAccess == true
+            }
+
+            null -> {
+                false
+            }
+        }
+    }
+
+    /** The open page owns its original buffers. Only a fresh projection leaves it. */
+    @Synchronized
+    fun selectDocument(
         request: TravelApproval,
-        registration: Long,
-        passport: TravelResult,
+        route: RappCardRoute,
+        document: TravelResult,
     ): TravelResult? {
-        if (owner !== request || request.approved || !request.active || request.fromPassport) return null
-        val source = scanner ?: return null
-        if (source.route != RappCardRoute.Nfc(registration)) return null
-        val projection = passport.selectPassport(request.fields) ?: return null
+        if (owner !== request || request.approved || !request.active || request.fromOpenDocument) return null
+        val source = pairedSource ?: return null
+        if (source.route != route) return null
+        val identity = request.identity
+        val projection =
+            if (identity == null) {
+                if (route !is RappCardRoute.Nfc) return null
+                document.selectPassport(request.fields)
+            } else {
+                if (!automatic(request)) return null
+                document.selectCard(identity, request.fields)
+            } ?: return null
         insertion = source
         entry?.close()
         entry = null
         selected = projection
-        request.bindToPassport()
+        request.bindToRegistration(openDocument = true)
         return projection
     }
 
-    /** Borrow from a still-open local passport. Only checkout after explicit approval takes a copy. */
+    /** Borrow from a still-open local passport. Only the authorized checkout takes a copy. */
     @Synchronized
     fun usePassport(
         request: TravelApproval,
@@ -166,8 +193,9 @@ internal class TravelCanSession {
         request: TravelApproval,
         read: TravelResult,
     ): Boolean {
-        if (owner !== request || !request.approved || request.images?.accepts(read) == false) return false
-        if (request.fromPassport) return selected === read
+        if (owner !== request || !request.approved) return false
+        if (request.fromOpenDocument) return selected === read && permitted(request)
+        if (request.images?.accepts(read) == false) return false
         if (entry == null && borrowed == null) return insertion == null
         if (pending == null) return false
         document?.let { return it.matches(read) }
@@ -183,7 +211,7 @@ internal class TravelCanSession {
         total: Int? = null,
     ) {
         if (owner !== request) return
-        if (!delivered) return clear()
+        if (!delivered || request.fromOpenDocument) return clear()
         if (request.images != null) {
             images = request.images?.delivered(read, total) ?: return clear()
             owner = null
@@ -207,7 +235,7 @@ internal class TravelCanSession {
         clearImages()
         owner = null
         insertion = null
-        scanner = null
+        pairedSource = null
         selected = null
         document = null
         borrowed = null

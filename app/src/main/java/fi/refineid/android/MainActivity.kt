@@ -120,6 +120,7 @@ class MainActivity : ComponentActivity() {
                         onOpenNfcSettings = ::openNfcSettings,
                         onNfcConnect = nfcReaderController::connect,
                         onForgetPrimedCard = nfcReaderController::forgetPrimedCard,
+                        onDismissNfcActivation = nfcReaderController::dismissActivation,
                         onCancelAwaitingCard = nfcReaderController::cancelAwaitingCard,
                         nfcCardService = nfcReaderController.authenticationCardService,
                         onSignBeginTap = nfcReaderController.tapToSign::begin,

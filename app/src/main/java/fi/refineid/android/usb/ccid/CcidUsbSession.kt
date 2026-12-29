@@ -356,7 +356,9 @@ internal class CcidUsbSession(
     ) {
         checkOwnerThread()
         contactlessChannel.releaseHeld()
-        scan.run(null, access::fallback, access) { current() && !isClosed && !cardRemoved && access.live() }
+        scan.run(null, { access.fallback(forStandalone = scan.identity == null) }, access) {
+            current() && !isClosed && !cardRemoved && access.live()
+        }
     }
 
     fun isCardPresent(): Boolean {

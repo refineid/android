@@ -176,6 +176,7 @@ internal class UsbReaderController(
     private var cardSlot: UsbCardSlot? = null
     private val travelSlot get() = cardSlot?.travel
     val hasTravelAccess: Boolean get() = travelSlot?.available == true
+    val hasStandaloneTravelAccess: Boolean get() = travelSlot?.standaloneAvailable == true
     val monitorsRemoval: Boolean get() = travelSlot?.monitorsRemoval == true
 
     /** Local document pages can retry a rejected CAN, but never follow an insertion change. */

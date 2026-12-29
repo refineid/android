@@ -65,7 +65,11 @@ internal class TravelResult private constructor(
     val dateOfExpiry: String?,
     verifiedCount: Int? = null,
     val signatureAbsent: Boolean = false,
+    private val verifiedIdentity: AuthenticationCardIdentity? = null,
+    private val verifiedFields: TravelFields? = null,
 ) : AutoCloseable {
+    val boundToCard: Boolean get() = verifiedIdentity != null
+
     /** A final observed byte count matching exactly the verified foreground files. */
     var verifiedCount = verifiedCount
         private set
@@ -119,9 +123,25 @@ internal class TravelResult private constructor(
         }
     }
 
-    /** Project only the requested fields. Delivery owns and erases its own image buffers. */
     fun selectPassport(fields: TravelFields): TravelResult? {
-        if (documentType != "TD3" || verifiedCount == null) return null
+        if (verifiedIdentity != null || documentType != "TD3") return null
+        return project(fields)
+    }
+
+    /** Only the exact authentication leaf checked on the same channel as DG1 can select a card. */
+    fun selectCard(
+        identity: AuthenticationCardIdentity,
+        fields: TravelFields,
+    ): TravelResult? {
+        if (verifiedIdentity != identity || documentType != "TD1" || binding() == null) return null
+        val mask = verifiedFields?.mask ?: return null
+        if (fields.mask and mask != fields.mask) return null
+        return project(fields)
+    }
+
+    /** Project only the requested fields. Delivery owns and erases its own image buffers. */
+    private fun project(fields: TravelFields): TravelResult? {
+        if (verifiedCount == null) return null
         if (fields.portrait && portrait == null) return null
         if (fields.signature && signature == null && !signatureAbsent) return null
         return TravelResult(
@@ -184,17 +204,24 @@ internal class TravelResult private constructor(
             }
         }
 
-        private enum class Reply { SELECTED, PASSPORT, LOCAL_CARD }
+        private enum class Reply { SELECTED, PASSPORT, LOCAL_CARD, BOUND }
 
         fun decode(
             bytes: ByteArray,
             fields: TravelFields,
         ): TravelResult? = decode(bytes, fields, Reply.SELECTED)
 
-        /** The local card page can retain basic text when either automatic image is unavailable. */
-        fun decodeLocalCard(bytes: ByteArray): TravelResult? {
-            val result = decode(bytes, TravelFields(TravelFields.ALL), Reply.LOCAL_CARD) ?: return null
-            if (result.portrait == null && result.signature == null) return result
+        /** Native code compared this identity on the PACE channel before reading the travel files. */
+        fun decodeCard(
+            bytes: ByteArray,
+            identity: AuthenticationCardIdentity,
+            fields: TravelFields,
+            automatic: Boolean,
+        ): TravelResult? {
+            val selection = if (automatic) TravelFields(TravelFields.ALL) else fields
+            val reply = if (automatic) Reply.LOCAL_CARD else Reply.BOUND
+            val result = decode(bytes, selection, reply, identity) ?: return null
+            if (!automatic || (result.portrait == null && result.signature == null)) return result
             if (result.documentType == "TD1" && result.issuingCountry == "FIN") return result
             result.close()
             return null
@@ -216,17 +243,17 @@ internal class TravelResult private constructor(
             bytes: ByteArray,
             fields: TravelFields,
             reply: Reply,
+            identity: AuthenticationCardIdentity? = null,
         ): TravelResult? {
             var portrait: ByteArray? = null
             var signature: ByteArray? = null
             return try {
                 with(ByteBuffer.wrap(bytes)) {
-                    // Only the passport count authorizes reuse. All details reads report the DG7 inventory.
-                    val foregroundPassport = reply == Reply.PASSPORT
-                    val count = if (foregroundPassport) int.also { require(it >= 0) }.takeIf { it > 0 } else null
-                    val inventory = reply != Reply.SELECTED || fields.mask == TravelFields.DETAILS
+                    val count = if (reply != Reply.SELECTED) int.also { require(it >= 0) }.takeIf { it > 0 } else null
+                    val foreground = reply == Reply.PASSPORT || reply == Reply.LOCAL_CARD
+                    val inventory = foreground || fields.mask == TravelFields.DETAILS
                     val absent = inventory && get().also { require(it.toInt() in 0..1) }.toInt() == 1
-                    portrait = field(fields.portrait, fields.portrait && reply == Reply.SELECTED, IMAGE_LIMIT)
+                    portrait = field(fields.portrait, fields.portrait && !foreground, IMAGE_LIMIT)
                     signature = field(fields.signature, false, IMAGE_LIMIT)
                     require(!absent || signature == null)
                     val result =
@@ -245,6 +272,8 @@ internal class TravelResult private constructor(
                             text(fields.dateOfExpiry),
                             verifiedCount = count,
                             signatureAbsent = absent,
+                            verifiedIdentity = identity,
+                            verifiedFields = fields,
                         )
                     require(!hasRemaining())
                     portrait = null
@@ -335,7 +364,12 @@ internal object NativeTravel {
                 AppTrace.travelReadFailed(stage)
                 return null
             }
-            val result = if (local) TravelResult.decodeLocalCard(bytes) else TravelResult.decode(bytes, fields)
+            val result =
+                if (identity != null) {
+                    TravelResult.decodeCard(bytes, identity, fields, local)
+                } else {
+                    TravelResult.decode(bytes, fields)
+                }
             result.also {
                 if (it == null) {
                     observer.validationFailed()

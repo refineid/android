@@ -10,7 +10,7 @@ import fi.refineid.android.core.TravelResult
 /**
  * One uninterrupted USB insertion. A successful eID open or a verified travel read
  * may supply the CAN. A travel read never primes an eID or grants access to data.
- * A fresh scan still needs approval and reads only the selected fields.
+ * Only a confirmed document binding can supply access for a standalone paired scan.
  */
 internal class UsbTravelAccess(
     monitorsRemoval: Boolean,
@@ -25,9 +25,13 @@ internal class UsbTravelAccess(
     private var issuer: String? = null
     private var type: String? = null
     private var number: String? = null
+    private var standalone = false
 
     val available: Boolean
         get() = synchronized(this) { inserted() && entry != null }
+
+    val standaloneAvailable: Boolean
+        get() = synchronized(this) { available && standalone }
 
     @Synchronized
     fun checkout(): Read = Read(generation)
@@ -40,6 +44,7 @@ internal class UsbTravelAccess(
         issuer = null
         type = null
         number = null
+        standalone = false
     }
 
     /** Retire pending deliveries and allow only fresh, one-shot reads after a listener failure. */
@@ -67,11 +72,17 @@ internal class UsbTravelAccess(
 
         fun live() = synchronized(this@UsbTravelAccess) { current() }
 
-        fun fallback(): ByteArray? = synchronized(this@UsbTravelAccess) { if (current()) entry?.copyBytes() else null }
+        fun fallback(forStandalone: Boolean = false): ByteArray? =
+            synchronized(this@UsbTravelAccess) {
+                if (!current() || (forStandalone && !standalone)) return null
+                entry?.copyBytes()
+            }
 
         fun rememberIdentity(candidate: ByteArray): Boolean =
             synchronized(this@UsbTravelAccess) {
-                current() && (!monitorsRemoval || remember(candidate))
+                if (!current()) return false
+                standalone = false
+                !monitorsRemoval || remember(candidate)
             }
 
         override fun accept(
@@ -91,6 +102,7 @@ internal class UsbTravelAccess(
                 issuer = read.issuingCountry ?: issuer
                 type = read.documentType ?: type
                 number = read.documentNumber ?: number
+                standalone = !read.boundToCard && (standalone || read.binding() != null)
                 true
             }
 

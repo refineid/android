@@ -9,7 +9,7 @@ import fi.refineid.android.core.TravelResult
 import kotlinx.coroutines.CompletableDeferred
 import java.util.concurrent.atomic.AtomicBoolean
 
-/** One requesting session and one holder decision. Only the live dispatcher can release the read. */
+/** One travel operation on an authenticated session. Only the live dispatcher can release the read. */
 internal class TravelApproval(
     val requestId: String,
     val requester: String,
@@ -28,17 +28,13 @@ internal class TravelApproval(
     var requiresRegistration = identity != null
         private set
 
-    fun bindToRegistration() {
-        requiresRegistration = true
-    }
-
     @Volatile
-    var fromPassport = false
+    var fromOpenDocument = false
         private set
 
-    fun bindToPassport() {
-        bindToRegistration()
-        fromPassport = true
+    fun bindToRegistration(openDocument: Boolean = false) {
+        requiresRegistration = true
+        if (openDocument) fromOpenDocument = true
     }
 
     private val authorize = approve
@@ -79,9 +75,22 @@ internal class TravelApproval(
         registration: Long,
         passport: TravelResult,
         onSelected: () -> Unit,
+    ): Boolean = identity == null && shareDocument(RappCardRoute.Nfc(registration), passport, onSelected)
+
+    /** Card details never supply a standalone request. */
+    suspend fun shareCard(
+        route: RappCardRoute,
+        card: TravelResult,
+        onSelected: () -> Unit,
+    ): Boolean = identity != null && shareDocument(route, card, onSelected)
+
+    private suspend fun shareDocument(
+        route: RappCardRoute,
+        document: TravelResult,
+        onSelected: () -> Unit,
     ): Boolean {
-        val total = passport.verifiedCount ?: return false
-        val result = access.selectPassport(this, registration, passport) ?: return false
+        val total = document.verifiedCount ?: return false
+        val result = access.selectDocument(this, route, document) ?: return false
         var handedOff = false
         try {
             onSelected()

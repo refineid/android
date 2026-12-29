@@ -159,6 +159,7 @@ class TravelViewTest {
             assertFalse(view.usb)
             assertTrue(view.sameRegistration(tap))
             assertFalse(view.sameRegistration(replaced))
+            assertEquals(selected == null, view.sameRegistration(tap.copy(travelRevision = tap.travelRevision + 1)))
         }
         assertTrue(travelView(card, null, wired, tap).sameRegistration(replaced))
     }

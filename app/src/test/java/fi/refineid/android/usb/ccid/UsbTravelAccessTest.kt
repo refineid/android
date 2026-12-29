@@ -40,6 +40,7 @@ class UsbTravelAccessTest {
         assertTrue(first.live())
         val queued = slot.checkout()
         slot.monitoringLost()
+        assertFalse(slot.standaloneAvailable)
         assertFalse(slot.monitorsRemoval)
         assertFalse(slot.available)
         assertFalse(first.live())
@@ -59,7 +60,8 @@ class UsbTravelAccessTest {
         document().use { assertTrue(first.accept(candidate, it)) }
         candidate.fill(0)
         assertTrue(slot.available)
-        val local = checkNotNull(slot.checkout().fallback())
+        assertTrue(slot.standaloneAvailable)
+        val local = checkNotNull(slot.checkout().fallback(forStandalone = true))
         assertArrayEquals(can, local)
         local.fill(0)
         val anotherPeer = slot.checkout()
@@ -70,6 +72,8 @@ class UsbTravelAccessTest {
     @Test
     fun aContactlessIdentityOpenSuppliesTheFirstApprovedTravelRead() {
         assertTrue(slot.checkout().rememberIdentity(can))
+        assertFalse(slot.standaloneAvailable)
+        assertNull(slot.checkout().fallback(forStandalone = true))
         assertArrayEquals(can, slot.checkout().fallback())
         document().use { assertTrue(slot.checkout().accept(can, it)) }
         slot.checkout().reject()

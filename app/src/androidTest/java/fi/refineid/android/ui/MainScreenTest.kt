@@ -150,6 +150,46 @@ internal class MainScreenTest {
     }
 
     @Test
+    fun leavingNfcActivationLetsTheNextCardChooseItsOwnAccess() {
+        CanSessionStore.drop()
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val waiting = NfcReaderSnapshot(status = NfcReaderStatus.WAITING_FOR_CARD)
+        val unactivated =
+            NfcReaderSnapshot(status = NfcReaderStatus.ACTIVATION_REQUIRED, cardKind = NfcCardKind.PERSONAL)
+        val tap = mutableStateOf(unactivated)
+        val management = HeldCardManagementService()
+        composeRule.setContent {
+            RefineIdTheme {
+                MainScreen(
+                    snapshot = UsbReaderSnapshot(),
+                    nfcSnapshot = tap.value,
+                    onRequestPermission = {},
+                    nfcCardManagementService = management,
+                    onDismissNfcActivation = {
+                        assertEquals(unactivated, it)
+                        tap.value = waiting
+                    },
+                )
+            }
+        }
+        composeRule.runOnIdle { management.answer(ORGANIZATION_CARD_AWAITING_ACTIVATION) }
+        composeRule.onNodeWithTag(UiAutomationIds.ACTIVATION_CODE_FIELD).assertIsDisplayed()
+        composeRule.onNodeWithTag(UiAutomationIds.BACK_ACTION).performClick()
+        composeRule.onNodeWithTag(UiAutomationIds.ACTIVATION_CODE_FIELD).assertDoesNotExist()
+        composeRule.onNodeWithText(context.getString(R.string.read_document)).performScrollTo().assertIsDisplayed()
+
+        val personal = waiting.copy(status = NfcReaderStatus.CARD_RECOGNIZED, cardKind = NfcCardKind.PERSONAL)
+        composeRule.runOnIdle { tap.value = personal }
+        composeRule.onNodeWithText(context.getString(R.string.read_identity_card)).assertIsDisplayed()
+        composeRule.runOnIdle { tap.value = waiting }
+        composeRule.onNodeWithText(context.getString(R.string.read_document)).assertIsDisplayed()
+        composeRule.runOnIdle { tap.value = personal.copy(cardKind = NfcCardKind.ORGANIZATION, pin1AttemptsLeft = 3) }
+        composeRule.onNodeWithText(context.getString(R.string.read_organisation_card)).performClick()
+        composeRule.onNodeWithTag(UiAutomationIds.NFC_CAN_FIELD).assertDoesNotExist()
+        composeRule.onNodeWithTag(UiAutomationIds.NFC_ORGANIZATION_PIN1_FIELD).assertIsDisplayed()
+    }
+
+    @Test
     fun activationRemainsReachableBesideAnotherRememberedIdentity() {
         val management = HeldCardManagementService()
         composeRule.setContent {

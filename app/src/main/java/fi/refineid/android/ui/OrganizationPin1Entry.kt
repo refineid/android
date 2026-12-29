@@ -71,7 +71,7 @@ internal fun OrganizationPin1Entry(
                     pin.clearText()
                     onSubmit(submitted)
                 },
-            ) { Text(stringResource(R.string.read_identity_card)) }
+            ) { Text(stringResource(R.string.read_organisation_card)) }
         }
     }
 }
