@@ -16,6 +16,7 @@ class NativeTravelTest {
         const val FIELD_COUNT = 12
         const val OUTSIDE_MASK = 4096
         const val TOTAL = 1000
+        const val PASSPORT_TAG: Byte = 9
         const val HALF = 500
         const val SAME_PERCENT = 501
         const val ALMOST_DONE = 999
@@ -88,18 +89,21 @@ class NativeTravelTest {
         surname: String = "TEST FAMILY",
         format: String = "TD3",
         images: Boolean = true,
+        issuer: String = "FIN",
+        portrait: Boolean = images,
+        signature: Boolean = images,
     ): ByteArray {
         val fields =
             listOf(
-                if (images) "portrait" else "",
-                if (images) "signature" else "",
+                if (portrait) "portrait" else "",
+                if (signature) "signature" else "",
                 surname,
                 "FIRST SECOND",
                 "1983-05-04",
                 "X",
                 "",
                 "FIN",
-                "FIN",
+                issuer,
                 format,
                 "TEST123",
                 "2030-12-01",
@@ -124,8 +128,87 @@ class NativeTravelTest {
     }
 
     @Test
+    fun localCardImagesAreIndependentAndCannotSupplyAnOpenPassport() {
+        val details = TravelFields(TravelFields.DETAILS)
+        for (portrait in listOf(false, true)) {
+            for (signature in listOf(false, true)) {
+                val bytes = document(format = "TD1", portrait = portrait, signature = signature)
+                val card = checkNotNull(TravelResult.decodeLocalCard(bytes))
+                card.use {
+                    assertEquals("TEST FAMILY FIRST SECOND", it.displayName)
+                    assertEquals(portrait, it.portrait != null)
+                    assertEquals(signature, it.signature != null)
+                    assertNull(it.verifiedCount)
+                    assertNull(it.selectPassport(details))
+                }
+                assertTrue(bytes.all { it == 0.toByte() })
+                assertTrue(card.portrait?.all { it == 0.toByte() } != false)
+                assertTrue(card.signature?.all { it == 0.toByte() } != false)
+            }
+        }
+        assertNull(TravelResult.decode(document(format = "TD1"), details))
+        assertNull(TravelResult.decodeLocalCard(document()))
+        assertNull(TravelResult.decodeLocalCard(document(format = "TD1", issuer = "EST")))
+        checkNotNull(TravelResult.decodeLocalCard(document(format = "TD1", issuer = "EST", images = false))).close()
+    }
+
+    @Test
+    fun extendedForegroundImagesRequireAnExplicitFinnishPassportAndValidInventory() {
+        fun reply(
+            data: ByteArray,
+            count: Int = TOTAL,
+            absent: Byte = 0,
+        ) = byteArrayOf(PASSPORT_TAG) +
+            ByteBuffer
+                .allocate(Int.SIZE_BYTES + 1)
+                .putInt(count)
+                .put(absent)
+                .array() + data
+
+        fun decode(bytes: ByteArray) =
+            NativeContactlessOpenReply.decode(bytes, allowPassport = true, allowPassportImages = true)
+
+        assertTrue(NativeContactlessOpenReply.decode(reply(document())) is NativeContactlessOpenResult.Failure)
+        val basic = NativeContactlessOpenReply.decode(reply(document()), allowPassport = true)
+        assertTrue(basic is NativeContactlessOpenResult.Failure)
+        assertTrue(decode(reply(document(format = "TD1"))) is NativeContactlessOpenResult.Failure)
+        assertTrue(decode(reply(document(issuer = "EST"))) is NativeContactlessOpenResult.Failure)
+        assertTrue(decode(reply(document(), absent = 1)) is NativeContactlessOpenResult.Failure)
+        assertTrue(decode(reply(document(), count = -1)) is NativeContactlessOpenResult.Failure)
+        val bytes = reply(document())
+        val both = (decode(bytes) as NativeContactlessOpenResult.Passport).document
+        assertTrue(bytes.all { it == 0.toByte() })
+        assertEquals(TOTAL, both.verifiedCount)
+        assertTrue(!both.signatureAbsent)
+        both.close()
+        assertNull(both.verifiedCount)
+        assertTrue(checkNotNull(both.portrait).all { it == 0.toByte() })
+        assertTrue(checkNotNull(both.signature).all { it == 0.toByte() })
+
+        val noMark = decode(reply(document(signature = false), absent = 1))
+        (noMark as NativeContactlessOpenResult.Passport).document.use {
+            assertEquals(TOTAL, it.verifiedCount)
+            assertTrue(it.signatureAbsent)
+            assertNull(it.signature)
+        }
+        val partial = decode(reply(document(portrait = false), count = 0))
+        (partial as NativeContactlessOpenResult.Passport).document.use {
+            assertNull(it.verifiedCount)
+            assertNull(it.portrait)
+            assertArrayEquals("signature".encodeToByteArray(), it.signature)
+        }
+        assertNull(TravelResult.decode(document(portrait = false), TravelFields(TravelFields.ALL)))
+    }
+
+    @Test
     fun passportRequiresExplicitReadAndCannotBecomeAnAuthenticationSession() {
-        val tag = byteArrayOf(9)
+        val tag =
+            byteArrayOf(PASSPORT_TAG) +
+                ByteBuffer
+                    .allocate(Int.SIZE_BYTES + 1)
+                    .putInt(TOTAL)
+                    .put(0)
+                    .array()
         val passive = NativeContactlessOpenReply.decode(tag + document(images = false))
         assertTrue(passive is NativeContactlessOpenResult.Failure)
         val wrongFormat = tag + document(format = "TD1", images = false)
@@ -137,6 +220,12 @@ class NativeTravelTest {
         val accepted = NativeContactlessOpenReply.decode(buffer, allowPassport = true)
         (accepted as NativeContactlessOpenResult.Passport).document.use {
             assertEquals("TEST FAMILY FIRST SECOND", it.displayName)
+            assertEquals(TOTAL, it.verifiedCount)
+            val text = checkNotNull(it.selectPassport(TravelFields(TravelFields.SURNAME)))
+            assertEquals("TEST FAMILY", text.surname)
+            assertNull(text.documentNumber)
+            assertNull(it.selectPassport(TravelFields(TravelFields.PORTRAIT)))
+            text.close()
         }
         assertTrue(buffer.all { it == 0.toByte() })
     }

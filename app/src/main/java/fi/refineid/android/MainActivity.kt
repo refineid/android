@@ -44,6 +44,7 @@ class MainActivity : ComponentActivity() {
         fi.refineid.android.ui
             .TravelController(readerController, nfcReaderController)
     }
+    private val clearTravelOnLock: () -> Unit = { travel.dismiss() }
     private val readerStateListener: (UsbReaderSnapshot) -> Unit = { snapshot ->
         readerSnapshot = snapshot
         travel.readerChanged()
@@ -142,6 +143,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onStart() {
         super.onStart()
+        (application as RefineIdApplication).travelLockListeners.add(clearTravelOnLock)
         nfcReaderController.attach(this)
         readerController.refresh(ReaderRefreshCause.APP_FOREGROUND)
         (application as RefineIdApplication).remoteCardModel.refresh()
@@ -153,6 +155,7 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onStop() {
+        (application as RefineIdApplication).travelLockListeners.remove(clearTravelOnLock)
         nfcReaderController.detach(this)
         super.onStop()
     }

@@ -186,6 +186,7 @@ internal class MainScreenTest {
     @Test
     fun cardRequiringCanAutomaticallyShowsCanDialog() {
         CanSessionStore.drop()
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
         show(
             snapshot =
                 UsbReaderSnapshot(
@@ -200,6 +201,7 @@ internal class MainScreenTest {
         composeRule
             .onNodeWithTag(UiAutomationIds.READER_CAN_FIELD)
             .assertIsDisplayed()
+        composeRule.onNodeWithText(context.getString(R.string.travel_meter, 0)).assertDoesNotExist()
         composeRule
             .onNodeWithTag(UiAutomationIds.READER_CONNECT_ACTION)
             .assertIsDisplayed()
@@ -485,19 +487,27 @@ internal class MainScreenTest {
     }
 
     @Test
-    fun readCardWithoutRememberedCanShowsCanDialog() {
+    fun readCardShowsProgressOnlyAfterSubmittingTheCan() {
         CanSessionStore.drop()
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val waiting = mutableStateOf(false)
         composeRule.setContent {
             RefineIdTheme {
+                val status = if (waiting.value) NfcReaderStatus.WAITING_FOR_CARD else NfcReaderStatus.CARD_RECOGNIZED
                 MainScreen(
                     snapshot = UsbReaderSnapshot(),
                     onRequestPermission = {},
                     hasNfc = true,
                     nfcSnapshot =
                         NfcReaderSnapshot(
-                            status = NfcReaderStatus.CARD_RECOGNIZED,
+                            status = status,
                             cardKind = NfcCardKind.PERSONAL,
+                            awaitingCard = waiting.value,
                         ),
+                    onNfcConnect = { can, _ ->
+                        checkNotNull(can).close()
+                        waiting.value = true
+                    },
                 )
             }
         }
@@ -507,9 +517,16 @@ internal class MainScreenTest {
             .performScrollTo()
             .performClick()
 
-        composeRule
-            .onNodeWithTag(UiAutomationIds.NFC_CAN_FIELD)
-            .assertIsDisplayed()
+        val field = composeRule.onNodeWithTag(UiAutomationIds.NFC_CAN_FIELD)
+        val zero = composeRule.onNodeWithText(context.getString(R.string.travel_meter, 0))
+        field.assertIsDisplayed()
+        zero.assertDoesNotExist()
+        repeat(CanSubmission.CAN_DIGITS) { field.performTextInput(('0'..'9').random().toString()) }
+        zero.assertDoesNotExist()
+        composeRule.onNodeWithTag(UiAutomationIds.NFC_CONNECT_ACTION).performClick()
+        field.assertDoesNotExist()
+        composeRule.onNodeWithTag(UiAutomationIds.NFC_CARD_TAP_DIALOG).assertIsDisplayed()
+        zero.assertIsDisplayed()
     }
 
     @Test

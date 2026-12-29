@@ -15,9 +15,11 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
@@ -99,18 +101,28 @@ internal fun NfcScreenCounter(showInitial: Boolean) {
 /** Show one counter in the current prompt, above any screen that remains composed behind it. */
 @Suppress("FunctionName", "ktlint:standard:function-naming")
 @Composable
-internal fun NfcPromptProgress(waitingForTap: Boolean = false) {
+internal fun NfcPromptProgress(
+    waitingForTap: Boolean = false,
+    enteringCan: Boolean = false,
+) {
     val prompts = LocalNfcPrompts.current
     val token = remember { Any() }
     DisposableEffect(prompts) {
         prompts?.add(token)
         onDispose { prompts?.remove(token) }
     }
-    if (prompts != null && token in prompts && prompts.lastOrNull() !== token) return
     val frame = LocalNfcFrame.current ?: LocalInitialRead.current
     // A previous operation can still be retiring its final frame when this prompt opens.
-    val inherited = remember { frame?.takeIf { it.complete } }
-    val percent = frame?.takeUnless { it === inherited }?.percent ?: if (waitingForTap) 0 else return
+    val inherited = remember { mutableStateOf(frame?.takeIf { it.complete }) }
+    // Capture only the frame left over when entry opens. The next read can
+    // publish bytes before the prompt observes that entry has finished.
+    if (enteringCan) {
+        val previous = remember { frame }
+        SideEffect { inherited.value = previous }
+        return
+    }
+    if (prompts != null && token in prompts && prompts.lastOrNull() !== token) return
+    val percent = frame?.takeUnless { it === inherited.value }?.percent ?: if (waitingForTap) 0 else return
     Column(horizontalAlignment = Alignment.CenterHorizontally) {
         DocumentProgress(percent)
     }

@@ -14,15 +14,57 @@ A passport provides no sign-in, PIN management or signing actions.
 
 Tap the name to open the travel page. A passport already read needs no
 further tap to display its text. For an eligible registered card, prefer the matching USB
-insertion and otherwise ask for the card on the phone. The page follows
-the macOS travel view. The first read checks DG1 against EF.SOD without
-probing DG2 or DG7. The page shows two load actions above surname, given names, date of birth, sex, personal
-number if available, nationality, issuing country, document type,
-document number and expiry. Combine identical nationality and issuer
-codes in one row. Load photo requests only DG2, and Load signature
-requests only DG7 if present. Each read checks the issuing country,
+insertion and otherwise ask for the card on the phone.
+
+Two local actions can load images automatically when Android reports
+extended APDU support on the built-in NFC reader for that tap.
+
+- Reading a passport after a missing eID application requires a verified
+  Finnish-issued TD3 passport.
+- Opening a registered personal card's travel details requires a live
+  authentication certificate matching the selected card's SHA-256 leaf
+  fingerprint and a verified Finnish-issued TD1 identity card. Login
+  and registration never request travel images.
+
+Each action uses one CAN PACE channel. Core checks DG1 against EF.SOD
+and verifies the document type and issuer before reading the listed DG2
+and DG7 files with protected reads of up to 4096 bytes. Each file must
+match its original EF.SOD hash and pass image validation. The app decodes
+images on the NFC worker and checks the read is still current before
+display. The channel ends with the read. USB, short-only readers and
+other issuers keep the basic text-only first read. A paired read always
+uses the requested fields.
+
+One progress meter covers the read. The app retains the final byte count
+for an NFC passport only when the last accepted count reached the total
+and matches the sum of the verified files. A failed image decode invalidates
+that count. The original EF.SOD inventory distinguishes an absent DG7
+from an unread or invalid signature.
+
+Center the photo above the signature and the name. In the local preview,
+fade near-white paper connected to the top or side edges. Preserve
+enclosed highlights and the original bytes for copy, save and delivery.
+Each missing or unreadable image keeps its own load action.
+Draw the signature in the theme's text color
+on transparent paper over a short baseline. Only the local heading puts all
+given names before the surname and title-cases the words. Keep the
+verified MRZ spelling without guessing missing accents. Below the name,
+show date of birth, personal number if available, nationality, issuing
+country, document number and expiry. Sex and document type remain
+available in the verified data and appear in a paired request's field
+list only when requested. Combine identical nationality and issuer
+codes in one row. The Finnish view omits this row when both codes are FIN.
+Label the number by document kind. In Finnish, use `Korttinumero` for TD1
+and `Passi` for TD3. Keep the generic label when the kind is unknown.
+
+Load photo requests only DG2, and Load signature
+requests only DG7 if present. Each manual read checks the issuing country,
 document type and full number from a fresh verified DG1 before displaying
-an image under the existing name. A loaded image offers copy and save.
+an image under the existing name. Copy and save use the original bytes.
+An explicit save to Downloads uses the uppercase surname and given
+names from DG1 followed by ` - Portrait` or ` - Signature` and the
+original image extension. Successful saves leave the page unchanged.
+The clipboard URI remains opaque.
 For built-in NFC, the CAN stays in volatile memory with the open
 passport. Clearing the result, changing registration, switching to a
 USB card or leaving the app wipes that copy.
@@ -91,14 +133,27 @@ request and any image permission intact.
 
 ## Consent and delivery
 
-A paired requester uses RAPP v26.12.29 section 9.4. The phone names the paired
-device and lists each selected field before asking for approval.
+A paired requester uses RAPP v26.12.29 section 9.4. For a new scan the phone
+names the paired device and lists each selected field before asking for approval.
 When the holder must enter a CAN, the last digit in the empty, request-specific
 field approves the displayed request and starts the read. Back, an edge
 swipe or a tap outside the dialog cancels entry. If the phone already has
 access, require one sharing action unless the image is covered below.
-A local page or cached passport never
-supplies a remote result. The phone transmits the approved fields only.
+Local and paired travel views hide progress during CAN entry and while
+waiting for approval. The meter starts at 0% when the read starts,
+including the wait for an NFC tap.
+
+Opening a passport with a CAN authorizes standalone requests from paired
+devices while the unlocked app holds that passport in the foreground.
+Lifting it after reading is fine. Use the existing verified file set in
+RAM, leave the current page in place and send only the requested fields.
+Use the original final byte count once. Each delivery owns a new copy of
+the requested encoded images. A disconnect ends that delivery. A new
+connection must qualify independently. Forgetting the passport, changing
+registration, switching to a USB card, locking or leaving the app ends
+the permission and clears the local copy. A fingerprint-bound request
+can never use this path. A failed image check prevents reuse.
+
 At admission, require the live report and the matching reader capability
 before waiting for the reader or an unlock. A later report cannot make an
 ineligible request valid. Drain the initial USB insertion
@@ -142,10 +197,10 @@ failure, withdrawal or disconnect revokes outstanding use and discards
 unfinished results. Screen-off and unlock events retire the permission
 even if the activity stays visible between session checks. Each USB
 request keeps the original insertion through delivery, including reads
-with their own approval. Built-in NFC and polling readers require a separate
-decision for each request.
+with their own approval. A new built-in NFC scan or polling reader read
+requires a separate decision for each request.
 
-For a standalone scan over built-in NFC, a request can borrow the
+For a standalone scan that needs a fresh NFC read, a request can borrow the
 open local passport's CAN after approval. No copy survives the approved
 operation outside the local passport. Otherwise, a CAN entered for the
 request can serve repeated details and image requests on the same
@@ -160,19 +215,21 @@ DG1 before releasing anything. NFC registration remains separate.
 | --- | --- | --- |
 | Wrong document offered for disclosure | Treat scanner availability as evidence for a login identity | Require the selected profile, reader and fingerprint for bound reads. Keep standalone scans separate and omit a login name. |
 | Stale approval after a brief withdrawal | The selected capability returns before a worker or cached image is used | Track each capability independently. Retire queued work and erase both images on loss of the required capability. Abort a blocked delivery. |
-| Wrong image under a selected name | Reuse the name after another insertion | Compare the SHA-256 authentication leaf fingerprint on the same PACE channel before selecting the travel application. Fail on any read error or mismatch. |
-| Reuse across documents | An unrelated request receives a replacement document | Bind USB access to the live insertion and compare verified DG1 identifiers when selected. Bind standalone NFC reuse to the open passport or foreground session and require all three identifiers. Reject stale checkouts without fallback. |
+| Wrong image under a selected name | Reuse the name after another insertion | Compare the SHA-256 authentication leaf fingerprint on the same PACE channel before selecting the travel application. Fail on a certificate read error or mismatch. Require the verified Finnish document type and issuer before automatic image reads. |
+| Reuse across documents | An unrelated request receives a replacement document | Bind USB access to the live insertion. Use the same open NFC passport and registration for each projected response. A fresh NFC read reusing a CAN requires all three identifiers. Reject stale checkouts without fallback. |
 | Entry approves the wrong request | A partial entry survives replacement or dismissal | Start with a new empty field per request, clear on disposal and accept completion once for the current foreground request only. |
 | Reuse of consent | A different requester receives a previous image | Allow reuse only for the identical covered selection on the approved connection, document and monitored insertion. Erase both images when that permission ends. Wipe each request's copy after delivery or interruption. |
 | Disclosure beyond consent | Read during setup, send extra fields, or reuse an old approval | Explicit invocation only. Pass the approved selection through JNI and release only the requested fields. Recheck the session, insertion, user decision and lock before sending progress and each result frame. |
 | Incomplete read looks successful | Estimate progress or publish before checking the chip files | Count retained bytes of EF.SOD, DG1 and the selected image files. Require MRZ checks and matching EF.SOD hashes before any result. Reuse only the final count from the verified read. This checks consistency only. |
-| Disclosure outlives the task | Publish after dismissal, card replacement or loss of activity | Withdraw the request, reject late results and clear the view on pause. A finished NFC result can survive the end of the tap. A USB result ends with its insertion. |
+| Disclosure outlives the task | Publish after dismissal, card replacement or loss of activity | Revoke the active delivery, reject late results and clear the view on pause. A finished NFC result can survive the end of the tap. A USB result ends with its insertion. |
 | Withdrawal overtakes a queued result | Queue the full document while the link is stalled | Wait for each stream flush or final BLE indication acknowledgement. Check authorization at each write or fragment. Abort the connection if a sealed sequence number cannot be delivered. |
 | A travel tap registers a login identity | Automatic recognition claims the tag during approval or after a read | Reserve the reader during approval and CAN entry. A resting document cannot start login until the next deliberate login or signing action. |
 | Image leaves the app silently | Copy or save without selection | Copy grants a read-only URI to one in-memory image for at most a minute. Mark clipboard content sensitive. Save writes only the selected original to Downloads. A recipient can retain intentional exports. |
 
 [Android image decoding](https://developer.android.com/reference/android/graphics/ImageDecoder)
 is bounded before raster allocation. JPEG 2000 support varies by device.
-An unavailable decoder, malformed image or size violation rejects the
-entire result before display, copy, save or transfer. A remote read
-sends the original encoded images only after validation on the phone.
+An unavailable decoder, malformed image or size violation rejects a
+manual or remote read before display, copy, save or transfer. An
+automatic read omits only the affected image and keeps the verified
+text and any independently verified image. A remote read sends the
+original encoded images only after validation on the phone.

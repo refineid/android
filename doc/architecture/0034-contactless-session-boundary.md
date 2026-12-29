@@ -41,6 +41,12 @@ own preflight and reads the required evidence.
 
 ### Initial NFC read and progress
 
+Local and paired prompts hide the bar and percentage during CAN entry,
+including after a rejected CAN. If the prompt has a submit button,
+filling the field alone leaves the meter hidden. Show 0% when the
+prompt starts waiting for a tap or the USB reader starts checking the
+card.
+
 The identity row starts at 0% on an actual tap. PACE has no file size.
 The meter uses the bytes the reader has kept, never the number of
 seconds elapsed or the size of encrypted traffic. A validated result
@@ -49,14 +55,19 @@ completes the meter. Cancellation, replacement and failure clear it.
 | Read | Counted bytes | Other work |
 |---|---|---|
 | Personal card with an EF.4331 leaf | One authentication certificate, including its DER header and excluding padding | Activation, issuer discovery and signing eligibility can still run after the transfer. The counter stays below 100% until the open succeeds. |
-| Basic passport | Encoded DG1 and EF.SOD, including each header once | Check the inventory, hashes and MRZ before display. The first read requests neither DG2 nor DG7. |
+| Basic passport | Encoded DG1 and EF.SOD, including each header once | Check the inventory, hashes and MRZ before display. |
+| Finnish TD3 passport or local Finnish TD1 card details on extended-capable built-in NFC | DG1, EF.SOD and the available DG2 and DG7 files, including each header once | After DG1 verification, probe the optional file lengths to set one total. Only independently checked images appear. |
 | Discovered certificate with an indirect PKCS#15 path | No fixed total is reported by that reader | Show the start and completion without making up intermediate values. |
 
 Core probes the mandatory DG1 and EF.SOD headers before reading the rest
 of EF.SOD. The next DG1 command resumes by short file identifier at the
 first unread byte. This uses the same number of reads as probing DG1
 after EF.SOD. ISO/IEC 7816-4 section 11.2.3 defines this addressing.
-Images keep separate totals and are read only when requested.
+The [foreground travel read](0052-travel-document-reads.md) uses one
+meter for the whole tap. A registered card requires a separate action to
+open local travel details and a live authentication certificate match.
+Login and registration skip travel files. Each later manual image read
+has its own total.
 
 ### Comparison with iPhone setup
 

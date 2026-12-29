@@ -8,9 +8,12 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import fi.refineid.android.R
 import fi.refineid.android.core.AuthenticationCardIdentity
 import fi.refineid.android.core.AuthenticationCardService
 import fi.refineid.android.core.AuthenticationPinCache
@@ -103,6 +106,24 @@ internal class AuthenticationPreparationDialogTest {
             composeRule.onNodeWithTag(UiAutomationIds.READER_CANCEL_ACTION).performClick()
             composeRule.onNodeWithTag(UiAutomationIds.BROWSER_ACTION).assertDoesNotExist()
             composeRule.onNodeWithTag(UiAutomationIds.IDENTITY_ROW).performScrollTo().assertIsDisplayed()
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun signInHidesProgressWhileAskingForCan() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val scope = CoroutineScope(Dispatchers.Main + SupervisorJob())
+        val preparation = AuthenticationPreparation(scope, Backend(), AuthenticationPinCache())
+        try {
+            composeRule.setContent {
+                val state by preparation.state.collectAsState()
+                RefineIdTheme { AuthenticationPreparationDialog(preparation, state, NfcReaderStatus.WAITING_FOR_CARD) }
+            }
+            composeRule.runOnIdle { preparation.start(AuthenticationPurpose.SIGN_IN) {} }
+            composeRule.onNodeWithTag("AuthenticationPreparationCan").assertIsDisplayed()
+            composeRule.onNodeWithText(context.getString(R.string.travel_meter, 0)).assertDoesNotExist()
         } finally {
             scope.cancel()
         }

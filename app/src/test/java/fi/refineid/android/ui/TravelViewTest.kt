@@ -51,6 +51,18 @@ class TravelViewTest {
         )
 
     @Test
+    fun detailNameKeepsEveryNameAndItsSeparatorsWithoutGuessingMissingText() {
+        assertEquals("Two Names Example", travelDetailName("TWO NAMES", "EXAMPLE"))
+        assertEquals("Example", travelDetailName(null, "EXAMPLE"))
+        assertEquals("Example", travelDetailName("EXAMPLE", null))
+        assertEquals("", travelDetailName(null, null))
+        assertEquals(
+            "\u00C4nne-\u00D6ne E\u0301cho D\u2019\u00C9xample",
+            travelDetailName("\u00C4NNE-\u00D6NE E\u0301CHO", "D\u2019\u00C9XAMPLE"),
+        )
+    }
+
+    @Test
     fun matchingReaderTakesPriorityWithoutStartingTheRead() {
         val view = travelView(card, null, wired, tap)
         assertTrue(view.canRead)
@@ -58,6 +70,16 @@ class TravelViewTest {
         assertEquals(card.title, view.title)
         assertFalse(view.started)
         assertNull(view.details)
+    }
+
+    @Test
+    fun onlyTheLocalNfcDetailsPageCanAskForAutomaticCardImages() {
+        val empty = UsbReaderSnapshot()
+        val view = travelView(card, null, empty, tap)
+        assertTrue(view.opensLocalCard(null))
+        for (picture in DocumentPicture.entries) assertFalse(view.opensLocalCard(picture))
+        assertFalse(travelView(null, null, empty, tap).opensLocalCard(null))
+        assertFalse(travelView(card, null, wired, tap).opensLocalCard(null))
     }
 
     @Test
@@ -78,6 +100,7 @@ class TravelViewTest {
                     complete = { error("unexpected delivery") },
                 )
             val view = travelView(null, request, held, tap)
+            assertFalse(travelView(null, request, UsbReaderSnapshot(), tap).opensLocalCard(null))
             assertTrue(view.canRead)
             assertTrue(view.usb)
             assertFalse(view.needsEntry)

@@ -121,6 +121,9 @@ class RefineIdApplication : Application() {
             .of(this)
     }
 
+    /** Main-thread activities holding an open document, including during a brief screen lock. */
+    internal val travelLockListeners = mutableSetOf<() -> Unit>()
+
     private val travelLockReceiver =
         object : BroadcastReceiver() {
             override fun onReceive(
@@ -129,6 +132,7 @@ class RefineIdApplication : Application() {
             ) {
                 if (intent.action == Intent.ACTION_SCREEN_OFF || intent.action == Intent.ACTION_USER_PRESENT) {
                     rappAuthorizationInbox.travelCan.background()
+                    travelLockListeners.toList().forEach { it() }
                 }
             }
         }

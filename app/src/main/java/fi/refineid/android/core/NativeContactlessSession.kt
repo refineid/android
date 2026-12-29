@@ -42,7 +42,9 @@ internal object NativeContactlessSession {
         exchange: NativeBlockExchange?,
         owner: ContactlessSessionOwner = ContactlessSessionOwner.NFC,
         passport: TravelObserver? = null,
+        extendedPassport: Boolean = false,
     ): NativeContactlessOpenResult {
+        val extended = extendedPassport && owner == ContactlessSessionOwner.NFC && exchange != null && passport != null
         val startedAt = AppTrace.nativeContactlessOpenStarted()
         val result =
             if (!NativeCore.isLoaded) {
@@ -56,8 +58,10 @@ internal object NativeContactlessSession {
                             can = canCopy,
                             callback = exchange,
                             observer = passport,
+                            extendedPassport = extended,
                         ),
                         allowPassport = passport != null,
+                        allowPassportImages = extended,
                     )
                 } catch (_: LinkageError) {
                     NativeContactlessOpenResult.Failure(NativeCertificateReadFailure.BRIDGE_ERROR)
@@ -297,6 +301,7 @@ internal object NativeContactlessSession {
         can: ByteArray,
         callback: Any?,
         observer: Any?,
+        extendedPassport: Boolean,
     ): ByteArray
 
     @JvmStatic

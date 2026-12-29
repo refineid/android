@@ -3,6 +3,9 @@
 
 package fi.refineid.android.core
 
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
+
 /**
  * In-memory retention of the Card Access Number (CAN) for the lifetime of
  * the running application process. The CAN, six digits printed on the front
@@ -16,7 +19,16 @@ package fi.refineid.android.core
  */
 internal object CanSessionStore {
     private val lock = Any()
+    private val mutableAvailability = MutableStateFlow(false)
+
+    /** A prompt can still be waiting for the same tap when access changes. */
+    val availability = mutableAvailability.asStateFlow()
+
     private var rememberedCan: ByteArray? = null
+        set(value) {
+            field = value
+            mutableAvailability.value = value != null
+        }
 
     val hasCan: Boolean
         get() = synchronized(lock) { rememberedCan != null }

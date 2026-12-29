@@ -32,6 +32,15 @@ internal class TravelApproval(
         requiresRegistration = true
     }
 
+    @Volatile
+    var fromPassport = false
+        private set
+
+    fun bindToPassport() {
+        bindToRegistration()
+        fromPassport = true
+    }
+
     private val authorize = approve
     private val report = progress
     private val revoked = AtomicBoolean()
@@ -62,6 +71,30 @@ internal class TravelApproval(
     ): Boolean {
         if (!report(accepted, total)) return false
         if (accepted == total && total > 0) completeCount = total
+        return true
+    }
+
+    /** The open passport authorizes standalone reads on this authenticated connection. */
+    suspend fun sharePassport(
+        registration: Long,
+        passport: TravelResult,
+        onSelected: () -> Unit,
+    ): Boolean {
+        val total = passport.verifiedCount ?: return false
+        val result = access.selectPassport(this, registration, passport) ?: return false
+        var handedOff = false
+        try {
+            onSelected()
+            if (!authorized()) return true
+            shown()
+            if (!approve() || !authorized() || !progress(total, total) || !authorized()) return true
+            handedOff = finish(result)
+        } finally {
+            if (!handedOff) {
+                result.close()
+                revoke()
+            }
+        }
         return true
     }
 
