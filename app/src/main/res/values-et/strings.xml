@@ -180,5 +180,6 @@
     <string name="travel_share_session">Loe ja jaga</string>
     <string name="travel_images_on_demand">%1$s võib soovi korral laadida ka foto ja allkirja, kuni ühendus püsib ja dokument on lugejas.</string>
     <string name="travel_save">Salvesta allalaadimistesse</string>
+    <string name="travel_saved">Salvestatud allalaadimistesse.</string>
     <string name="travel_unavailable">Kuvatavaid pilte ei ole</string>
 </resources>

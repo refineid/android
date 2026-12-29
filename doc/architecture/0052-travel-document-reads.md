@@ -63,7 +63,8 @@ document type and full number from a fresh verified DG1 before displaying
 an image under the existing name. Copy and save use the original bytes.
 An explicit save to Downloads uses the uppercase surname and given
 names from DG1 followed by ` - Portrait` or ` - Signature` and the
-original image extension. Successful saves leave the page unchanged.
+original image extension. Show a short system toast once the file is visible in Downloads.
+Keep the page layout unchanged.
 The clipboard URI remains opaque.
 For built-in NFC, the CAN stays in volatile memory with the open
 passport. Clearing the result, changing registration, switching to a

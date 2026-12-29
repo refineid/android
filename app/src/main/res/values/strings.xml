@@ -183,5 +183,6 @@ A code from the issuer can still be tried: the card decides and spends nothing.<
     <string name="travel_share_session">Read and share</string>
     <string name="travel_images_on_demand">%1$s may also load the photo and signature on demand while connected and the document stays in the reader.</string>
     <string name="travel_save">Save to Downloads</string>
+    <string name="travel_saved">Saved to Downloads.</string>
     <string name="travel_unavailable">No displayable images</string>
 </resources>

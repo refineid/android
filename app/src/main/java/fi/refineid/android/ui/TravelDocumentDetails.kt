@@ -3,6 +3,7 @@
 
 package fi.refineid.android.ui
 
+import android.widget.Toast
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
@@ -201,10 +202,12 @@ private fun TravelPicture(
                 val export = image.bytes.copyOf()
                 scope.launch {
                     try {
-                        saveFailed =
+                        val saved =
                             withContext(Dispatchers.IO) {
-                                !runCatching { saveTravelImage(context, image, fileName, export) }.getOrDefault(false)
+                                runCatching { saveTravelImage(context, image, fileName, export) }.getOrDefault(false)
                             }
+                        saveFailed = !saved
+                        if (saved) Toast.makeText(context, R.string.travel_saved, Toast.LENGTH_SHORT).show()
                     } finally {
                         export.fill(0)
                     }

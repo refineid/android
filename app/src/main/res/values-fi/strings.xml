@@ -181,5 +181,6 @@ Myöntäjältä saatua koodia voi silti yrittää: kortti päättää eikä kulu
     <string name="travel_share_session">Lue ja jaa</string>
     <string name="travel_images_on_demand">%1$s saa pyynnöstä myös kuvan ja allekirjoituksen, kun yhteys on auki ja asiakirja lukijassa.</string>
     <string name="travel_save">Tallenna latauksiin</string>
+    <string name="travel_saved">Tallennettu latauksiin.</string>
     <string name="travel_unavailable">Ei näytettäviä kuvia</string>
 </resources>
