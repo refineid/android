@@ -81,7 +81,7 @@ internal enum class SignatureFormat {
  *    - "Allekirjoita asiakirja(t) (PDF)" (only if all selected files are PDFs)
  *    - "Allekirjoita salkku (ASiC-E)"
  */
-@Suppress("FunctionName", "ktlint:standard:function-naming")
+@Suppress("ktlint:standard:function-naming")
 @Composable
 internal fun DocumentSigningCard(
     hasDocument: Boolean,
@@ -258,7 +258,7 @@ internal val Pin2InputTransformation =
         }
     }
 
-@Suppress("FunctionName", "ktlint:standard:function-naming")
+@Suppress("ktlint:standard:function-naming")
 @Composable
 private fun DocumentSigningStatusText(
     status: DocumentSigningStatus,

@@ -3,6 +3,7 @@
 
 package fi.refineid.android.core
 
+import uniffi.refineid_doc_sign_android.CardRsaProfile
 import java.security.PublicKey
 import java.security.Signature
 import java.security.cert.CertificateFactory
@@ -110,30 +111,12 @@ internal object QualifiedSignatureVerifier {
         }
         return when (algorithm) {
             QualifiedSigningAlgorithm.RSA_PKCS1_SHA384 -> {
-                verifyPrehashedRsaPkcs1(publicKey, digest, signature)
+                verifyRsaPrehash(publicKey, CardRsaProfile.PKCS1_SHA384, digest, signature)
             }
 
             QualifiedSigningAlgorithm.ECDSA_P384_SHA384 -> {
                 verifyPrehashedEcdsa(publicKey, digest, signature)
             }
-        }
-    }
-
-    private fun verifyPrehashedRsaPkcs1(
-        publicKey: PublicKey,
-        digest: ByteArray,
-        signature: ByteArray,
-    ): Boolean {
-        val digestInfo = AuthenticationDigest.SHA384.rsaDigestInfoPrefix() + digest
-        return try {
-            Signature
-                .getInstance(JCA_NONE_WITH_RSA)
-                .apply {
-                    initVerify(publicKey)
-                    update(digestInfo)
-                }.verify(signature)
-        } finally {
-            digestInfo.fill(ZERO_BYTE)
         }
     }
 
@@ -156,7 +139,6 @@ internal object QualifiedSignatureVerifier {
     }
 
     private const val X509_CERTIFICATE_TYPE = "X.509"
-    private const val JCA_NONE_WITH_RSA = "NONEwithRSA"
     private const val JCA_NONE_WITH_ECDSA = "NONEwithECDSA"
     private const val JCA_SHA384_WITH_RSA = "SHA384withRSA"
     private const val JCA_SHA384_WITH_ECDSA = "SHA384withECDSA"

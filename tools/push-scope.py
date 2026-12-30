@@ -106,8 +106,9 @@ def classify(paths: list[str] | None) -> tuple[str, list[str], bool, bool, bool]
             needs_py_scripts = True
             continue
 
-        # A Rust-only change to the portrait bridge still needs the real JVM pixel round trip.
+        # Card signature and portrait bindings require the real JVM round trips.
         if path in {
+            "native/refineid-doc-sign-android/src/lib.rs",
             "native/refineid-android-core/src/portrait.rs",
             "native/refineid-android-core/src/travel.rs",
         }:

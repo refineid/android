@@ -67,3 +67,66 @@ pub fn card_p384_der(raw: Vec<u8>) -> Option<Vec<u8>> {
     }
     refineid_doc_sign::cades::ecdsa_signature_to_cms(&raw)
 }
+
+/// A prehashed card signature selects one fixed Core verification profile.
+#[derive(Clone, Copy, uniffi::Enum)]
+pub enum CardRsaProfile {
+    /// PKCS#1 v1.5 with SHA-256.
+    Pkcs1Sha256,
+    /// PKCS#1 v1.5 with SHA-384.
+    Pkcs1Sha384,
+    /// PKCS#1 v1.5 with SHA-512.
+    Pkcs1Sha512,
+    /// PSS with SHA-256.
+    PssSha256,
+    /// PSS with SHA-384.
+    PssSha384,
+    /// PSS with SHA-512.
+    PssSha512,
+}
+
+/// Verify the precomputed digest exactly once, using the public key from
+/// the selected certificate. Core enforces the encoding and signature width.
+#[uniffi::export]
+pub fn verify_card_rsa_prehash(
+    spki: Vec<u8>,
+    profile: CardRsaProfile,
+    digest: Vec<u8>,
+    signature: Vec<u8>,
+) -> bool {
+    use refineid_doc_sign::{
+        container::Signature,
+        digest::{Sha256, Sha384, Sha512},
+        x509,
+    };
+
+    let Some(key) = x509::extract_rsa_public_key(&spki) else {
+        return false;
+    };
+    match profile {
+        CardRsaProfile::Pkcs1Sha256 => digest.as_slice().try_into().is_ok_and(|hash| {
+            key.verify_pkcs1v15_sha256_digest(Sha256::from_bytes(hash), &Signature::new(signature))
+                .is_ok()
+        }),
+        CardRsaProfile::Pkcs1Sha384 => digest.as_slice().try_into().is_ok_and(|hash| {
+            key.verify_pkcs1v15_sha384_digest(Sha384::from_bytes(hash), &Signature::new(signature))
+                .is_ok()
+        }),
+        CardRsaProfile::Pkcs1Sha512 => digest.as_slice().try_into().is_ok_and(|hash| {
+            key.verify_pkcs1v15_sha512_digest(Sha512::from_bytes(hash), &Signature::new(signature))
+                .is_ok()
+        }),
+        CardRsaProfile::PssSha256 => digest.as_slice().try_into().is_ok_and(|hash| {
+            key.verify_pss_sha256_digest(Sha256::from_bytes(hash), &Signature::new(signature))
+                .is_ok()
+        }),
+        CardRsaProfile::PssSha384 => digest.as_slice().try_into().is_ok_and(|hash| {
+            key.verify_pss_sha384_digest(Sha384::from_bytes(hash), &Signature::new(signature))
+                .is_ok()
+        }),
+        CardRsaProfile::PssSha512 => digest.as_slice().try_into().is_ok_and(|hash| {
+            key.verify_pss_sha512_digest(Sha512::from_bytes(hash), &Signature::new(signature))
+                .is_ok()
+        }),
+    }
+}

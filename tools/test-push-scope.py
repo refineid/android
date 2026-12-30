@@ -20,7 +20,7 @@ SPEC.loader.exec_module(MOD)
 class NumericFixtureTest(unittest.TestCase):
     def test_hex_decoder_in_test_source(self):
         check = runpy.run_path(str(pathlib.Path(__file__).with_name(
-            "check-numbers.py")))["check_kotlin_fixtures"]
+            "check-numbers.py")))["check_kotlin_numbers"]
         for source in ("test", "androidTest", "testFixtures", "testDebug"):
             path = pathlib.Path("app", "src", source, "Fixture.kt")
             for data in (b'"9000".hexToByteArray()', b'fixture\n .decodeHex ()',
@@ -32,6 +32,17 @@ class NumericFixtureTest(unittest.TestCase):
             check(path, b'"""hexToByteArray()"""')
             check(path, b'byteArrayOf(SUCCESS, NO_INFORMATION)')
         check(pathlib.Path("app/src/main/Decoder.kt"), b'input.hexToByteArray()')
+
+    def test_no_handwritten_rsa_or_card_hex_tables(self):
+        check = runpy.run_path(str(pathlib.Path(__file__).with_name(
+            "check-numbers.py")))["check_kotlin_numbers"]
+        core = pathlib.Path("app/src/main/java/fi/refineid/android/core/Verifier.kt")
+        for data in (b"value.modPow(e, n)", b"key::modPow", b"key.`modPow`(e, n)",
+                     b"prefix.hexToByteArray()", b"import kotlin.text.hexToByteArray as bytes"):
+            with self.subTest(data=data), self.assertRaises(SystemExit):
+                check(core, data)
+        check(core, b'/* modPow */ verifyCardRsaPrehash(spki, profile, digest, signature)')
+        check(core.parent.parent / "rapp/Pairing.kt", b'key.hexToByteArray()')
 
 
 class PushScopeTest(unittest.TestCase):
@@ -69,6 +80,11 @@ class PushScopeTest(unittest.TestCase):
         self.assertFalse(dss)
         self.assertFalse(py_scripts)
         self.assertFalse(shell)
+
+    def test_signature_bindings_run_host_jvm_and_dss(self):
+        lane, _, dss, *_ = MOD.classify(["native/refineid-doc-sign-android/src/lib.rs"])
+        self.assertEqual(lane, "full")
+        self.assertTrue(dss)
 
     def test_portrait_bridge_requires_host_jvm_checks(self):
         for file in ("portrait.rs", "travel.rs"):
