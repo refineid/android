@@ -140,6 +140,7 @@ mod tests {
     use super::{PinPreflightFailure, PinState, map_auth_error, probe_pin_preflight};
 
     const VERIFY_HEADER_LENGTH: usize = 4;
+    /// ISO/IEC 7816-4 command header (CLA, INS, P1, P2).
     const P2_OFFSET: usize = 3;
     const CITIZEN_PIN1_COMMAND_COUNT: usize = 1;
     const ORGANIZATIONAL_PIN1_COMMAND_COUNT: usize = 2;

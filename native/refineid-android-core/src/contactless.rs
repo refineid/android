@@ -1450,14 +1450,22 @@ mod tests {
         blocks: Vec<Vec<u8>>,
     }
 
+    /// ISO/IEC 7816-4 SELECT FILE.
     const INS_SELECT: u8 = 0xA4;
+    /// ISO/IEC 7816-4 READ BINARY.
     const INS_READ_BINARY: u8 = 0xB0;
+    /// ISO/IEC 7816-4 MANAGE SECURITY ENVIRONMENT.
     const INS_MSE: u8 = 0x22;
+    /// ISO/IEC 7816-4 GENERAL AUTHENTICATE.
     const INS_GENERAL_AUTHENTICATE: u8 = 0x86;
+    /// ISO/IEC 7816-4 command header (CLA, INS, P1, P2).
     const INS_INDEX: usize = 1;
+    /// ISO/IEC 7816-4 command header (CLA, INS, P1, P2).
     const P1_INDEX: usize = 2;
+    /// ISO/IEC 7816-4 command header (CLA, INS, P1, P2).
     const P2_INDEX: usize = 3;
-    const LE_MAX_READ: usize = 256;
+    /// ISO/IEC 7816-4 READ BINARY, short Le zero requests the full range.
+    const LE_MAX_READ: usize = u8::MAX as usize + 1;
     const SW_SUCCESS: [u8; size_of::<u16>()] = StatusWord::Success.as_u16().to_be_bytes();
     const SW_REFERENCE_NOT_FOUND: [u8; size_of::<u16>()] =
         StatusWord::ReferenceDataNotFound.as_u16().to_be_bytes();
@@ -2130,13 +2138,21 @@ mod tests {
         const JAN: u8 = 1;
         const FIRST_DAY: u8 = 1;
         const SERIAL_ONE: u8 = 1;
+        /// ISO/IEC 7816-4 SELECT FILE.
         const P1_SELECT_BY_AID: u8 = 0x04;
+        /// ISO/IEC 7816-4 SELECT FILE.
         const P1_SELECT_BY_FID: u8 = 0x00;
+        /// ISO/IEC 7816-4 SELECT FILE.
         const P1_SELECT_CHILD_EF: u8 = 0x02;
+        /// ISO/IEC 7816-4 SELECT FILE.
         const P1_SELECT_PATH_FROM_MF: u8 = 0x08;
+        /// ISO/IEC 7816-4 SELECT FILE.
         const P1_SELECT_PATH_FROM_DF: u8 = 0x09;
+        /// ISO/IEC 7816-4 READ BINARY.
         const INS_READ_BINARY: u8 = 0xB0;
+        /// ISO/IEC 7816-4 command header (CLA, INS, P1, P2).
         const P1_INDEX: usize = 2;
+        /// ISO/IEC 7816-4 command header (CLA, INS, P1, P2).
         const P2_INDEX: usize = 3;
         const LC_OR_LE_INDEX: usize = 4;
         const DATA_START: usize = 5;

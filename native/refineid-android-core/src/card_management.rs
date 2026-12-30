@@ -691,10 +691,11 @@ mod tests {
     const LAST_RETRY: u8 = 1;
     const NO_RETRIES: u8 = 0;
     /// Offset of the instruction byte in a command's wire bytes.
+    /// ISO/IEC 7816-4 command header, INS follows CLA.
     const INSTRUCTION_OFFSET: usize = 1;
-    /// Offset of the P1 byte in a command's wire bytes.
+    /// Offset of the P1 byte in a command's wire bytes. ISO/IEC 7816-4 command header (CLA, INS, P1, P2).
     const P1_OFFSET: usize = 2;
-    /// Offset of the P2 byte in a command's wire bytes.
+    /// Offset of the P2 byte in a command's wire bytes. ISO/IEC 7816-4 command header (CLA, INS, P1, P2).
     const P2_OFFSET: usize = 3;
 
     /// Instruction byte of GET DATA (ISO 7816-4:2020 section 11.4.2),
@@ -751,6 +752,7 @@ mod tests {
 
     const TOKEN_INFO: &[u8] = b"\x30\x0D\x02\x01\x01\x04\x08testcard";
     const OTHER_TOKEN: &[u8] = b"\x30\x0D\x02\x01\x01\x04\x08replaced";
+    /// ISO/IEC 7816-4 READ BINARY.
     const READ_BINARY_INS: u8 = 0xB0;
 
     /// Answers public commands from a script and records every credential
