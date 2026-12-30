@@ -5,6 +5,7 @@ package fi.refineid.android.ui
 
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -127,7 +128,7 @@ internal class NfcProgressScreenTest {
         }
         val field = composeRule.onNodeWithTag(UiAutomationIds.NFC_ORGANIZATION_PIN1_FIELD)
         val submit = composeRule.onNodeWithTag(UiAutomationIds.NFC_ORGANIZATION_CONNECT_ACTION)
-        val instruction = composeRule.onNodeWithText(context.getString(R.string.organization_card_found_enter_pin1))
+        submit.assertTextEquals(context.getString(R.string.read))
         field.assertIsDisplayed()
         counter(0).assertDoesNotExist()
         repeat(PIN1_MINIMUM_LENGTH) { field.performTextInput(('0'..'9').random().toString()) }
@@ -135,7 +136,6 @@ internal class NfcProgressScreenTest {
         submit.performClick()
         field.assertDoesNotExist()
         submit.assertDoesNotExist()
-        instruction.assertDoesNotExist()
         counter(0).assertIsDisplayed()
         composeRule.runOnIdle { checkNotNull(nfc.begin { true }).accept(1, 2) }
         counter(HALF).assertIsDisplayed()

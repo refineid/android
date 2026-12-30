@@ -137,7 +137,7 @@ En kod från utfärdaren kan ändå prövas: kortet avgör och förbrukar inget.
     <string name="card_reading_hold_still">Kortet läses. Håll det stilla.</string>
     <string name="card_contact_lost">Kontakten med kortet bröts. Håll det mot telefonen igen.</string>
     <string name="card_found_enter_can" tools:ignore="Typos">Kortet hittades. Ange dess CAN.</string>
-    <string name="organization_card_found_enter_pin1">Organisationskortet hittades. Ange grund PIN&#160;1.</string>
+    <string name="read">L&#228;s</string>
     <string name="wrong_pin1">Fel grund PIN&#160;1</string>
     <string name="card_problem_no_known_kind">Kortet stöds inte: det är varken ett identitetskort eller ett organisationskort.</string>
     <string name="card_problem_access_file_refused">Kortet stöds inte: det vägrade läsning av sin åtkomstfil.</string>
