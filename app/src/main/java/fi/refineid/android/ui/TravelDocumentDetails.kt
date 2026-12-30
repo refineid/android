@@ -65,7 +65,7 @@ internal fun travelDetailName(
     }
 }
 
-@Suppress("FunctionName", "ktlint:standard:function-naming")
+@Suppress("ktlint:standard:function-naming")
 @Composable
 internal fun TravelDocumentDetails(
     details: TravelDetails,
@@ -107,7 +107,7 @@ internal fun TravelDocumentDetails(
     DocumentFields(details.data)
 }
 
-@Suppress("FunctionName", "ktlint:standard:function-naming")
+@Suppress("ktlint:standard:function-naming")
 @Composable
 private fun DocumentFields(data: TravelResult) {
     val locale = LocalConfiguration.current.locales[0]
@@ -157,7 +157,7 @@ private fun DocumentFields(data: TravelResult) {
     }
 }
 
-@Suppress("FunctionName", "ktlint:standard:function-naming")
+@Suppress("ktlint:standard:function-naming")
 @Composable
 private fun TravelPicture(
     image: TravelImage,

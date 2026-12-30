@@ -70,6 +70,11 @@ class PushScopeTest(unittest.TestCase):
         self.assertFalse(py_scripts)
         self.assertFalse(shell)
 
+    def test_portrait_bridge_requires_host_jvm_checks(self):
+        for file in ("portrait.rs", "travel.rs"):
+            lane, *_ = MOD.classify([f"native/refineid-android-core/src/{file}"])
+            self.assertEqual(lane, "full")
+
     def test_doc_sign_rust_crate_enables_dss(self):
         lane, crates, dss, py_scripts, shell = MOD.classify(
             ["native/refineid-doc-sign-android/src/sign.rs"]

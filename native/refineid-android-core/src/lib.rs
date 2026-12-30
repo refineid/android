@@ -22,6 +22,7 @@ mod jni_card_exchange;
 mod organization_card;
 mod organization_jni;
 mod pin_status;
+mod portrait;
 mod qualified_signer;
 mod timestamp_trust;
 mod travel;
