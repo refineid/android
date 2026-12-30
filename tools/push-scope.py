@@ -98,6 +98,24 @@ def classify(paths: list[str] | None) -> tuple[str, list[str], bool, bool, bool]
             needs_shell = True
         if path.startswith(("Scripts/", "tools/", "git/hook/")):
             needs_py_scripts = True
+        if path.startswith("config/detekt/") or path in {
+            "tools/check-numbers.py", "tools/push-scope.py",
+            "tools/verify-commit.sh", "tools/verify-push.sh",
+        }:
+            needs_full = True
+            needs_py_scripts = True
+            continue
+
+        # Changes to the generated policy and native bindings need their Kotlin consumers tested.
+        if path in {
+            "native/refineid-doc-sign-android/src/lib.rs",
+            "native/refineid-android-core/examples/pin_retry_policy.rs",
+            "native/refineid-android-core/src/pin_status.rs",
+            "native/refineid-android-core/src/card_management.rs",
+            "native/refineid-android-core/src/portrait.rs",
+            "native/refineid-android-core/src/travel.rs",
+        }:
+            needs_full = True
         if path == "core":
             crates.update(ALL_CRATES)
             needs_full = True

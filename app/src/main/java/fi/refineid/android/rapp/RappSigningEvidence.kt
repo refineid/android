@@ -12,6 +12,7 @@ import fi.refineid.android.core.NativeCertificateReadResult
 import fi.refineid.android.core.NativePin2State
 import fi.refineid.android.core.NativePinReferenceScheme
 import fi.refineid.android.core.NativeQualifiedCertificate
+import fi.refineid.android.core.pinTryLimit
 import uniffi.refineid_rapp.RappSigningAvailability
 import java.security.cert.CertificateException
 import java.security.cert.CertificateFactory
@@ -54,7 +55,7 @@ internal class RappSigningEvidence private constructor(
                 return unavailable
             }
             val remaining = (health.pin2State as? NativePin2State.Remaining)?.attempts ?: return unavailable
-            if (remaining < RappCardAnswer.MINIMUM_REMAINING_ATTEMPTS) return unavailable
+            if (!remaining.canRetry(health.scheme.pinTryLimit())) return unavailable
             if (health.pin2RequiresChangeBeforeSigning) {
                 return initialChange()
             }

@@ -51,9 +51,11 @@ internal class NfcNativeBlockExchange(
             is NfcTransceiveResult.Response -> {
                 val sw =
                     if (result.bytes.size >= STATUS_WORD_LENGTH) {
-                        val sw1 = result.bytes[result.bytes.size - STATUS_WORD_LENGTH].toInt() and 0xFF
-                        val sw2 = result.bytes[result.bytes.size - 1].toInt() and 0xFF
-                        (sw1 shl 8) or sw2
+                        java.nio.ByteBuffer
+                            .wrap(result.bytes, result.bytes.size - STATUS_WORD_LENGTH, STATUS_WORD_LENGTH)
+                            .short
+                            .toUShort()
+                            .toInt()
                     } else {
                         0
                     }
@@ -95,10 +97,10 @@ internal class NfcNativeBlockExchange(
             responseLength,
             elapsedMicros,
             sw,
-            cla = if (hasHeader) block[CLASS_BYTE_OFFSET].toInt() and 0xFF else -1,
-            ins = if (hasHeader) block[INSTRUCTION_OFFSET].toInt() and 0xFF else -1,
-            p1 = if (hasHeader) block[PARAMETER_ONE_OFFSET].toInt() and 0xFF else -1,
-            p2 = if (hasHeader) block[PARAMETER_TWO_OFFSET].toInt() and 0xFF else -1,
+            cla = if (hasHeader) block[CLASS_BYTE_OFFSET].toUByte().toInt() else -1,
+            ins = if (hasHeader) block[INSTRUCTION_OFFSET].toUByte().toInt() else -1,
+            p1 = if (hasHeader) block[PARAMETER_ONE_OFFSET].toUByte().toInt() else -1,
+            p2 = if (hasHeader) block[PARAMETER_TWO_OFFSET].toUByte().toInt() else -1,
         )
     }
 

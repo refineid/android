@@ -1,7 +1,7 @@
 // Copyright 2026 Petri Koistinen
 // SPDX-License-Identifier: Apache-2.0
 
-@file:Suppress("MagicNumber", "MaxLineLength")
+@file:Suppress("MaxLineLength")
 
 package fi.refineid.android.ui
 
@@ -50,6 +50,7 @@ import fi.refineid.android.core.NfcCardKind
 import fi.refineid.android.core.Pin1Submission
 import fi.refineid.android.core.Pin1Verification
 import fi.refineid.android.core.Pin2Submission
+import fi.refineid.android.core.PinRetries
 import fi.refineid.android.nfc.NfcCardProblem
 import fi.refineid.android.nfc.NfcCardWait
 import fi.refineid.android.nfc.NfcReaderStatus
@@ -57,7 +58,7 @@ import fi.refineid.android.rapp.RappAuthAction
 import fi.refineid.android.rapp.RappAuthRequest
 import fi.refineid.android.rapp.RappCardAnswer
 
-@Suppress("FunctionName", "ktlint:standard:function-naming")
+@Suppress("ktlint:standard:function-naming")
 @Composable
 internal fun RappAuthorizationDialog(request: RappAuthRequest) {
     val pin = remember(request.requestId) { TextFieldState() }
@@ -86,12 +87,12 @@ internal fun RappAuthorizationDialog(request: RappAuthRequest) {
     ) {
         Card(
             modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(16.dp),
+            shape = RoundedCornerShape(AppLayout.cardRadius),
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
         ) {
             Column(
-                modifier = Modifier.padding(24.dp),
-                verticalArrangement = Arrangement.spacedBy(16.dp),
+                modifier = Modifier.padding(AppLayout.largePadding),
+                verticalArrangement = Arrangement.spacedBy(AppLayout.contentPadding),
             ) {
                 Text(
                     text = stringResource(text.title),
@@ -130,7 +131,7 @@ internal fun RappAuthorizationDialog(request: RappAuthRequest) {
                             pin.clearText()
                             request.onDenied()
                         },
-                        modifier = Modifier.padding(end = 8.dp),
+                        modifier = Modifier.padding(end = AppLayout.itemGap),
                     ) {
                         Text(stringResource(R.string.cancel))
                     }
@@ -161,7 +162,7 @@ internal fun RappAuthorizationDialog(request: RappAuthRequest) {
 }
 
 /** The card refused the PIN: said so, with the attempts the card still allows when it told them. */
-@Suppress("FunctionName", "ktlint:standard:function-naming")
+@Suppress("ktlint:standard:function-naming")
 @Composable
 private fun RappWrongPinNotice(wrongPin: RappCardAnswer.WrongPin) {
     Column(modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }) {
@@ -172,7 +173,7 @@ private fun RappWrongPinNotice(wrongPin: RappCardAnswer.WrongPin) {
         )
         wrongPin.attemptsLeft?.let { attempts ->
             Text(
-                text = stringResource(R.string.pin_attempts_left, attempts),
+                text = stringResource(R.string.pin_attempts_left, attempts.count),
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.error,
             )
@@ -221,7 +222,7 @@ internal fun rappPromptText(request: RappAuthRequest): RappPromptText =
     }
 
 /** The documents an approval signs, in signing order. */
-@Suppress("FunctionName", "ktlint:standard:function-naming")
+@Suppress("ktlint:standard:function-naming")
 @Composable
 private fun RappDocumentNames(names: List<String>) {
     if (names.isEmpty()) return
@@ -229,9 +230,9 @@ private fun RappDocumentNames(names: List<String>) {
         modifier =
             Modifier
                 .fillMaxWidth()
-                .heightIn(max = 200.dp)
+                .heightIn(max = AppLayout.requestMaximumHeight)
                 .verticalScroll(rememberScrollState()),
-        verticalArrangement = Arrangement.spacedBy(4.dp),
+        verticalArrangement = Arrangement.spacedBy(AppLayout.compactGap),
     ) {
         names.forEach { name ->
             Text(
@@ -243,7 +244,7 @@ private fun RappDocumentNames(names: List<String>) {
     }
 }
 
-@Suppress("FunctionName", "ktlint:standard:function-naming")
+@Suppress("ktlint:standard:function-naming")
 @Composable
 internal fun RappCardTapDialog(
     prompt: fi.refineid.android.rapp.RappCardTapPrompt,
@@ -251,7 +252,7 @@ internal fun RappCardTapDialog(
     nfcStatus: NfcReaderStatus = NfcReaderStatus.WAITING_FOR_CARD,
     accessNumberKnown: Boolean = true,
     cardKind: NfcCardKind? = null,
-    pin1AttemptsLeft: Int? = null,
+    pin1AttemptsLeft: PinRetries? = null,
     pin1Answer: Pin1Verification? = null,
     cardProblem: NfcCardProblem? = null,
     onSubmitAccessNumber: (CanSubmission) -> Unit = { it.close() },
@@ -292,13 +293,13 @@ internal fun RappCardTapDialog(
     ) {
         Card(
             modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(16.dp),
+            shape = RoundedCornerShape(AppLayout.cardRadius),
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
         ) {
             Column(
-                modifier = Modifier.padding(24.dp),
+                modifier = Modifier.padding(AppLayout.largePadding),
                 horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(16.dp),
+                verticalArrangement = Arrangement.spacedBy(AppLayout.contentPadding),
             ) {
                 Text(
                     text = stringResource(message),
@@ -332,7 +333,7 @@ internal fun RappCardTapDialog(
 
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+                    horizontalArrangement = Arrangement.spacedBy(AppLayout.itemGap, Alignment.End),
                 ) {
                     OutlinedButton(
                         onClick = { prompt.onCancel() },

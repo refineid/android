@@ -22,6 +22,7 @@ import fi.refineid.android.R
 import fi.refineid.android.core.Pin1Submission
 import fi.refineid.android.core.Pin1Verification
 import fi.refineid.android.core.Pin1VerificationResult
+import fi.refineid.android.core.PinRetries
 import fi.refineid.android.core.organizationPin1Refused
 
 /**
@@ -30,10 +31,10 @@ import fi.refineid.android.core.organizationPin1Refused
  * entry and after any refusal. At two or one tries left, and for a blocked PIN,
  * no entry is offered: the retry floor would refuse it.
  */
-@Suppress("FunctionName", "ktlint:standard:function-naming")
+@Suppress("ktlint:standard:function-naming")
 @Composable
 internal fun OrganizationPin1Entry(
-    attemptsLeft: Int?,
+    attemptsLeft: PinRetries?,
     answer: Pin1Verification?,
     onSubmit: (Pin1Submission) -> Unit,
     modifier: Modifier = Modifier,
@@ -43,17 +44,16 @@ internal fun OrganizationPin1Entry(
         onDispose { pin.clearText() }
     }
     val refused = organizationPin1Refused(attemptsLeft)
-    Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(ENTRY_SPACING)) {
+    Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(AppLayout.rowGap)) {
         answerMessage(answer)?.let { message ->
             Text(text = stringResource(message), color = MaterialTheme.colorScheme.error)
         }
-        if (attemptsLeft != null && attemptsLeft < FULL_ATTEMPTS && attemptsLeft > 0) {
-            Text(stringResource(R.string.pin_attempts_left, attemptsLeft))
+        if (attemptsLeft != null && attemptsLeft < PinRetries.fineidLimit && !attemptsLeft.blocked) {
+            Text(stringResource(R.string.pin_attempts_left, attemptsLeft.count))
         }
         if (refused) {
             Text(text = stringResource(refusalMessage(attemptsLeft)), color = MaterialTheme.colorScheme.error)
         } else {
-            Text(stringResource(R.string.organization_card_found_enter_pin1))
             SecretField(
                 state = pin,
                 testTag = UiAutomationIds.NFC_ORGANIZATION_PIN1_FIELD,
@@ -69,7 +69,7 @@ internal fun OrganizationPin1Entry(
                     pin.clearText()
                     onSubmit(submitted)
                 },
-            ) { Text(stringResource(R.string.read_organisation_card)) }
+            ) { Text(stringResource(R.string.read)) }
         }
     }
 }
@@ -81,8 +81,5 @@ private fun answerMessage(answer: Pin1Verification?): Int? =
         else -> null
     }
 
-private fun refusalMessage(attemptsLeft: Int?): Int =
-    if (attemptsLeft == 0) R.string.pin1_blocked else R.string.refuse_low_attempts_pin
-
-private const val FULL_ATTEMPTS = fi.refineid.android.core.FINEID_PIN_TRY_LIMIT
-private val ENTRY_SPACING = 12.dp
+private fun refusalMessage(attemptsLeft: PinRetries?): Int =
+    if (attemptsLeft?.blocked == true) R.string.pin1_blocked else R.string.refuse_low_attempts_pin

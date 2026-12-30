@@ -8,7 +8,7 @@
 //! comparison. The resolved reference scheme is retained beside the status so
 //! a later credential or signing operation uses the same card-proven numbering.
 
-use refineid_apdu::{CardTransport, TransportOutcome};
+use refineid_apdu::{CardTransport, PinRetries, TransportOutcome};
 use refineid_auth::{
     AuthError, FlooredCredential, PinOps, PinReferenceScheme, PinSlot, PinStatus,
     check_retry_floor_with_scheme,
@@ -21,7 +21,7 @@ pub(crate) enum PinState {
     /// The PIN is already verified in this card session.
     Verified,
     /// The PIN is not verified and has this many attempts remaining.
-    Remaining(u8),
+    Remaining(PinRetries),
     /// The PIN is blocked or invalidated.
     Locked,
     /// The card supplied no retry counter.
@@ -62,7 +62,7 @@ pub(crate) fn pin_preflight_of(
 ) -> PinPreflight {
     let state = match status {
         PinStatus::Verified => PinState::Verified,
-        PinStatus::Remaining(retries) => PinState::Remaining(retries.get()),
+        PinStatus::Remaining(retries) => PinState::Remaining(retries),
         PinStatus::Locked => PinState::Locked,
         PinStatus::NoInfo => PinState::NoInformation,
         PinStatus::Other(_) => PinState::Unrecognised,
@@ -140,6 +140,7 @@ mod tests {
     use super::{PinPreflightFailure, PinState, map_auth_error, probe_pin_preflight};
 
     const VERIFY_HEADER_LENGTH: usize = 4;
+    /// ISO/IEC 7816-4 command header (CLA, INS, P1, P2).
     const P2_OFFSET: usize = 3;
     const CITIZEN_PIN1_COMMAND_COUNT: usize = 1;
     const ORGANIZATIONAL_PIN1_COMMAND_COUNT: usize = 2;
@@ -158,7 +159,7 @@ mod tests {
     const ONE_SPENT_RETRIES: u8 = 4;
     const LAST_RETRY: u8 = 1;
     const NO_RETRIES: u8 = 0;
-    const SERVED_RETRIES: [u8; 5] = [
+    const SERVED_RETRIES: &[u8] = &[
         PRISTINE_RETRIES,
         ONE_SPENT_RETRIES,
         THREE_RETRIES,
@@ -238,7 +239,7 @@ mod tests {
             probe_pin_preflight(&mut transport, PinSlot::Pin1).expect("scripted preflight");
 
         assert_eq!(result.scheme, PinReferenceScheme::Citizen);
-        assert_eq!(result.state, PinState::Remaining(SAFE_RETRIES));
+        assert_eq!(result.state, PinState::Remaining(retries(SAFE_RETRIES)));
         assert!(result.retry_floor_permits);
         assert_eq!(transport.public_commands.len(), CITIZEN_PIN1_COMMAND_COUNT);
         assert_eq!(
@@ -257,7 +258,7 @@ mod tests {
             probe_pin_preflight(&mut transport, PinSlot::Pin1).expect("scripted preflight");
 
         assert_eq!(result.scheme, PinReferenceScheme::Organizational);
-        assert_eq!(result.state, PinState::Remaining(SAFE_RETRIES));
+        assert_eq!(result.state, PinState::Remaining(retries(SAFE_RETRIES)));
         assert_eq!(
             transport.public_commands.len(),
             ORGANIZATIONAL_PIN1_COMMAND_COUNT
@@ -282,7 +283,7 @@ mod tests {
             probe_pin_preflight(&mut transport, PinSlot::Pin2).expect("scripted preflight");
 
         assert_eq!(preflight.scheme, PinReferenceScheme::Citizen);
-        assert_eq!(preflight.state, PinState::Remaining(SAFE_RETRIES));
+        assert_eq!(preflight.state, PinState::Remaining(retries(SAFE_RETRIES)));
         assert!(preflight.retry_floor_permits);
         assert_eq!(transport.public_commands.len(), CITIZEN_PIN2_COMMAND_COUNT);
         assert_eq!(
@@ -330,8 +331,9 @@ mod tests {
     #[test]
     fn retry_floor_serves_five_four_three_two_zero_blocked_and_verified_for_both_slots() {
         let served = SERVED_RETRIES
-            .into_iter()
-            .map(|count| (remaining(count), PinState::Remaining(count)))
+            .iter()
+            .copied()
+            .map(|count| (remaining(count), PinState::Remaining(retries(count))))
             .chain([
                 (StatusWord::Success, PinState::Verified),
                 (StatusWord::AuthenticationBlocked, PinState::Locked),
@@ -358,7 +360,7 @@ mod tests {
     fn retry_floor_refuses_one_and_unreadable_for_both_slots() {
         let refused = REFUSED_RETRIES
             .into_iter()
-            .map(|count| (remaining(count), PinState::Remaining(count)))
+            .map(|count| (remaining(count), PinState::Remaining(retries(count))))
             .chain([
                 (StatusWord::AuthenticationFailed, PinState::NoInformation),
                 (StatusWord::WrongLength, PinState::Unrecognised),
@@ -448,7 +450,7 @@ mod tests {
             let preflight = probe_pin_preflight(&mut transport, PinSlot::Pin1)
                 .expect("Estonian PIN1 preflight");
             assert_eq!(preflight.scheme, PinReferenceScheme::Estonian);
-            assert_eq!(preflight.state, PinState::Remaining(count));
+            assert_eq!(preflight.state, PinState::Remaining(retries(count)));
             assert_eq!(preflight.retry_floor_permits, expected_permitted);
 
             let mut pin2_transport = ScriptedTransport::new(&[
@@ -460,7 +462,7 @@ mod tests {
             let pin2_preflight = probe_pin_preflight(&mut pin2_transport, PinSlot::Pin2)
                 .expect("Estonian PIN2 preflight");
             assert_eq!(pin2_preflight.scheme, PinReferenceScheme::Estonian);
-            assert_eq!(pin2_preflight.state, PinState::Remaining(count));
+            assert_eq!(pin2_preflight.state, PinState::Remaining(retries(count)));
             assert_eq!(pin2_preflight.retry_floor_permits, expected_permitted);
         }
 

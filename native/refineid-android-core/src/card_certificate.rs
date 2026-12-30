@@ -410,7 +410,7 @@ pub(crate) mod test_certs {
     /// Synthetic non-zero interior octet for the test modulus.
     const RSA_MODULUS_BODY_FILL: u8 = 0x55;
     /// Standard Fermat prime public exponent F4 = 65537 (RFC 8017).
-    const RSA_PUBLIC_EXPONENT_F4: [u8; 3] = [0x01, 0x00, 0x01];
+    const RSA_PUBLIC_EXPONENT_F4: &[u8] = &[0x01, 0x00, 0x01];
     /// 1 January 2026 00:00:00 UTC.
     const SYNTHETIC_NOT_BEFORE_SECS: u64 = 1_767_225_600;
     /// 1 January 2027 00:00:00 UTC.
@@ -432,7 +432,7 @@ pub(crate) mod test_certs {
             SEQUENCE,
             &[
                 positive_integer(&modulus),
-                positive_integer(&RSA_PUBLIC_EXPONENT_F4),
+                positive_integer(RSA_PUBLIC_EXPONENT_F4),
             ]
             .concat(),
         );
@@ -580,7 +580,7 @@ mod tests {
             Vec::new(),
             vec![SYNTHETIC_DER_SEQUENCE_TAG, SYNTHETIC_DER_EMPTY_LENGTH],
             vec![SYNTHETIC_DER_OCTET_STRING_TAG, SYNTHETIC_DER_EMPTY_LENGTH],
-            valid_der[..valid_der.len() / 2].to_vec(),
+            valid_der.split_at(valid_der.len().midpoint(0)).0.to_vec(),
             with_trailing_garbage,
         ] {
             assert_eq!(
@@ -765,7 +765,7 @@ mod tests {
 
         // Even when the best-effort PKCS15 reselect fails, the original error is preserved.
         let mut restore_fail_script = auth_script;
-        restore_fail_script[6] = StatusWord::FileNotFound;
+        *restore_fail_script.last_mut().expect("restore step") = StatusWord::FileNotFound;
         let mut restore_fail_transport = DiscoveryRestoreTransport::new(&restore_fail_script);
         assert_eq!(
             super::read_authentication_certificate(&mut restore_fail_transport),

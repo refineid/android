@@ -18,6 +18,7 @@
     <string name="document_valid_revocation_checked">Dokument on muutmata — tühistusnimekiri kontrollitud</string>
     <string name="document_invalid">Vigane allkiri</string>
     <string name="document_unsigned">Allkirja ei leitud</string>
+    <string name="document_too_large">Dokument on kontrollimiseks liiga suur</string>
     <string name="document_malformed">Loetamatu allkiri</string>
     <string name="document_anchors_unavailable">Usaldusnimekirjad ei ole saadaval</string>
     <string name="document_anchors_stale">Usaldusnimekirjad on aegunud</string>

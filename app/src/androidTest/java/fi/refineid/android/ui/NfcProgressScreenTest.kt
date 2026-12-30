@@ -5,6 +5,7 @@ package fi.refineid.android.ui
 
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -18,6 +19,7 @@ import fi.refineid.android.core.CanSessionStore
 import fi.refineid.android.core.CanSubmission
 import fi.refineid.android.core.NfcCardKind
 import fi.refineid.android.core.PIN1_MINIMUM_LENGTH
+import fi.refineid.android.core.PinRetries
 import fi.refineid.android.core.TravelObserver
 import fi.refineid.android.nfc.NfcIdentityProgress
 import fi.refineid.android.nfc.NfcReaderSnapshot
@@ -65,7 +67,7 @@ internal class NfcProgressScreenTest {
         counter(0).assertIsDisplayed()
         composeRule.runOnIdle {
             checkNotNull(nfc.begin { true }).accept(1, 2)
-            checkNotNull(usb.begin { true }).accept(1, 4)
+            checkNotNull(usb.begin { true }).accept(1, TOTAL_READ_STEPS)
         }
         counter(HALF).assertIsDisplayed()
         counter(QUARTER).assertDoesNotExist()
@@ -103,7 +105,7 @@ internal class NfcProgressScreenTest {
                             NfcReaderSnapshot(
                                 status = status.value,
                                 cardKind = NfcCardKind.ORGANIZATION,
-                                pin1AttemptsLeft = 3,
+                                pin1AttemptsLeft = PinRetries(INITIAL_RETRIES),
                                 awaitingCard = status.value == NfcReaderStatus.WAITING_FOR_CARD && !cancelled.value,
                             ),
                         rappInbox = inbox,
@@ -127,7 +129,7 @@ internal class NfcProgressScreenTest {
         }
         val field = composeRule.onNodeWithTag(UiAutomationIds.NFC_ORGANIZATION_PIN1_FIELD)
         val submit = composeRule.onNodeWithTag(UiAutomationIds.NFC_ORGANIZATION_CONNECT_ACTION)
-        val instruction = composeRule.onNodeWithText(context.getString(R.string.organization_card_found_enter_pin1))
+        submit.assertTextEquals(context.getString(R.string.read))
         field.assertIsDisplayed()
         counter(0).assertDoesNotExist()
         repeat(PIN1_MINIMUM_LENGTH) { field.performTextInput(('0'..'9').random().toString()) }
@@ -135,7 +137,6 @@ internal class NfcProgressScreenTest {
         submit.performClick()
         field.assertDoesNotExist()
         submit.assertDoesNotExist()
-        instruction.assertDoesNotExist()
         counter(0).assertIsDisplayed()
         composeRule.runOnIdle { checkNotNull(nfc.begin { true }).accept(1, 2) }
         counter(HALF).assertIsDisplayed()
@@ -384,3 +385,7 @@ internal class NfcProgressScreenTest {
         const val QUARTER = 25
     }
 }
+
+private const val TOTAL_READ_STEPS = 4
+
+private const val INITIAL_RETRIES = 3

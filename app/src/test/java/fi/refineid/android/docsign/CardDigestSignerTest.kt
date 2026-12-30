@@ -10,6 +10,7 @@ import fi.refineid.android.core.NativePin2PreflightResult
 import fi.refineid.android.core.NativeQualifiedCertificate
 import fi.refineid.android.core.NativeQualifiedSignature
 import fi.refineid.android.core.Pin2Submission
+import fi.refineid.android.core.PinRetries
 import fi.refineid.android.core.QualifiedCardService
 import fi.refineid.android.core.QualifiedSignFailure
 import fi.refineid.android.core.QualifiedSignResult
@@ -104,7 +105,7 @@ class CardDigestSignerTest {
                 }
 
                 is Step.Fail -> {
-                    onResult(QualifiedSignResult.Failure(step.kind, step.retries))
+                    onResult(QualifiedSignResult.Failure(step.kind, step.retries?.let(::PinRetries)))
                 }
 
                 Step.Silent -> {
@@ -124,8 +125,8 @@ class CardDigestSignerTest {
         private val entries = ArrayDeque(entries)
         val attemptsSeen = mutableListOf<Int?>()
 
-        override fun pin2(attemptsLeft: Int?): Pin2Submission? {
-            attemptsSeen += attemptsLeft
+        override fun pin2(attemptsLeft: PinRetries?): Pin2Submission? {
+            attemptsSeen += attemptsLeft?.count
             return entries.removeFirst()?.let(Pin2Submission::from)
         }
     }

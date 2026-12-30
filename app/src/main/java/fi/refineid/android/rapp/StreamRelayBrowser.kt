@@ -1,7 +1,7 @@
 // Copyright 2026 Petri Koistinen
 // SPDX-License-Identifier: Apache-2.0
 
-@file:Suppress("TooGenericExceptionCaught", "SwallowedException", "MagicNumber", "MaxLineLength", "DEPRECATION")
+@file:Suppress("TooGenericExceptionCaught", "SwallowedException", "MaxLineLength", "DEPRECATION")
 
 package fi.refineid.android.rapp
 
@@ -88,7 +88,7 @@ internal class StreamRelayBrowser(
         refreshJob =
             scope.launch(Dispatchers.IO) {
                 while (isActive && !isClosed.get() && !isConnected.get()) {
-                    delay(3000L)
+                    delay(DISCOVERY_REFRESH_MS)
                     if (!isClosed.get() && !isConnected.get() && !isResolving.get()) {
                         if (BuildConfig.DEBUG) {
                             android.util.Log.d("STREAM_BROWSER", "Discovery refresh pulse for mode $targetMode")
@@ -162,12 +162,9 @@ internal class StreamRelayBrowser(
         }
     }
 
-    private fun restartDiscovery() {
+    private suspend fun restartDiscovery() {
         stopDiscovery()
-        try {
-            Thread.sleep(150)
-        } catch (_: InterruptedException) {
-        }
+        delay(DISCOVERY_RESTART_GAP_MS)
         if (!isClosed.get() && !isConnected.get()) {
             startDiscoveryInternal()
         }
@@ -418,3 +415,6 @@ internal class StreamRelayBrowser(
         }
     }
 }
+
+private const val DISCOVERY_REFRESH_MS = 3_000L
+private const val DISCOVERY_RESTART_GAP_MS = 150L

@@ -31,7 +31,7 @@ import fi.refineid.android.core.Pin1VerificationResult
 import fi.refineid.android.nfc.NfcCardProblem
 import fi.refineid.android.nfc.NfcReaderStatus
 
-@Suppress("FunctionName", "ktlint:standard:function-naming")
+@Suppress("ktlint:standard:function-naming")
 @Composable
 internal fun AuthenticationPreparationDialog(
     preparation: AuthenticationPreparation,
@@ -53,9 +53,9 @@ internal fun AuthenticationPreparationDialog(
                 properties = DialogProperties(securePolicy = ScreenSecurity.dialogPolicy),
                 title = { Text(stringResource(title)) },
                 text = {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Column(verticalArrangement = Arrangement.spacedBy(AppLayout.itemGap)) {
                         Text(stringResource(message))
-                        state.attemptsLeft?.let { Text(stringResource(R.string.pin_attempts_left, it)) }
+                        state.attemptsLeft?.let { Text(stringResource(R.string.pin_attempts_left, it.count)) }
                     }
                 },
                 confirmButton = { TextButton(onClick = preparation::retry) { Text(stringResource(R.string.retry)) } },
@@ -69,7 +69,7 @@ internal fun AuthenticationPreparationDialog(
                 properties = DialogProperties(securePolicy = ScreenSecurity.dialogPolicy),
                 title = { Text(stringResource(title)) },
                 text = {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Column(verticalArrangement = Arrangement.spacedBy(AppLayout.itemGap)) {
                         Text(stringResource(nfcProblem?.let(::cardProblemMessage) ?: cardMessage(state, nfcStatus)))
                         NfcPromptProgress(waitingForTap = nfcStatus != null)
                     }
@@ -128,7 +128,7 @@ private val CARD_BEING_READ =
         NfcReaderStatus.CARD_READY,
     )
 
-@Suppress("FunctionName", "ktlint:standard:function-naming")
+@Suppress("ktlint:standard:function-naming")
 @Composable
 private fun PreparationCredentialsDialog(
     preparation: AuthenticationPreparation,
@@ -157,7 +157,7 @@ private fun PreparationCredentialsDialog(
         properties = DialogProperties(securePolicy = ScreenSecurity.dialogPolicy),
         title = { Text(stringResource(title)) },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(AppLayout.contentPadding)) {
                 NfcPromptProgress(enteringCredentials = true)
                 if (asksCan) {
                     CanField(
@@ -174,7 +174,7 @@ private fun PreparationCredentialsDialog(
                         label = stringResource(R.string.pin1),
                         inputTransformation = Pin1InputTransformation,
                     )
-                    state.attemptsLeft?.let { Text(stringResource(R.string.pin_attempts_left, it)) }
+                    state.attemptsLeft?.let { Text(stringResource(R.string.pin_attempts_left, it.count)) }
                 }
             }
         },

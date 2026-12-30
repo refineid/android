@@ -19,7 +19,7 @@ internal enum class Pin1VerificationResult {
 /** One PIN1 verification answer; [remainingRetries] is the card's count after a wrong PIN. */
 internal data class Pin1Verification(
     val result: Pin1VerificationResult,
-    val remainingRetries: Int? = null,
+    val remainingRetries: PinRetries? = null,
 )
 
 /** Standalone credential verification. A success proves the submitted digits. */
@@ -64,8 +64,8 @@ internal object NativePin1Verification {
 
     /** A wrong PIN carries the card's remaining count, which is never zero. */
     private fun decodeWrongPin(reply: ByteArray): Pin1Verification {
-        val retries = reply[RETRIES_OFFSET].toInt() and BYTE_MASK
-        return if (reply[TAG_OFFSET].toInt() == WRONG_PIN && retries in 1..MAXIMUM_RETRIES) {
+        val retries = PinRetries.afterWrongPin(reply[RETRIES_OFFSET].toInt() and BYTE_MASK)
+        return if (reply[TAG_OFFSET].toInt() == WRONG_PIN && retries != null) {
             Pin1Verification(Pin1VerificationResult.WRONG_PIN, retries)
         } else {
             Pin1Verification(Pin1VerificationResult.BRIDGE_ERROR)
@@ -101,8 +101,6 @@ internal object NativePin1Verification {
     private const val RETRIES_OFFSET = 1
     private const val BYTE_MASK = 0xFF
 
-    /** The card's retry counter is the low nibble of SW 63Cx. */
-    private const val MAXIMUM_RETRIES = 0x0F
     private const val VERIFIED = 1
     private const val CARD_UNAVAILABLE = 2
     private const val TRANSPORT_ERROR = 3

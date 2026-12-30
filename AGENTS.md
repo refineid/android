@@ -10,6 +10,10 @@ Android app and RAPP reader for national electronic identity cards.
   any network (including RAPP; hosts use protected authentication path).
   Personal card CAN lives only in the Android Keystore-backed
   `PrimedCanStore` ([credential-custody.md](https://github.com/refineid/core/blob/main/Documentation/security/credential-custody.md)).
+- **Never spend the last attempt:** PIN1, PIN2, PUK and activation codes
+  follow Core's [retry floor](https://github.com/refineid/core/blob/main/Documentation/security/credential-custody.md#retry-floor-never-spend-the-last-try).
+  Check the counter of the credential being presented. Refuse one try
+  left or an unreadable counter. Preserve recovery with a separate PUK.
 - **Zero credential logging:** never log or format PIN1, PIN2, PUK, CAN,
   candidate lengths, non-digit bytes, or offsets anywhere. Debug error
   sink reports type/case names only (failed RAPP sessions may name the
@@ -39,7 +43,9 @@ Android app and RAPP reader for national electronic identity cards.
 - **Types, STPA & no backwards compat:** follow `refineid-core`
   [refinement-types.md](https://github.com/refineid/core/blob/main/Documentation/policy/refinement-types.md)
   (no magic numbers), size STPA to the change, and delete replaced
-  code/APIs in the same change.
+  code/APIs in the same change. Remove at least one existing lint exception
+  per feature while any remain. Keep the numeric checks free of exceptions
+  across every Kotlin source set and the native Rust crates.
 - **Build & toolchain:** run Gradle via `Scripts/gradle.sh` (never bare
   `./gradlew`; see [build-environment.md](doc/process/build-environment.md)).
   Warnings are errors (`./gradlew check`). Rust stays on `stable`;

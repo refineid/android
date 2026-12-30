@@ -18,7 +18,7 @@ class NativeContactlessOpenReplyTest {
         assertEquals(
             NativePin1Preflight(
                 referenceScheme = NativePinReferenceScheme.CITIZEN,
-                state = NativePin1State.Remaining(SYNTHETIC_RETRY_COUNT.toInt()),
+                state = NativePin1State.Remaining(PinRetries(SYNTHETIC_RETRY_COUNT.toInt())),
                 retryFloorPermits = true,
             ),
             result.preflight,
@@ -177,6 +177,8 @@ class NativeContactlessOpenReplyTest {
         const val CERTIFICATE_ORGANIZATION_CARD: Byte = 8
         const val TRAILING_GARBAGE: Byte = 0x7F
         const val ZERO_BYTE: Byte = 0
-        val SYNTHETIC_DER = byteArrayOf(0x30, 0x00)
+        val SYNTHETIC_DER =
+            fi.refineid.android.testutil.TestDerEncoder
+                .sequence(emptyList())
     }
 }

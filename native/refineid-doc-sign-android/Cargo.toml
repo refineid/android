@@ -20,6 +20,7 @@ refineid-remote = { path = "../../core/crates/remote" }
 uniffi = { version = "0.33", features = ["cli"] }
 
 [dev-dependencies]
+refineid-ber = { path = "../../core/crates/ber" }
 const-oid = "0.10.3"
 refineid-cms = { path = "../../core/crates/cms" }
 refineid-doc-sign = { path = "../../core/crates/doc-sign", default-features = false, features = ["testkit"] }

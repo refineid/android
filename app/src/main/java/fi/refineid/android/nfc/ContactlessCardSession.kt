@@ -10,6 +10,7 @@ import fi.refineid.android.core.AuthenticationSigningInputMode
 import fi.refineid.android.core.CardManagementSessionOps
 import fi.refineid.android.core.NativeAuthenticationCertificate
 import fi.refineid.android.core.NativePin1Preflight
+import fi.refineid.android.core.Pin1Counter
 import fi.refineid.android.core.Pin1Submission
 import fi.refineid.android.core.Pin1Verification
 import fi.refineid.android.core.QualifiedCardSessionOps
@@ -37,7 +38,7 @@ internal interface ContactlessCardSession :
     fun adopt(freshIsoDep: IsoDep)
 
     /** PIN 1 attempts the card allows, read without a VERIFY; null when not known. */
-    fun pin1AttemptsLeft(): Int?
+    fun pin1Counter(): Pin1Counter?
 
     fun copyAuthenticationCertificate(): NativeAuthenticationCertificate
 

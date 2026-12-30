@@ -60,7 +60,7 @@ allprojects {
 
 detekt {
     buildUponDefaultConfig = true
-    config.setFrom(files("config/detekt/detekt.yml"))
+    config.setFrom(files("config/detekt/detekt.yml", "config/detekt/numbers.yml"))
     basePath.set(layout.projectDirectory)
     source.setFrom(
         files(

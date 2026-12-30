@@ -50,10 +50,6 @@ import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 import java.time.format.FormatStyle
 
-private val PORTRAIT_WIDTH = 156.dp
-private val PORTRAIT_HEIGHT = 192.dp
-private val SIGNATURE_WIDTH = 192.dp
-private val SIGNATURE_HEIGHT = 68.dp
 private const val SIGNATURE_BASELINE = 0.9f
 private val NAME_WORD = Regex("""\p{L}[\p{L}\p{M}]*""")
 
@@ -69,7 +65,7 @@ internal fun travelDetailName(
     }
 }
 
-@Suppress("FunctionName", "ktlint:standard:function-naming")
+@Suppress("ktlint:standard:function-naming")
 @Composable
 internal fun TravelDocumentDetails(
     details: TravelDetails,
@@ -111,7 +107,7 @@ internal fun TravelDocumentDetails(
     DocumentFields(details.data)
 }
 
-@Suppress("FunctionName", "ktlint:standard:function-naming")
+@Suppress("ktlint:standard:function-naming")
 @Composable
 private fun DocumentFields(data: TravelResult) {
     val locale = LocalConfiguration.current.locales[0]
@@ -124,8 +120,6 @@ private fun DocumentFields(data: TravelResult) {
             }
         }
     val rows = mutableListOf<Pair<Int, String>>()
-    data.dateOfBirth?.let { rows.add(R.string.travel_birth to date.format(LocalDate.parse(it))) }
-    data.personalNumber?.let { rows.add(R.string.travel_personal_number to it) }
     if (data.nationality != null && data.nationality == data.issuingCountry) {
         if (locale.language != "fi" || data.nationality != "FIN") {
             rows.add(R.string.travel_nationality_issuer to data.nationality)
@@ -163,7 +157,7 @@ private fun DocumentFields(data: TravelResult) {
     }
 }
 
-@Suppress("FunctionName", "ktlint:standard:function-naming")
+@Suppress("ktlint:standard:function-naming")
 @Composable
 private fun TravelPicture(
     image: TravelImage,
@@ -180,15 +174,15 @@ private fun TravelPicture(
     var saveFailed by remember(image) { mutableStateOf(false) }
     Box(
         Modifier
-            .then(if (portrait) Modifier.clip(RoundedCornerShape(8.dp)) else Modifier)
+            .then(if (portrait) Modifier.clip(RoundedCornerShape(AppLayout.smallRadius)) else Modifier)
             .combinedClickable(onClick = { menu = true }, onLongClick = { menu = true })
             .then(if (portrait) Modifier else Modifier.signatureLine(MaterialTheme.colorScheme.outline)),
     ) {
         val modifier =
             Modifier
                 .sizeIn(
-                    maxWidth = if (portrait) PORTRAIT_WIDTH else SIGNATURE_WIDTH,
-                    maxHeight = if (portrait) PORTRAIT_HEIGHT else SIGNATURE_HEIGHT,
+                    maxWidth = if (portrait) AppLayout.portraitWidth else AppLayout.signatureWidth,
+                    maxHeight = if (portrait) AppLayout.portraitHeight else AppLayout.signatureHeight,
                 ).aspectRatio(image.bitmap.width.toFloat() / image.bitmap.height)
         Image(image.bitmap.asImageBitmap(), label, modifier, colorFilter = filter)
         DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {

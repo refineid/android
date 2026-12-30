@@ -11,6 +11,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import uniffi.refineid_rapp.RappTravelField
 import java.nio.ByteBuffer
 
 class UsbTravelAccessTest {
@@ -93,7 +94,7 @@ class UsbTravelAccessTest {
     @Test
     fun evenOneConflictingSelectedIdentifierInvalidatesTheEntry() {
         document().use { assertTrue(slot.checkout().accept(can, it)) }
-        val selection = TravelFields(TravelFields.DOCUMENT_NUMBER)
+        val selection = TravelFields(RappTravelField.DOCUMENT_NUMBER)
         val fields = listOf("", "", "", "", "", "", "", "", "", "", "OTHER", "")
         decode(fields, selection).use { assertFalse(slot.checkout().accept(can, it)) }
         assertFalse(slot.available)
@@ -106,9 +107,9 @@ class UsbTravelAccessTest {
         val format = listOf("", "", "", "", "", "", "", "", "", "TD3", "", "")
         val selections =
             listOf(
-                number to TravelFields(TravelFields.DOCUMENT_NUMBER),
-                issuer to TravelFields(TravelFields.ISSUING_COUNTRY),
-                format to TravelFields(TravelFields.DOCUMENT_TYPE),
+                number to TravelFields(RappTravelField.DOCUMENT_NUMBER),
+                issuer to TravelFields(RappTravelField.ISSUING_COUNTRY),
+                format to TravelFields(RappTravelField.DOCUMENT_TYPE),
             )
         for (fields in selections) {
             for ((content, selection) in selections) {
@@ -123,7 +124,7 @@ class UsbTravelAccessTest {
 
     @Test
     fun aNumberOnlyReadRejectsADifferentNumberInTheFirstFullRead() {
-        val selection = TravelFields(TravelFields.DOCUMENT_NUMBER)
+        val selection = TravelFields(RappTravelField.DOCUMENT_NUMBER)
         val fields = listOf("", "", "", "", "", "", "", "", "", "", "FIRST", "")
         decode(fields, selection).use { assertTrue(slot.checkout().accept(can, it)) }
         document(number = "OTHER").use { assertFalse(slot.checkout().accept(can, it)) }
@@ -161,7 +162,7 @@ class UsbTravelAccessTest {
     }
 
     private fun document(number: String? = "TEST"): TravelResult {
-        val selection = if (number == null) TravelFields.SURNAME else TravelFields.BINDING
+        val selection = if (number == null) RappTravelField.SURNAME.value.toInt() else TravelFields.BINDING
         val content =
             if (number == null) {
                 listOf("", "", "SAMPLE", "", "", "", "", "", "", "", "", "")

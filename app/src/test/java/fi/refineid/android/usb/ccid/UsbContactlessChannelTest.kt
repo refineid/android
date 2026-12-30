@@ -19,6 +19,7 @@ import fi.refineid.android.core.NativePin1State
 import fi.refineid.android.core.NativePinReferenceScheme
 import fi.refineid.android.core.PIN1_MINIMUM_LENGTH
 import fi.refineid.android.core.Pin1Submission
+import fi.refineid.android.core.PinRetries
 import fi.refineid.android.core.TravelObserver
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
@@ -90,7 +91,7 @@ internal class UsbContactlessChannelTest {
                 algorithm = AuthenticationSigningAlgorithm.RSA_PKCS1_SHA256,
                 inputMode = AuthenticationSigningInputMode.MESSAGE,
                 pin1 = firstPin,
-                input = byteArrayOf(1, 2, 3),
+                input = "first".encodeToByteArray(),
                 onBeforePinCommand = { pinCommandsStarted += 1 },
                 onPin1Accepted = { pinAccepted += 1 },
                 onPreflightRefreshed = { refreshedPreflights += it },
@@ -112,7 +113,7 @@ internal class UsbContactlessChannelTest {
                 algorithm = AuthenticationSigningAlgorithm.RSA_PKCS1_SHA256,
                 inputMode = AuthenticationSigningInputMode.MESSAGE,
                 pin1 = secondPin,
-                input = byteArrayOf(4, 5, 6),
+                input = "second".encodeToByteArray(),
                 onBeforePinCommand = { pinCommandsStarted += 1 },
                 onPin1Accepted = { pinAccepted += 1 },
                 onPreflightRefreshed = { refreshedPreflights += it },
@@ -169,7 +170,7 @@ internal class UsbContactlessChannelTest {
                 algorithm = AuthenticationSigningAlgorithm.RSA_PKCS1_SHA256,
                 inputMode = AuthenticationSigningInputMode.MESSAGE,
                 pin1 = syntheticPin(),
-                input = byteArrayOf(7),
+                input = "probe".encodeToByteArray(),
                 onBeforePinCommand = {},
                 onPin1Accepted = {},
             )
@@ -375,7 +376,7 @@ internal class UsbContactlessChannelTest {
         fun preflightRemaining(attempts: Int): NativePin1Preflight =
             NativePin1Preflight(
                 referenceScheme = NativePinReferenceScheme.CITIZEN,
-                state = NativePin1State.Remaining(attempts),
+                state = NativePin1State.Remaining(PinRetries(attempts)),
                 retryFloorPermits = attempts >= SAFETY_FLOOR,
             )
     }

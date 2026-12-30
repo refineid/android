@@ -16,7 +16,7 @@
 //! preflight refuses before the certificate read; the unlock then reads the
 //! counter in the directory PIN2 lives in and floors on that reading itself.
 
-use refineid_apdu::{CardTransport, TransportOutcome};
+use refineid_apdu::{CardTransport, PinRetries, TransportOutcome};
 use refineid_auth::{
     AuthError, Pin2, PinReferenceScheme, PinSlot, UnvalidatedSecret, VerifyOutcome,
 };
@@ -102,7 +102,7 @@ pub(crate) enum QualifiedSignFailure {
     /// The card rejected the submitted PIN2 without exhausting it.
     WrongPin {
         /// Attempts the card reports remaining, at least one.
-        retries_left: u8,
+        retries_left: PinRetries,
     },
     /// VERIFY returned a status outside the reviewed outcome vocabulary.
     VerificationRejected,
@@ -279,9 +279,7 @@ fn map_unlock_error<E>(error: QualifiedUnlockError<E>) -> QualifiedSignFailure {
             QualifiedSignFailure::PinLocked
         }
         QualifiedUnlockError::PinRefused(VerifyOutcome::WrongPin { retries_left }) => {
-            QualifiedSignFailure::WrongPin {
-                retries_left: retries_left.get(),
-            }
+            QualifiedSignFailure::WrongPin { retries_left }
         }
         QualifiedUnlockError::PinRefused(VerifyOutcome::Locked) => QualifiedSignFailure::PinLocked,
         QualifiedUnlockError::PinRefused(VerifyOutcome::Other(_)) => {
@@ -410,6 +408,7 @@ mod tests {
     /// Odd GET DATA instruction byte (ISO 7816-4:2020 section 11.4.2;
     /// FINEID S1 v4.2 section 3.15.2 Table 16).
     const GET_DATA_INS: u8 = 0xCB;
+    /// ISO/IEC 7816-4 command header, INS follows CLA.
     const INSTRUCTION_OFFSET: usize = 1;
     const REFERENCE_OFFSET: usize = 3;
     /// High byte of the PIN changed tag (`DF 2F`, FINEID S1 v4.2 section 3.15.3).
@@ -424,13 +423,13 @@ mod tests {
     /// Changed-flag value of a PIN already changed since manufacture (FINEID S1
     /// v4.2 section 3.15.3).
     const PIN_CHANGED_FLAG_CHANGED: u8 = 0x01;
-    const CHANGED_PIN_CONTAINER: [u8; 4] = [
+    const CHANGED_PIN_CONTAINER: &[u8] = &[
         PIN_CHANGED_TAG_HIGH,
         PIN_CHANGED_TAG_LOW,
         PIN_CHANGED_LEN,
         PIN_CHANGED_FLAG_CHANGED,
     ];
-    const UNCHANGED_PIN_CONTAINER: [u8; 4] = [
+    const UNCHANGED_PIN_CONTAINER: &[u8] = &[
         PIN_CHANGED_TAG_HIGH,
         PIN_CHANGED_TAG_LOW,
         PIN_CHANGED_LEN,
@@ -893,9 +892,7 @@ mod tests {
 
         assert!(matches!(
             result,
-            Err(QualifiedSignFailure::WrongPin {
-                retries_left: LOW_RETRIES
-            })
+            Err(QualifiedSignFailure::WrongPin { retries_left }) if retries_left == retries(LOW_RETRIES)
         ));
         assert_eq!(transport.credential_calls, 1);
         assert_eq!(transport.public_calls, PUBLIC_CALLS_BEFORE_PIN2);
@@ -1108,9 +1105,13 @@ mod tests {
             Err(QualifiedSignFailure::Pin2ChangeRequired)
         ));
         assert_eq!(transport.credential_calls, 0);
+        /// ISO/IEC 7816-4 interindustry class, plain command.
         const CLA_ISO: u8 = 0x00;
+        /// ISO/IEC 7816-4 GET DATA.
         const INS_GET_DATA: u8 = 0xCB;
+        /// FINEID S1 v4.2 section 3.15.2, GET DATA for PIN information.
         const P1_PIN_INFO: u8 = 0x00;
+        /// FINEID S1 v4.2 section 3.15.2, GET DATA for PIN information.
         const P2_PIN_INFO: u8 = 0xFF;
         const LC_PIN2_QUERY: u8 = 0x05;
         const TAG_CRT_AT: u8 = 0xA0;
@@ -1119,7 +1120,7 @@ mod tests {
         const LEN_PIN_REF: u8 = 0x01;
         const PIN2_REF_ESTONIAN: u8 = 0x82;
         const LE_ANY: u8 = 0x00;
-        const EXPECTED_GET_DATA: [u8; 11] = [
+        const EXPECTED_GET_DATA: &[u8] = &[
             CLA_ISO,
             INS_GET_DATA,
             P1_PIN_INFO,
@@ -1146,7 +1147,7 @@ mod tests {
         );
         assert_eq!(
             transport.public_commands[GET_DATA_INDEX].as_slice(),
-            &EXPECTED_GET_DATA
+            EXPECTED_GET_DATA
         );
     }
 

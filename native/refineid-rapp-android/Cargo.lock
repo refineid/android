@@ -535,7 +535,7 @@ checksum = "985ede7b27e96936c369ba18787c9178af0ef38d130792fc88e936242a7071c4"
 
 [[package]]
 name = "refineid-rapp"
-version = "26.12.29"
+version = "26.12.30"
 dependencies = [
  "base64ct",
  "chacha20poly1305",

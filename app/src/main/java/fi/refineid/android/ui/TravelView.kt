@@ -19,6 +19,7 @@ import fi.refineid.android.core.TravelReadConfirmation
 import fi.refineid.android.core.TravelResult
 import fi.refineid.android.core.TravelScan
 import fi.refineid.android.nfc.NfcIdentityProgress
+import fi.refineid.android.nfc.NfcObservation
 import fi.refineid.android.nfc.NfcReaderController
 import fi.refineid.android.nfc.NfcReaderSnapshot
 import fi.refineid.android.rapp.RappCardRoute
@@ -39,8 +40,6 @@ internal class TravelImage private constructor(
     val mime: String,
 ) {
     companion object {
-        private const val MAX_SIDE = 4096
-        private const val MAX_PIXELS = 2_000_000
         private const val MARKER_PREFIX: Byte = -1
         private const val JPEG_START: Byte = -40
 
@@ -50,15 +49,16 @@ internal class TravelImage private constructor(
         ): TravelImage? {
             val bitmap =
                 runCatching {
-                    ImageDecoder.decodeBitmap(ImageDecoder.createSource(ByteBuffer.wrap(bytes))) { decoder, info, _ ->
-                        val size = info.size
-                        require(size.width in 1..MAX_SIDE && size.height in 1..MAX_SIDE)
-                        require(size.width * size.height <= MAX_PIXELS)
-                        decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
-                        decoder.isMutableRequired = portraitPreview
-                    }
+                    ImageDecoder
+                        .decodeBitmap(ImageDecoder.createSource(ByteBuffer.wrap(bytes))) { decoder, info, _ ->
+                            TravelImageSize(info.size.width, info.size.height)
+                            decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+                            decoder.isMutableRequired = portraitPreview
+                        }.also {
+                            val size = TravelImageSize(it.width, it.height)
+                            if (portraitPreview) size.maskPortrait(it)
+                        }
                 }.getOrNull() ?: return null
-            if (portraitPreview) bitmap.maskPortraitPaper()
             // The native reader returns JPEG, JP2 or a raw JPEG 2000 codestream.
             return when {
                 bytes.firstOrNull() != MARKER_PREFIX -> TravelImage(bytes, bitmap, "jp2", "image/jp2")
@@ -70,13 +70,13 @@ internal class TravelImage private constructor(
 }
 
 internal enum class DocumentPicture(
-    val selection: Int,
+    private val selection: TravelFields,
 ) {
-    PORTRAIT(TravelFields.PORTRAIT),
-    SIGNATURE(TravelFields.SIGNATURE),
+    PORTRAIT(TravelFields.boundPortrait),
+    SIGNATURE(TravelFields.boundSignature),
     ;
 
-    fun fields() = TravelFields(TravelFields.BINDING or selection)
+    fun fields() = selection
 }
 
 internal class TravelDetails private constructor(
@@ -338,6 +338,7 @@ internal class TravelController(
         private set
     var passport by mutableStateOf<TravelDetails?>(null)
         private set
+    val hasNfcPassport: Boolean get() = passport != null && passportRegistration != null
     val identityProgress = nfc.identityProgress
     var passportPercent by mutableStateOf<Int?>(null)
         private set
@@ -349,6 +350,7 @@ internal class TravelController(
     fun readIdentity(
         can: CanSubmission,
         usb: Boolean,
+        observation: NfcObservation? = null,
     ) {
         clearPassport()
         identityProgress.prioritize(NfcIdentityProgress.Priority.DOCUMENT, true)
@@ -379,7 +381,7 @@ internal class TravelController(
             )
         activeMeter = if (usb) reader.contactlessProgress else identityProgress
         activeRead = read
-        if (usb) reader.readDocument(read) else nfc.readDocument(read)
+        if (usb) reader.readDocument(read) else nfc.readDocument(read, observation)
     }
 
     /** Only an explicit foreground NFC passport can supply verified standalone responses. */
@@ -401,6 +403,7 @@ internal class TravelController(
         passportInsertion = if (usb) reader.authenticationSessionGeneration else null
         if (!usb && passportRegistration == null) passportRegistration = tapSnapshot().registrationGeneration
         passport = details
+        openPassport()
     }
 
     fun openPassport() {
@@ -614,7 +617,7 @@ internal class TravelController(
         val localCard = current.opensLocalCard(picture)
         return TravelScan(
             current.identity,
-            remote?.fields ?: picture?.fields() ?: TravelFields(TravelFields.DETAILS),
+            remote?.fields ?: picture?.fields() ?: TravelFields.text,
             can ?: current.access?.copy(),
             onDetected = {
                 if (!current.usb && remote != null && !remote.waiting(false)) remote.revoke()

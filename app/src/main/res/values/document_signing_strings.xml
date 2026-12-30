@@ -18,6 +18,7 @@
     <string name="document_valid_revocation_checked">Document intact — revocation checked</string>
     <string name="document_invalid">Invalid signature</string>
     <string name="document_unsigned">No signature found</string>
+    <string name="document_too_large">The document is too large to verify</string>
     <string name="document_malformed">Unreadable signature</string>
     <string name="document_anchors_unavailable">Trust lists unavailable</string>
     <string name="document_anchors_stale">Trust lists are out of date</string>

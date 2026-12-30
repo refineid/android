@@ -81,7 +81,7 @@ internal enum class SignatureFormat {
  *    - "Allekirjoita asiakirja(t) (PDF)" (only if all selected files are PDFs)
  *    - "Allekirjoita salkku (ASiC-E)"
  */
-@Suppress("FunctionName", "ktlint:standard:function-naming")
+@Suppress("ktlint:standard:function-naming")
 @Composable
 internal fun DocumentSigningCard(
     hasDocument: Boolean,
@@ -131,11 +131,11 @@ internal fun DocumentSigningCard(
                 .testTag(UiAutomationIds.DOCUMENT_SIGNING_CARD),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
         elevation = CardDefaults.cardElevation(defaultElevation = DOCUMENT_CARD_ELEVATION),
-        shape = RoundedCornerShape(DOCUMENT_CARD_CORNER_RADIUS),
+        shape = RoundedCornerShape(AppLayout.largeRadius),
     ) {
         Column(
-            modifier = Modifier.padding(DOCUMENT_CARD_PADDING),
-            verticalArrangement = Arrangement.spacedBy(DOCUMENT_ITEM_SPACING),
+            modifier = Modifier.padding(AppLayout.sectionPadding),
+            verticalArrangement = Arrangement.spacedBy(AppLayout.rowPadding),
         ) {
             if (!hasDocument) {
                 Button(
@@ -156,18 +156,21 @@ internal fun DocumentSigningCard(
                         Modifier
                             .fillMaxWidth()
                             .testTag(UiAutomationIds.DOCUMENT_CHOOSE_ACTION),
-                    shape = RoundedCornerShape(12.dp),
+                    shape = RoundedCornerShape(AppLayout.panelRadius),
                     colors =
                         CardDefaults.outlinedCardColors(
-                            containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
+                            containerColor =
+                                MaterialTheme.colorScheme.surfaceVariant.copy(
+                                    alpha = AppLayout.PANEL_ALPHA,
+                                ),
                         ),
                 ) {
                     Column(
                         modifier =
                             Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 16.dp, vertical = 12.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                                .padding(horizontal = AppLayout.contentPadding, vertical = AppLayout.rowGap),
+                        verticalArrangement = Arrangement.spacedBy(AppLayout.labelGap),
                     ) {
                         documentNames.forEach { name ->
                             Text(
@@ -255,7 +258,7 @@ internal val Pin2InputTransformation =
         }
     }
 
-@Suppress("FunctionName", "ktlint:standard:function-naming")
+@Suppress("ktlint:standard:function-naming")
 @Composable
 private fun DocumentSigningStatusText(
     status: DocumentSigningStatus,
@@ -365,7 +368,4 @@ private fun cardFailureMessage(status: DocumentSigningStatus): Int =
         else -> R.string.no_card
     }
 
-private val DOCUMENT_CARD_PADDING = 20.dp
-private val DOCUMENT_ITEM_SPACING = 14.dp
-private val DOCUMENT_CARD_CORNER_RADIUS = 22.dp
 private val DOCUMENT_CARD_ELEVATION = 2.dp

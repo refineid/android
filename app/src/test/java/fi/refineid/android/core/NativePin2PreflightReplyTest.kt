@@ -28,19 +28,19 @@ class NativePin2PreflightReplyTest {
                             true,
                         ),
                     scheme = NativePinReferenceScheme.ORGANIZATIONAL,
-                    state = NativePin2State.Remaining(SAFE_RETRY_COUNT),
+                    state = NativePin2State.Remaining(PinRetries(SAFE_RETRY_COUNT)),
                     permitted = true,
                 ),
                 Case(
                     wire = success(PIN_REFERENCE_CITIZEN, PIN2_STATE_REMAINING, LAST_RETRY_COUNT, false),
                     scheme = NativePinReferenceScheme.CITIZEN,
-                    state = NativePin2State.Remaining(LAST_RETRY_COUNT),
+                    state = NativePin2State.Remaining(PinRetries(LAST_RETRY_COUNT)),
                     permitted = false,
                 ),
                 Case(
                     wire = success(PIN_REFERENCE_CITIZEN, PIN2_STATE_REMAINING, EXHAUSTED_RETRY_COUNT, true),
                     scheme = NativePinReferenceScheme.CITIZEN,
-                    state = NativePin2State.Remaining(EXHAUSTED_RETRY_COUNT),
+                    state = NativePin2State.Remaining(PinRetries(EXHAUSTED_RETRY_COUNT)),
                     permitted = true,
                 ),
                 Case(
@@ -82,31 +82,31 @@ class NativePin2PreflightReplyTest {
                 Case(
                     wire = success(PIN_REFERENCE_ESTONIAN, PIN2_STATE_REMAINING, LOW_SAFE_RETRY_COUNT, true),
                     scheme = NativePinReferenceScheme.ESTONIAN,
-                    state = NativePin2State.Remaining(LOW_SAFE_RETRY_COUNT),
+                    state = NativePin2State.Remaining(PinRetries(LOW_SAFE_RETRY_COUNT)),
                     permitted = true,
                 ),
                 Case(
                     wire = success(PIN_REFERENCE_ESTONIAN, PIN2_STATE_REMAINING, LAST_RETRY_COUNT, false),
                     scheme = NativePinReferenceScheme.ESTONIAN,
-                    state = NativePin2State.Remaining(LAST_RETRY_COUNT),
+                    state = NativePin2State.Remaining(PinRetries(LAST_RETRY_COUNT)),
                     permitted = false,
                 ),
                 Case(
                     wire = success(PIN_REFERENCE_ESTONIAN, PIN2_STATE_REMAINING, EXHAUSTED_RETRY_COUNT, true),
                     scheme = NativePinReferenceScheme.ESTONIAN,
-                    state = NativePin2State.Remaining(EXHAUSTED_RETRY_COUNT),
+                    state = NativePin2State.Remaining(PinRetries(EXHAUSTED_RETRY_COUNT)),
                     permitted = true,
                 ),
                 Case(
                     wire = success(PIN_REFERENCE_ESTONIAN, PIN2_STATE_REMAINING, ABOVE_ESTONIAN_RETRY_COUNT, false),
                     scheme = NativePinReferenceScheme.ESTONIAN,
-                    state = NativePin2State.Remaining(ABOVE_ESTONIAN_RETRY_COUNT),
+                    state = NativePin2State.Remaining(PinRetries(ABOVE_ESTONIAN_RETRY_COUNT)),
                     permitted = false,
                 ),
                 Case(
                     wire = success(PIN_REFERENCE_ESTONIAN, PIN2_STATE_REMAINING, FINEID_MAX_RETRY_COUNT, false),
                     scheme = NativePinReferenceScheme.ESTONIAN,
-                    state = NativePin2State.Remaining(FINEID_MAX_RETRY_COUNT),
+                    state = NativePin2State.Remaining(PinRetries(FINEID_MAX_RETRY_COUNT)),
                     permitted = false,
                 ),
             )
@@ -173,7 +173,7 @@ class NativePin2PreflightReplyTest {
     @Test
     fun retryStateRejectsValuesOutsideTheWireNibble() {
         assertThrows(IllegalArgumentException::class.java) {
-            NativePin2State.Remaining(FIRST_RETRY_COUNT_OUTSIDE_WIRE_NIBBLE)
+            NativePin2State.Remaining(PinRetries(FIRST_RETRY_COUNT_OUTSIDE_WIRE_NIBBLE))
         }
     }
 

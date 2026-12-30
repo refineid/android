@@ -67,7 +67,7 @@ internal fun RappRequesterPairingScreen(
     // a second vertical scroll inside it would be measured unbounded.
     Column(
         modifier = modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(16.dp),
+        verticalArrangement = Arrangement.spacedBy(AppLayout.contentPadding),
     ) {
         RemoteUseSwitchCard(
             checked = remoteUseEnabled,
@@ -149,7 +149,7 @@ private fun RemoteUseSwitchCard(
             modifier =
                 Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                    .padding(horizontal = AppLayout.contentPadding, vertical = AppLayout.rowGap),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {

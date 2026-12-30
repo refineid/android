@@ -18,11 +18,11 @@ mod ccid_transport;
 mod certificate_validity;
 mod citizen_issuers;
 mod contactless;
-mod contactless_profile;
 mod jni_card_exchange;
 mod organization_card;
 mod organization_jni;
 mod pin_status;
+mod portrait;
 mod qualified_signer;
 mod timestamp_trust;
 mod travel;
@@ -89,6 +89,11 @@ const CARD_ACCESS_TRANSPORT_ERROR: u8 = 4;
 const CARD_ACCESS_INVALID: u8 = 5;
 
 const CARD_KIND_UNKNOWN: u8 = 0;
+const ENTRY_MANUAL: jint = 0;
+const ENTRY_PASSPORT_CAN: jint = 1;
+const ENTRY_IDENTITY_CARD: jint = 2;
+const ENTRY_CITIZEN_CAN: jint = 3;
+const ENTRY_ORGANIZATION_PIN1: jint = 4;
 const CARD_KIND_PERSONAL: u8 = 1;
 const CARD_KIND_ORGANIZATION: u8 = 2;
 
@@ -180,7 +185,7 @@ const MAXIMUM_AUTHENTICATION_MESSAGE_LENGTH: usize = 1_024 * 1_024;
 const MAXIMUM_EXPECTED_CERTIFICATE_LENGTH: usize = 16 * 1_024;
 const JAVA_ARRAY_CLEAR_CHUNK_LENGTH: usize = 64;
 
-const _: NativeMethod = jni::native_method! {
+const _: NativeMethod = ::jni::native_method! {
     java_type = "fi.refineid.android.core.NativeCcidSession",
     static extern fn ccid_connect_native(
         raw_descriptors: [jbyte],
@@ -192,22 +197,22 @@ const _: NativeMethod = jni::native_method! {
     ) -> [jbyte],
 };
 
-const _: NativeMethod = jni::native_method! {
+const _: NativeMethod = ::jni::native_method! {
     java_type = "fi.refineid.android.core.NativeCcidSession",
     static extern fn ccid_disconnect_native() -> jint,
 };
 
-const _: NativeMethod = jni::native_method! {
+const _: NativeMethod = ::jni::native_method! {
     java_type = "fi.refineid.android.core.NativeCcidSession",
     static extern fn ccid_is_card_present_native() -> jboolean,
 };
 
-const _: NativeMethod = jni::native_method! {
+const _: NativeMethod = ::jni::native_method! {
     java_type = "fi.refineid.android.core.NativeQualifiedCore",
     static extern fn read_qualified_certificate_native(callback: JObject) -> [jbyte],
 };
 
-const _: NativeMethod = jni::native_method! {
+const _: NativeMethod = ::jni::native_method! {
     java_type = "fi.refineid.android.core.NativePin1Verification",
     static extern fn verify_pin1_native(
         held_session_owner: jint,
@@ -216,7 +221,7 @@ const _: NativeMethod = jni::native_method! {
     ) -> [jbyte],
 };
 
-const _: NativeMethod = jni::native_method! {
+const _: NativeMethod = ::jni::native_method! {
     java_type = "fi.refineid.android.core.NativeCore",
     static extern fn authenticate_and_sign_native(
         request: jint,
@@ -226,7 +231,7 @@ const _: NativeMethod = jni::native_method! {
     ) -> [jbyte],
 };
 
-const _: NativeMethod = jni::native_method! {
+const _: NativeMethod = ::jni::native_method! {
     java_type = "fi.refineid.android.core.NativeQualifiedCore",
     static extern fn qualified_sign_native(
         algorithm: jint,
@@ -237,52 +242,57 @@ const _: NativeMethod = jni::native_method! {
     ) -> [jbyte],
 };
 
-const _: NativeMethod = jni::native_method! {
+const _: NativeMethod = ::jni::native_method! {
     java_type = "fi.refineid.android.core.NativeCore",
     static extern fn probe_pin1_status_native(callback: JObject) -> [jbyte],
 };
 
-const _: NativeMethod = jni::native_method! {
+const _: NativeMethod = ::jni::native_method! {
     java_type = "fi.refineid.android.core.NativeQualifiedCore",
     static extern fn probe_pin2_status_native(callback: JObject) -> [jbyte],
 };
 
-const _: NativeMethod = jni::native_method! {
+const _: NativeMethod = ::jni::native_method! {
+    java_type = "fi.refineid.android.core.NativeCore",
+    static extern fn parse_card_certificate_native(der: [jbyte]) -> [jbyte],
+};
+
+const _: NativeMethod = ::jni::native_method! {
     java_type = "fi.refineid.android.core.NativeCore",
     static extern fn read_authentication_certificate_native(callback: JObject) -> [jbyte],
 };
 
-const _: NativeMethod = jni::native_method! {
+const _: NativeMethod = ::jni::native_method! {
     java_type = "fi.refineid.android.core.NativeCore",
     static extern fn select_pkcs15_application_native(callback: JObject) -> jint,
 };
 
-const _: NativeMethod = jni::native_method! {
+const _: NativeMethod = ::jni::native_method! {
     java_type = "fi.refineid.android.core.NativeCardCa",
     static extern fn read_card_root_ca_certificate_native() -> [jbyte],
 };
 
-const _: NativeMethod = jni::native_method! {
+const _: NativeMethod = ::jni::native_method! {
     java_type = "fi.refineid.android.core.NativeCardCa",
     static extern fn read_card_intermediate_ca_certificate_native() -> [jbyte],
 };
 
-const _: NativeMethod = jni::native_method! {
+const _: NativeMethod = ::jni::native_method! {
     java_type = "fi.refineid.android.core.NativeCardCa",
     static extern fn last_ca_read_answer_native(slot: jint) -> jint,
 };
 
-const _: NativeMethod = jni::native_method! {
+const _: NativeMethod = ::jni::native_method! {
     java_type = "fi.refineid.android.core.NativeContactlessCore",
-    static extern fn contactless_profile_native(history: [jbyte]) -> jint,
+    static extern fn contactless_entry_native(history: [jbyte], kind: jint, remaining: jint) -> jint,
 };
 
-const _: NativeMethod = jni::native_method! {
+const _: NativeMethod = ::jni::native_method! {
     java_type = "fi.refineid.android.core.NativeContactlessCore",
     static extern fn probe_card_access_native(callback: JObject) -> [jbyte],
 };
 
-const _: NativeMethod = jni::native_method! {
+const _: NativeMethod = ::jni::native_method! {
     java_type = "fi.refineid.android.core.NativeContactlessCore",
     static extern fn contactless_authenticate_and_sign_native(
         can: [jbyte],
@@ -293,7 +303,7 @@ const _: NativeMethod = jni::native_method! {
     ) -> [jbyte],
 };
 
-const _: NativeMethod = jni::native_method! {
+const _: NativeMethod = ::jni::native_method! {
     java_type = "fi.refineid.android.core.NativeContactlessCore",
     static extern fn contactless_read_qualified_certificate_native(
         can: [jbyte],
@@ -301,7 +311,7 @@ const _: NativeMethod = jni::native_method! {
     ) -> [jbyte],
 };
 
-const _: NativeMethod = jni::native_method! {
+const _: NativeMethod = ::jni::native_method! {
     java_type = "fi.refineid.android.core.NativeContactlessCore",
     static extern fn contactless_probe_pin2_native(
         can: [jbyte],
@@ -309,7 +319,7 @@ const _: NativeMethod = jni::native_method! {
     ) -> [jbyte],
 };
 
-const _: NativeMethod = jni::native_method! {
+const _: NativeMethod = ::jni::native_method! {
     java_type = "fi.refineid.android.core.NativeContactlessCore",
     static extern fn contactless_qualified_sign_native(
         can: [jbyte],
@@ -321,7 +331,7 @@ const _: NativeMethod = jni::native_method! {
     ) -> [jbyte],
 };
 
-const _: NativeMethod = jni::native_method! {
+const _: NativeMethod = ::jni::native_method! {
     java_type = "fi.refineid.android.core.NativeContactlessSession",
     static extern fn contactless_connect_native(
         owner: jint,
@@ -333,7 +343,7 @@ const _: NativeMethod = jni::native_method! {
     ) -> [jbyte],
 };
 
-const _: NativeMethod = jni::native_method! {
+const _: NativeMethod = ::jni::native_method! {
     java_type = "fi.refineid.android.core.NativeContactlessSession",
     static extern fn contactless_authenticate_and_sign_on_session_native(
         owner: jint,
@@ -344,7 +354,7 @@ const _: NativeMethod = jni::native_method! {
     ) -> [jbyte],
 };
 
-const _: NativeMethod = jni::native_method! {
+const _: NativeMethod = ::jni::native_method! {
     java_type = "fi.refineid.android.core.NativeContactlessSession",
     static extern fn contactless_read_qualified_certificate_on_session_native(
         owner: jint,
@@ -352,7 +362,7 @@ const _: NativeMethod = jni::native_method! {
     ) -> [jbyte],
 };
 
-const _: NativeMethod = jni::native_method! {
+const _: NativeMethod = ::jni::native_method! {
     java_type = "fi.refineid.android.core.NativeContactlessSession",
     static extern fn contactless_probe_pin2_on_session_native(
         owner: jint,
@@ -360,7 +370,7 @@ const _: NativeMethod = jni::native_method! {
     ) -> [jbyte],
 };
 
-const _: NativeMethod = jni::native_method! {
+const _: NativeMethod = ::jni::native_method! {
     java_type = "fi.refineid.android.core.NativeContactlessSession",
     static extern fn contactless_qualified_sign_on_session_native(
         owner: jint,
@@ -372,12 +382,12 @@ const _: NativeMethod = jni::native_method! {
     ) -> [jbyte],
 };
 
-const _: NativeMethod = jni::native_method! {
+const _: NativeMethod = ::jni::native_method! {
     java_type = "fi.refineid.android.core.NativeContactlessSession",
     static extern fn contactless_close_native(owner: jint) -> jint,
 };
 
-const _: NativeMethod = jni::native_method! {
+const _: NativeMethod = ::jni::native_method! {
     java_type = "fi.refineid.android.core.NativeCardManagement",
     static extern fn probe_credential_health_native(
         channel_mode: jint,
@@ -387,7 +397,7 @@ const _: NativeMethod = jni::native_method! {
     ) -> [jbyte],
 };
 
-const _: NativeMethod = jni::native_method! {
+const _: NativeMethod = ::jni::native_method! {
     java_type = "fi.refineid.android.core.NativeCardManagement",
     static extern fn manage_pin_native(
         channel_mode: jint,
@@ -399,7 +409,7 @@ const _: NativeMethod = jni::native_method! {
     ) -> [jbyte],
 };
 
-const _: NativeMethod = jni::native_method! {
+const _: NativeMethod = ::jni::native_method! {
     java_type = "fi.refineid.android.core.NativeCardManagement",
     static extern fn activate_card_native(
         channel_mode: jint,
@@ -474,6 +484,24 @@ fn select_pkcs15_application_native<'local>(
     Ok(map_pkcs15_selection_result(result))
 }
 
+/// Remote and primed certificates use the same DER and named-curve validation
+/// as local card reads. This operation never touches the card transport.
+fn parse_card_certificate_native<'local>(
+    env: &mut Env<'local>,
+    _class: JClass<'local>,
+    der: JByteArray<'local>,
+) -> Result<JByteArray<'local>, jni::errors::Error> {
+    let len = der.len(env)?;
+    if len == 0 || len > MAXIMUM_EXPECTED_CERTIFICATE_LENGTH {
+        return one_byte_reply(env, CERTIFICATE_INVALID);
+    }
+    let input = refineid_x509::UnvalidatedCertificate::new(env.convert_byte_array(&der)?);
+    let mut reply = encode_certificate_reply(CardCertificate::from_unvalidated(input));
+    let result = env.byte_array_from_slice(&reply);
+    reply.fill(0);
+    result
+}
+
 fn read_authentication_certificate_native<'local>(
     env: &mut Env<'local>,
     _class: JClass<'local>,
@@ -516,13 +544,36 @@ fn read_qualified_certificate_native<'local>(
     java_reply
 }
 
-fn contactless_profile_native<'local>(
+fn contactless_entry_native<'local>(
     env: &mut Env<'local>,
     _class: JClass<'local>,
     history: JByteArray<'local>,
+    kind: jint,
+    remaining: jint,
 ) -> Result<jint, jni::errors::Error> {
+    use refineid_apdu::PinRetries;
+    use refineid_auth::PinStatus;
+    use refineid_card_ops::document::{ContactlessEntry, DocumentRegistry};
+    use refineid_pace::CanCardType;
+    let access = match u8::try_from(kind).ok() {
+        Some(CARD_KIND_PERSONAL) => Some(CanCardType::Personal),
+        Some(CARD_KIND_ORGANIZATION) => Some(CanCardType::Organisation),
+        _ => None,
+    };
+    let pin1 = u8::try_from(remaining)
+        .ok()
+        .and_then(PinRetries::from_nibble)
+        .map_or(PinStatus::NoInfo, PinStatus::Remaining);
     let history = env.convert_byte_array(&history)?;
-    Ok(contactless_profile::Profile::from_history(&history) as jint)
+    Ok(
+        match DocumentRegistry::contactless_entry(access, &history, pin1) {
+            ContactlessEntry::Manual => ENTRY_MANUAL,
+            ContactlessEntry::PassportCan => ENTRY_PASSPORT_CAN,
+            ContactlessEntry::IdentityCard => ENTRY_IDENTITY_CARD,
+            ContactlessEntry::CitizenCan => ENTRY_CITIZEN_CAN,
+            ContactlessEntry::OrganizationPin1 => ENTRY_ORGANIZATION_PIN1,
+        },
+    )
 }
 
 fn probe_card_access_native<'local>(
@@ -600,15 +651,15 @@ fn contactless_connect_native<'local>(
                 jni::objects::JValue::Int(accepted),
                 jni::objects::JValue::Int(total),
             ];
-            let method = jni::jni_str!("readProgress");
-            let signature = jni::jni_sig!((jint, jint) -> void);
+            let method = ::jni::jni_str!("readProgress");
+            let signature = ::jni::jni_sig!((jint, jint) -> void);
             match (owner, &target) {
                 (ContactlessSessionOwner::Nfc, Some(target)) => env
                     .call_method(target.as_obj(), method, signature, &args)?
                     .v(),
                 (ContactlessSessionOwner::UsbCcid, _) => env
                     .call_static_method(
-                        jni::jni_str!("fi/refineid/android/usb/ccid/UsbContactlessProgress"),
+                        ::jni::jni_str!("fi/refineid/android/usb/ccid/UsbContactlessProgress"),
                         method,
                         signature,
                         &args,
@@ -1470,9 +1521,9 @@ pub(crate) fn jni_authentication_sign_reply<'local>(
     // A missing guard method must never downgrade a held PIN to manual entry.
     let held = env
         .call_static_method(
-            jni::jni_str!("fi/refineid/android/core/WebEidCommandGuard"),
-            jni::jni_str!("isHeld"),
-            jni::jni_sig!(() -> jboolean),
+            ::jni::jni_str!("fi/refineid/android/core/WebEidCommandGuard"),
+            ::jni::jni_str!("isHeld"),
+            ::jni::jni_sig!(() -> jboolean),
             &[],
         )?
         .z()?;
@@ -1483,9 +1534,9 @@ pub(crate) fn jni_authentication_sign_reply<'local>(
         vm.as_ref().is_some_and(|vm| {
             vm.attach_current_thread(|env| {
                 env.call_static_method(
-                    jni::jni_str!("fi/refineid/android/core/WebEidCommandGuard"),
-                    jni::jni_str!("isLive"),
-                    jni::jni_sig!(() -> jboolean),
+                    ::jni::jni_str!("fi/refineid/android/core/WebEidCommandGuard"),
+                    ::jni::jni_str!("isLive"),
+                    ::jni::jni_sig!(() -> jboolean),
                     &[],
                 )?
                 .z()
@@ -1874,7 +1925,7 @@ fn encode_pin_preflight_reply(result: Result<PinPreflight, PinPreflightFailure>)
         Ok(preflight) => {
             let (state, retries) = match preflight.state {
                 PinState::Verified => (PIN_STATE_VERIFIED, NO_RETRY_COUNT),
-                PinState::Remaining(retries) => (PIN_STATE_REMAINING, retries),
+                PinState::Remaining(retries) => (PIN_STATE_REMAINING, retries.get()),
                 PinState::Locked => (PIN_STATE_LOCKED, NO_RETRY_COUNT),
                 PinState::NoInformation => (PIN_STATE_NO_INFORMATION, NO_RETRY_COUNT),
                 PinState::Unrecognised => (PIN_STATE_UNRECOGNISED, NO_RETRY_COUNT),
@@ -1944,7 +1995,7 @@ fn encode_authentication_signature_reply(
             reply
         }
         Err(AuthenticationSignFailure::WrongPin { retries_left }) => {
-            vec![AUTHENTICATION_SIGNATURE_WRONG_PIN, retries_left]
+            vec![AUTHENTICATION_SIGNATURE_WRONG_PIN, retries_left.get()]
         }
         Err(failure) => vec![match failure {
             AuthenticationSignFailure::InvalidPin => AUTHENTICATION_SIGNATURE_INVALID_PIN,
@@ -1979,7 +2030,7 @@ fn encode_qualified_signature_reply(
             reply
         }
         Err(QualifiedSignFailure::WrongPin { retries_left }) => {
-            vec![QUALIFIED_SIGNATURE_WRONG_PIN, retries_left]
+            vec![QUALIFIED_SIGNATURE_WRONG_PIN, retries_left.get()]
         }
         Err(failure) => vec![match failure {
             QualifiedSignFailure::InvalidPin => QUALIFIED_SIGNATURE_INVALID_PIN,
@@ -2101,6 +2152,10 @@ mod tests {
     const QUALIFIED_REQUEST_ABOVE_RANGE: i32 = QUALIFIED_PREHASHED_ECDSA_P384_SHA384 as i32 + 1;
     const SYNTHETIC_REJECTED_STATUS_WORD: u16 = 0x6a82;
     const SYNTHETIC_CERT_SERIAL: u8 = 1;
+    fn synthetic_retries(count: u8) -> refineid_apdu::PinRetries {
+        refineid_apdu::PinRetries::from_nibble(count).expect("synthetic retry count")
+    }
+
     const SYNTHETIC_PIN_RETRY_COUNT: u8 = 3;
     const PIN_PREFLIGHT_RETRY_COUNT_OFFSET: usize = 3;
 
@@ -2413,7 +2468,7 @@ mod tests {
             cert,
             PinPreflight {
                 scheme: PinReferenceScheme::Citizen,
-                state: PinState::Remaining(SYNTHETIC_PIN_RETRY_COUNT),
+                state: PinState::Remaining(synthetic_retries(SYNTHETIC_PIN_RETRY_COUNT)),
                 retry_floor_permits: true,
             },
         ));
@@ -2469,7 +2524,7 @@ mod tests {
     fn encodes_pin_preflight_without_raw_card_values() {
         let success = encode_pin_preflight_reply(Ok(PinPreflight {
             scheme: PinReferenceScheme::Citizen,
-            state: PinState::Remaining(SYNTHETIC_PIN_RETRY_COUNT),
+            state: PinState::Remaining(synthetic_retries(SYNTHETIC_PIN_RETRY_COUNT)),
             retry_floor_permits: true,
         }));
         assert_eq!(
@@ -2486,7 +2541,7 @@ mod tests {
         assert_ne!(success[PIN_PREFLIGHT_RETRY_COUNT_OFFSET], NO_RETRY_COUNT);
         let organizational = encode_pin_preflight_reply(Ok(PinPreflight {
             scheme: PinReferenceScheme::Organizational,
-            state: PinState::Remaining(SYNTHETIC_PIN_RETRY_COUNT),
+            state: PinState::Remaining(synthetic_retries(SYNTHETIC_PIN_RETRY_COUNT)),
             retry_floor_permits: true,
         }));
         assert_eq!(
@@ -2501,7 +2556,7 @@ mod tests {
         );
         let estonian = encode_pin_preflight_reply(Ok(PinPreflight {
             scheme: PinReferenceScheme::Estonian,
-            state: PinState::Remaining(SYNTHETIC_PIN_RETRY_COUNT),
+            state: PinState::Remaining(synthetic_retries(SYNTHETIC_PIN_RETRY_COUNT)),
             retry_floor_permits: true,
         }));
         assert_eq!(
@@ -2595,13 +2650,13 @@ mod tests {
         const SYNTHETIC_RETRIES_LEFT: u8 = 2;
         assert_eq!(
             encode_authentication_signature_reply(Err(AuthenticationSignFailure::WrongPin {
-                retries_left: SYNTHETIC_RETRIES_LEFT,
+                retries_left: synthetic_retries(SYNTHETIC_RETRIES_LEFT),
             })),
             vec![AUTHENTICATION_SIGNATURE_WRONG_PIN, SYNTHETIC_RETRIES_LEFT]
         );
         assert_eq!(
             encode_qualified_signature_reply(Err(QualifiedSignFailure::WrongPin {
-                retries_left: SYNTHETIC_RETRIES_LEFT,
+                retries_left: synthetic_retries(SYNTHETIC_RETRIES_LEFT),
             })),
             vec![QUALIFIED_SIGNATURE_WRONG_PIN, SYNTHETIC_RETRIES_LEFT]
         );

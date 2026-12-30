@@ -1379,7 +1379,10 @@ mod tests {
             Some(ContactlessSessionOwner::UsbCcid)
         );
         assert_eq!(ContactlessSessionOwner::from_wire(SESSION_OWNER_NONE), None);
-        assert_eq!(ContactlessSessionOwner::from_wire(2), None);
+        assert_eq!(
+            ContactlessSessionOwner::from_wire(SESSION_OWNER_USB_CCID + 1),
+            None
+        );
     }
 
     #[test]
@@ -1442,36 +1445,45 @@ mod tests {
     /// at the first handshake round.
     struct CardAccessExchange {
         file: Vec<u8>,
-        can_status: [u8; 2],
-        org_pin1_status: [u8; 2],
+        can_status: [u8; size_of::<u16>()],
+        org_pin1_status: [u8; size_of::<u16>()],
         blocks: Vec<Vec<u8>>,
     }
 
+    /// ISO/IEC 7816-4 SELECT FILE.
     const INS_SELECT: u8 = 0xA4;
+    /// ISO/IEC 7816-4 READ BINARY.
     const INS_READ_BINARY: u8 = 0xB0;
+    /// ISO/IEC 7816-4 MANAGE SECURITY ENVIRONMENT.
     const INS_MSE: u8 = 0x22;
+    /// ISO/IEC 7816-4 GENERAL AUTHENTICATE.
     const INS_GENERAL_AUTHENTICATE: u8 = 0x86;
+    /// ISO/IEC 7816-4 command header (CLA, INS, P1, P2).
     const INS_INDEX: usize = 1;
+    /// ISO/IEC 7816-4 command header (CLA, INS, P1, P2).
     const P1_INDEX: usize = 2;
+    /// ISO/IEC 7816-4 command header (CLA, INS, P1, P2).
     const P2_INDEX: usize = 3;
-    const LE_MAX_READ: usize = 256;
-    const SW_SUCCESS: [u8; 2] = StatusWord::Success.as_u16().to_be_bytes();
-    const SW_REFERENCE_NOT_FOUND: [u8; 2] =
+    /// ISO/IEC 7816-4 READ BINARY, short Le zero requests the full range.
+    const LE_MAX_READ: usize = u8::MAX as usize + 1;
+    const SW_SUCCESS: [u8; size_of::<u16>()] = StatusWord::Success.as_u16().to_be_bytes();
+    const SW_REFERENCE_NOT_FOUND: [u8; size_of::<u16>()] =
         StatusWord::ReferenceDataNotFound.as_u16().to_be_bytes();
-    const SW_FILE_NOT_FOUND: [u8; 2] = StatusWord::FileNotFound.as_u16().to_be_bytes();
+    const SW_FILE_NOT_FOUND: [u8; size_of::<u16>()] =
+        StatusWord::FileNotFound.as_u16().to_be_bytes();
     const TAG_OID: u8 = 0x06;
     const TAG_INTEGER: u8 = 0x02;
     const TAG_SEQUENCE: u8 = 0x30;
     const TAG_SET: u8 = 0x31;
     const PACE_VERSION: u8 = 2;
     /// `id-PACE-ECDH-GM-AES-CBC-CMAC-256` (BSI TR-03110-3 section A.1.1.1).
-    const ID_PACE_GM_256: [u8; 10] = [0x04, 0x00, 0x7F, 0x00, 0x07, 0x02, 0x02, 0x04, 0x02, 0x04];
+    const ID_PACE_GM_256: &[u8] = &[0x04, 0x00, 0x7F, 0x00, 0x07, 0x02, 0x02, 0x04, 0x02, 0x04];
     /// Password-reference object naming the CAN (BSI TR-03110-3 section B.14.1).
-    const MSE_NAMES_CAN: [u8; 3] = [0x83, 0x01, 0x02];
+    const MSE_NAMES_CAN: &[u8] = &[0x83, 0x01, 0x02];
     /// Password-reference object naming organizational PIN 1 (FINEID S4-2 v4.0 section 4.2).
-    const MSE_NAMES_ORG_PIN1: [u8; 3] = [0x83, 0x01, 0x03];
+    const MSE_NAMES_ORG_PIN1: &[u8] = &[0x83, 0x01, 0x03];
     /// Password-reference object naming organizational PUK (FINEID S4-2 v4.0 section 4.3).
-    const MSE_NAMES_ORG_PUK: [u8; 3] = [0x83, 0x01, 0x12];
+    const MSE_NAMES_ORG_PUK: &[u8] = &[0x83, 0x01, 0x12];
 
     impl SingleBlockExchange for CardAccessExchange {
         fn exchange_public(&mut self, block: &[u8]) -> SingleExchangeOutcome {
@@ -1520,12 +1532,12 @@ mod tests {
 
     fn card_access_exchange_with_statuses(
         domain: refineid_pace::PaceDomain,
-        can_status: [u8; 2],
-        org_pin1_status: [u8; 2],
+        can_status: [u8; size_of::<u16>()],
+        org_pin1_status: [u8; size_of::<u16>()],
     ) -> CardAccessExchange {
         let mut fields = refineid_ber::BerEncoder::default();
         fields
-            .push_tlv(TAG_OID, &ID_PACE_GM_256)
+            .push_tlv(TAG_OID, ID_PACE_GM_256)
             .expect("the OID encodes");
         fields
             .push_tlv(TAG_INTEGER, &[PACE_VERSION])
@@ -1715,15 +1727,14 @@ mod tests {
             SW_REFERENCE_NOT_FOUND,
             SW_REFERENCE_NOT_FOUND,
         );
-        let info = exchange.file.clone();
-        let mixed: Vec<u8> = [
-            info.get(2..).expect("the SET has a header"),
-            card_access_exchange(refineid_pace::PaceDomain::BrainpoolP384r1)
-                .file
-                .get(2..)
-                .expect("the SET has a header"),
-        ]
-        .concat();
+        let second = card_access_exchange(refineid_pace::PaceDomain::BrainpoolP384r1);
+        let mixed = [&exchange.file, &second.file]
+            .map(|file| {
+                refineid_ber::BerTlv::<refineid_ber::Set>::parse_exact(file)
+                    .expect("valid CardAccess SET")
+                    .value()
+            })
+            .concat();
         exchange.file = refineid_ber::tlv(TAG_SET, &mixed).expect("the SET encodes");
         let (outcome, exchange) = contactless_connect(
             ContactlessSessionOwner::Nfc,
@@ -1749,7 +1760,7 @@ mod tests {
         };
 
         /// MF file identifier (`3F00`, ISO/IEC 7816-4 section 7.1.1).
-        const MF_FID: [u8; 2] = [0x3F, 0x00];
+        const MF_FID: [u8; size_of::<u16>()] = [0x3F, 0x00];
 
         struct AbsentCaExchange {
             commands: Vec<Vec<u8>>,
@@ -1790,8 +1801,10 @@ mod tests {
         read_on_card_ca_certificates(&mut transport, &leaf)
             .expect("PKCS#15 re-select succeeds when CA files are absent");
         let exchange = transport.into_exchange();
+        const EXPECTED_MISSING_CA_FILES: usize = 2;
+
         assert!(
-            exchange.not_found_count >= 2,
+            exchange.not_found_count >= EXPECTED_MISSING_CA_FILES,
             "both absent FINEID CA files must be answered with 6A82"
         );
         let last = exchange.commands.last().expect("at least one command sent");
@@ -1807,7 +1820,7 @@ mod tests {
             read_on_card_ca_certificates, set_last_read_intermediate_ca, set_last_read_root_ca,
         };
 
-        const MF_FID: [u8; 2] = [0x3F, 0x00];
+        const MF_FID: [u8; size_of::<u16>()] = [0x3F, 0x00];
 
         struct FailingRestoreExchange;
 
@@ -1847,8 +1860,8 @@ mod tests {
             read_on_card_ca_certificates, set_last_read_intermediate_ca, set_last_read_root_ca,
         };
 
-        const MF_FID: [u8; 2] = [0x3F, 0x00];
-        const EF_ISSUING_CA_FID: [u8; 2] = [0x43, 0x36];
+        const MF_FID: [u8; size_of::<u16>()] = [0x3F, 0x00];
+        const EF_ISSUING_CA_FID: [u8; size_of::<u16>()] = [0x43, 0x36];
 
         struct TimeoutOnIssuingCaExchange {
             commands: Vec<Vec<u8>>,
@@ -2125,13 +2138,21 @@ mod tests {
         const JAN: u8 = 1;
         const FIRST_DAY: u8 = 1;
         const SERIAL_ONE: u8 = 1;
+        /// ISO/IEC 7816-4 SELECT FILE.
         const P1_SELECT_BY_AID: u8 = 0x04;
+        /// ISO/IEC 7816-4 SELECT FILE.
         const P1_SELECT_BY_FID: u8 = 0x00;
+        /// ISO/IEC 7816-4 SELECT FILE.
         const P1_SELECT_CHILD_EF: u8 = 0x02;
+        /// ISO/IEC 7816-4 SELECT FILE.
         const P1_SELECT_PATH_FROM_MF: u8 = 0x08;
+        /// ISO/IEC 7816-4 SELECT FILE.
         const P1_SELECT_PATH_FROM_DF: u8 = 0x09;
+        /// ISO/IEC 7816-4 READ BINARY.
         const INS_READ_BINARY: u8 = 0xB0;
+        /// ISO/IEC 7816-4 command header (CLA, INS, P1, P2).
         const P1_INDEX: usize = 2;
+        /// ISO/IEC 7816-4 command header (CLA, INS, P1, P2).
         const P2_INDEX: usize = 3;
         const LC_OR_LE_INDEX: usize = 4;
         const DATA_START: usize = 5;
@@ -2225,10 +2246,10 @@ mod tests {
         );
 
         struct OdfCosmoExchange {
-            mf_files: BTreeMap<[u8; 2], Vec<u8>>,
-            pkcs15_files: BTreeMap<[u8; 2], Vec<u8>>,
+            mf_files: BTreeMap<[u8; size_of::<u16>()], Vec<u8>>,
+            pkcs15_files: BTreeMap<[u8; size_of::<u16>()], Vec<u8>>,
             in_pkcs15: bool,
-            selected: Option<(bool, [u8; 2])>,
+            selected: Option<(bool, [u8; size_of::<u16>()])>,
             commands: Vec<Vec<u8>>,
         }
 
@@ -2296,7 +2317,12 @@ mod tests {
                         };
                         let offset = usize::from(u16::from_be_bytes([p1, p2]));
                         if offset >= file.len() {
-                            return SingleExchangeOutcome::Response(vec![0x6B, 0x00]);
+                            return SingleExchangeOutcome::Response(
+                                StatusWord::WrongParametersP1P2
+                                    .as_u16()
+                                    .to_be_bytes()
+                                    .to_vec(),
+                            );
                         }
                         let le = usize::from(*block.get(LC_OR_LE_INDEX).unwrap_or(&0));
                         let max_len = if le == 0 { SHORT_READ_MAX } else { le };

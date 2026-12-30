@@ -36,7 +36,13 @@ class NativeAuthenticationSignReplyTest {
         for (mode in listOf(AuthenticationSigningInputMode.WEB_EID, AuthenticationSigningInputMode.PREHASHED)) {
             val cache = AuthenticationPinCache()
             val card = checkNotNull(AuthenticationCardIdentity.of("synthetic card".encodeToByteArray()))
-            val retention = checkNotNull(Pin1Retention.of(card, FINEID_PIN_TRY_LIMIT))
+            val retention =
+                checkNotNull(
+                    Pin1Retention.of(
+                        card,
+                        Pin1Counter(NativePinReferenceScheme.CITIZEN, PinRetries(FINEID_PIN_TRY_LIMIT)),
+                    ),
+                )
             Pin1Submission.from("0".repeat(PIN1_MINIMUM_LENGTH)).use {
                 assertTrue(cache.recordVerified(it.copyBytes(), retention))
             }
@@ -209,7 +215,10 @@ class NativeAuthenticationSignReplyTest {
         val result = NativeAuthenticationSignReply.decode(reply)
 
         assertEquals(
-            NativeAuthenticationSignResult.Failure(NativeAuthenticationSignFailure.WRONG_PIN, SYNTHETIC_RETRIES_LEFT),
+            NativeAuthenticationSignResult.Failure(
+                NativeAuthenticationSignFailure.WRONG_PIN,
+                PinRetries(SYNTHETIC_RETRIES_LEFT),
+            ),
             result,
         )
         assertTrue(reply.all { it == 0.toByte() })
@@ -223,7 +232,7 @@ class NativeAuthenticationSignReplyTest {
                 byteArrayOf(NativeAuthenticationSignWire.WRONG_PIN_TAG.toByte(), 0),
                 byteArrayOf(
                     NativeAuthenticationSignWire.WRONG_PIN_TAG.toByte(),
-                    (NativeAuthenticationSignWire.MAXIMUM_RETRIES + 1).toByte(),
+                    FIRST_OUTSIDE_NIBBLE,
                 ),
             )
         for (reply in replies) {
@@ -342,6 +351,7 @@ class NativeAuthenticationSignReplyTest {
     }
 
     private companion object {
+        const val FIRST_OUTSIDE_NIBBLE: Byte = 16
         const val SYNTHETIC_PIN_TEXT = "1357"
         const val TOO_SHORT_PIN_TEXT = "123"
         const val NON_DIGIT_PIN_TEXT = "123a"

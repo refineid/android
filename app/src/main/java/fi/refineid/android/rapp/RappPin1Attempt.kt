@@ -6,6 +6,7 @@ package fi.refineid.android.rapp
 import fi.refineid.android.core.AuthenticationCardIdentity
 import fi.refineid.android.core.NativePin1Preflight
 import fi.refineid.android.core.Pin1Retention
+import fi.refineid.android.core.PinRetries
 import fi.refineid.android.core.attemptsLeft
 import kotlinx.coroutines.withTimeoutOrNull
 
@@ -65,7 +66,7 @@ internal class RappPin1Attempt(
 
     class Observation(
         val identity: AuthenticationCardIdentity,
-        val attempts: Int?,
+        val attempts: PinRetries?,
         val retention: Pin1Retention?,
     )
 
@@ -75,7 +76,7 @@ internal class RappPin1Attempt(
         held: Boolean,
         identity: suspend () -> AuthenticationCardIdentity?,
         preflight: suspend () -> NativePin1Preflight?,
-        fallback: suspend () -> Int?,
+        fallback: suspend () -> PinRetries?,
         unlock: suspend () -> Boolean,
     ): Observation? {
         var card = expected
@@ -87,7 +88,7 @@ internal class RappPin1Attempt(
             val state = preflight()
             if (!live()) return null
             val retention = Pin1Retention.fromPreflight(seen, state)
-            val attempts = state?.let { it.state.attemptsLeft(it.referenceScheme) }
+            val attempts = state?.attemptsLeft()
             if (retention == null) {
                 val next = custody.invalidate(lease)
                 if (held) return Observation(seen, attempts, null)

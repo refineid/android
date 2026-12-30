@@ -33,6 +33,7 @@ import fi.refineid.android.core.NativeContactlessSession
 import fi.refineid.android.core.NativeOrganizationCard
 import fi.refineid.android.core.NativeOrganizationOpenResult
 import fi.refineid.android.core.NativePin1PreflightResult
+import fi.refineid.android.core.NativePin1State
 import fi.refineid.android.core.NativePinReferenceScheme
 import fi.refineid.android.core.NativeQualifiedCertificate
 import fi.refineid.android.core.NfcCardKind
@@ -41,6 +42,7 @@ import fi.refineid.android.core.PersonCardDetails
 import fi.refineid.android.core.Pin1Submission
 import fi.refineid.android.core.Pin1Verification
 import fi.refineid.android.core.Pin1VerificationResult
+import fi.refineid.android.core.PinRetries
 import fi.refineid.android.core.QualifiedCardService
 import fi.refineid.android.core.QueuedCardManagementService
 import fi.refineid.android.core.QueuedQualifiedCardService
@@ -134,6 +136,7 @@ internal class NfcReaderController(
     private var probeGeneration = 0
         set(value) {
             synchronized(NativeContactlessSession.issuerPublication) { field = value }
+            publishedTag = null
             identityProgress.clear()
             operationProgress.clear()
         }
@@ -141,9 +144,15 @@ internal class NfcReaderController(
     @Volatile
     private var isForgetting = false
 
+    // Serialize only the handoff between a reader callback and a foreground read.
+    private val discovery = Any()
+
     /** Last ISO-DEP tag left resting in the field; worker-thread I/O only. */
     @Volatile
     private var latestIsoDep: IsoDep? = null
+
+    /** Main thread. Only this handle may consume the prompt for the published observation. */
+    private var publishedTag: IsoDep? = null
 
     /** Suppresses redundant recognition re-probes of a resting card. */
     private val reprobeThrottle = NfcReprobeThrottle()
@@ -157,7 +166,7 @@ internal class NfcReaderController(
 
     /** An organization card's PIN 1 tries, read before any entry. */
     @Volatile
-    private var organizationPin1Attempts: Int? = null
+    private var organizationPin1Attempts: PinRetries? = null
 
     /** The organization card's answer to the PIN 1 last offered to open it. */
     @Volatile
@@ -424,9 +433,38 @@ internal class NfcReaderController(
 
     private fun accessNumberKnown(): Boolean = CanSessionStore.hasCan || primedCanStore.hasAccessNumber()
 
+    /** An entry offered on recognition must never wait for a different card. */
+    fun openObservedOrganization(
+        observation: NfcObservation,
+        pin1: Pin1Submission,
+    ) {
+        checkMainThread()
+        val tag = currentTag(observation, NfcCardKind.ORGANIZATION)
+        if (tag == null || observation.profile != NfcProfile.ORGANIZATION_PIN1) {
+            pin1.close()
+            return
+        }
+        suppressAutomaticLogin = false
+        connectOrganization(pin1, tag, observation)
+    }
+
+    private fun currentTag(
+        observation: NfcObservation,
+        kind: NfcCardKind,
+    ): IsoDep? =
+        publishedTag?.takeIf {
+            it === latestIsoDep && observation === latestSnapshot.observation &&
+                latestSnapshot.status == NfcReaderStatus.CARD_RECOGNIZED &&
+                recognizedKind == kind && !travelReserved && !hasTapPrompt()
+        }
+
     /** The holder's PIN 1 for an organization card the phone has not read yet. */
-    private fun connectOrganization(pin1: Pin1Submission) {
-        val resting = latestIsoDep
+    private fun connectOrganization(
+        pin1: Pin1Submission,
+        presented: IsoDep? = null,
+        observation: NfcObservation? = null,
+    ) {
+        val resting = presented ?: latestIsoDep
         if (pinCache.isRejected(pin1)) {
             pin1.close()
             if (resting != null) {
@@ -448,9 +486,9 @@ internal class NfcReaderController(
             return
         }
         val generation = probeGeneration
-        publish(NfcReaderSnapshot(status = NfcReaderStatus.CONNECTING))
+        publish(NfcReaderSnapshot(status = NfcReaderStatus.CONNECTING, observation = observation))
         try {
-            probeExecutor.execute { openOrganization(pin1, generation, resting) }
+            probeExecutor.execute { openOrganization(pin1, generation, resting, observation) }
         } catch (_: RejectedExecutionException) {
             isOpeningSession.set(false)
             pin1.close()
@@ -468,7 +506,9 @@ internal class NfcReaderController(
         pin1: Pin1Submission,
         generation: Int,
         isoDep: IsoDep,
+        observation: NfcObservation? = null,
     ) {
+        val presentationBound = observation != null
         try {
             closeActiveSession()
             if (generation != probeGeneration) {
@@ -477,7 +517,12 @@ internal class NfcReaderController(
                 publishAsync(generation, NfcReaderStatus.WAITING_FOR_CARD, awaitingCard = true)
                 return
             }
-            if (!ensureIsoDepConnected(isoDep)) {
+            if (presentationBound && (latestIsoDep !== isoDep || !tagReachable { isoDep.isConnected })) {
+                pin1.close()
+                mainHandler.post { if (generation == probeGeneration) recognitionLost(isoDep) }
+                return
+            }
+            if (!presentationBound && !ensureIsoDepConnected(isoDep)) {
                 // The card left before the PIN reached it: the PIN waits for its next tap.
                 typedOrganizationPin1.holdIfCurrent(pin1) { generation == probeGeneration }
                 AppTrace.nfcSessionOpenFailed()
@@ -491,7 +536,7 @@ internal class NfcReaderController(
             try {
                 val exchange = NfcNativeBlockExchange(IsoDepCardChannel(isoDep))
                 // Connecting can outlive the wait. Do not start a PIN operation after cancellation.
-                if (generation != probeGeneration) {
+                if (generation != probeGeneration || (presentationBound && latestIsoDep !== isoDep)) {
                     pin1.close()
                     return
                 }
@@ -502,7 +547,7 @@ internal class NfcReaderController(
                     }
 
                     is NativeOrganizationOpenResult.Refused -> {
-                        handleOrganizationRefused(generation, opened.answer, candidate, isoDep)
+                        handleOrganizationRefused(generation, opened.answer, candidate, isoDep, observation)
                     }
 
                     is NativeOrganizationOpenResult.Unreadable -> {
@@ -547,7 +592,7 @@ internal class NfcReaderController(
         rememberedDetails = cardDetails
         currentAuthCertDer = certDer
         recognizedKind = NfcCardKind.ORGANIZATION
-        organizationPin1Attempts = identity.preflight.state.attemptsLeft()
+        organizationPin1Attempts = identity.preflight.attemptsLeft()
         organizationPin1Answer = null
         // The open leaves the card inside PIN 1's secure-messaging channel, where
         // it refuses the plain EF.CardAccess read every later operation starts
@@ -586,6 +631,7 @@ internal class NfcReaderController(
         answer: Pin1Verification,
         candidate: ByteArray,
         isoDep: IsoDep,
+        observation: NfcObservation?,
     ) {
         when (answer.result) {
             Pin1VerificationResult.CARD_UNAVAILABLE -> {
@@ -618,7 +664,18 @@ internal class NfcReaderController(
                 if (pukNext) {
                     organizationRecognized(isoDep, generation)
                 } else {
-                    publishAsync(generation, NfcReaderStatus.CARD_RECOGNIZED)
+                    val retry =
+                        observation?.takeIf {
+                            val current =
+                                observe(
+                                    isoDep,
+                                    NfcCardKind.ORGANIZATION,
+                                    it.paceEntries,
+                                    answer.remainingRetries,
+                                )
+                            current.profile == it.profile
+                        }
+                    publishAsync(generation, NfcReaderStatus.CARD_RECOGNIZED, observation = retry, observedTag = isoDep)
                 }
             }
         }
@@ -634,11 +691,11 @@ internal class NfcReaderController(
     private fun organizationRecognized(
         isoDep: IsoDep,
         generation: Int,
-        observation: NfcObservation? = null,
+        paceEntries: Int? = null,
     ) {
         if (generation != probeGeneration) return
         recognizedKind = NfcCardKind.ORGANIZATION
-        val stored = organizationSessionFromStore(isoDep)
+        val stored = if (suppressAutomaticLogin) null else organizationSessionFromStore(isoDep)
         if (stored != null) {
             typedOrganizationPin1.drop()
             activeSession?.close()
@@ -657,7 +714,7 @@ internal class NfcReaderController(
                 NativeOrganizationCard.probePin1(NfcNativeBlockExchange(IsoDepCardChannel(isoDep)))
             }
         val state = (counter as? NativePin1PreflightResult.Success)?.preflight?.state
-        organizationPin1Attempts = state?.attemptsLeft()
+        organizationPin1Attempts = state?.attemptsLeft(NativePinReferenceScheme.ORGANIZATIONAL)
         if (organizationPin1Refused(organizationPin1Attempts)) {
             typedOrganizationPin1.drop()
             activeSession?.close()
@@ -671,6 +728,18 @@ internal class NfcReaderController(
             publishAsync(generation, NfcReaderStatus.ACTIVATION_REQUIRED)
             return
         }
+        val observation =
+            paceEntries?.let {
+                observe(isoDep, NfcCardKind.ORGANIZATION, it, (state as? NativePin1State.Remaining)?.attempts)
+            }
+        if (observation != null && observation.profile != NfcProfile.ORGANIZATION_PIN1) {
+            typedOrganizationPin1.drop()
+            recognizedKind = null
+            cardProblem = NfcCardProblem.READ_FAILED
+            publishAsync(generation, NfcReaderStatus.CARD_NOT_SUPPORTED, observedTag = isoDep)
+            return
+        }
+        if (suppressAutomaticLogin) typedOrganizationPin1.drop()
         val typed = typedOrganizationPin1.take()
         if (typed == null || pinCache.isRejected(typed)) {
             typed?.close()
@@ -871,35 +940,66 @@ internal class NfcReaderController(
     private var documentRead: ForegroundDocumentRead? = null
 
     /** A deliberate read may discover a passport. Passive taps never opt in. */
-    fun readDocument(read: ForegroundDocumentRead) {
+    fun readDocument(
+        read: ForegroundDocumentRead,
+        observation: NfcObservation? = null,
+    ) {
         checkMainThread()
         if (travelReserved || attachedActivity == null || adapter?.isEnabled != true || tapToSign.inProgress) {
             read.finish(null)
             return
         }
+        val tag = observation?.let { currentTag(it, NfcCardKind.PERSONAL) }
+        if (observation != null && tag == null) {
+            read.finish(null)
+            return
+        }
         documentRead?.close()
         typedOrganizationPin1.drop()
-        suppressAutomaticLogin = true
-        probeGeneration += 1
-        latestIsoDep = null
-        // Publish the read only after advancing the discovery generation.
-        documentRead = read
-        publish(NfcReaderSnapshot(status = NfcReaderStatus.WAITING_FOR_CARD, awaitingCard = true))
-        refreshReaderMode(forceCycle = true, publishWaiting = false)
+        // Claim the entry before publishing the read to the NFC callback.
+        val claimed = tag?.let { read.take() }
+        synchronized(discovery) {
+            if (tag != null && latestIsoDep !== tag) {
+                claimed?.close()
+                read.finish(null)
+                return
+            }
+            suppressAutomaticLogin = true
+            probeGeneration += 1
+            latestIsoDep = tag
+            documentRead = read
+        }
+        if (tag != null) {
+            publish(NfcReaderSnapshot(status = NfcReaderStatus.CONNECTING))
+            readDocumentTag(read, tag, probeGeneration, claimed)
+        } else {
+            publish(NfcReaderSnapshot(status = NfcReaderStatus.WAITING_FOR_CARD, awaitingCard = true))
+            refreshReaderMode(forceCycle = true, publishWaiting = false)
+        }
     }
 
     private fun readDocumentTag(
         read: ForegroundDocumentRead,
         target: IsoDep,
         generation: Int,
+        claimed: CanSubmission? = null,
     ) {
-        if (generation != probeGeneration || read !== documentRead || !read.observer.isLive()) return
-        val entry = read.take() ?: return
+        if (generation != probeGeneration || read !== documentRead || !read.observer.isLive()) {
+            claimed?.close()
+            return
+        }
+        val entry = claimed ?: read.take() ?: return
         feedback.onCardDiscovered()
         try {
             probeExecutor.execute {
                 if (generation != probeGeneration || !read.observer.isLive()) {
                     entry.close()
+                    retireRead(read)
+                    return@execute
+                }
+                if (claimed != null && (latestIsoDep !== target || !tagReachable { target.isConnected })) {
+                    entry.close()
+                    mainHandler.post { if (generation == probeGeneration) recognitionLost(target) }
                     retireRead(read)
                     return@execute
                 }
@@ -1070,8 +1170,6 @@ internal class NfcReaderController(
     private fun onTagDiscovered(tag: Tag) {
         val generation = probeGeneration
         if (isForgetting) return
-        val passiveTap = passiveReadProgress(generation)
-        val prompted = hasTapPrompt()
         val isoDep = IsoDep.get(tag)
         pinPresence.discovered(isoDep)
         AppTrace.nfcTagDiscovered(isIsoDep = isoDep != null)
@@ -1098,11 +1196,16 @@ internal class NfcReaderController(
             readDocumentTag(it, isoDep, generation)
             return
         }
-        // A resting travel document is re-polled after disconnect. Only a
-        // new explicit login, card wait or signing action may claim it.
-        if (travelReserved || (suppressAutomaticLogin && !tapToSign.inProgress)) return
-        val sameHandle = latestIsoDep === isoDep
-        latestIsoDep = isoDep
+        // A travel read owns its presentation. Once released, later taps may
+        // read public metadata, but cannot reuse a stored login or a pending PIN.
+        val sameHandle =
+            synchronized(discovery) {
+                if (generation != probeGeneration || travelReserved || documentRead != null) return
+                if (isSessionActive && suppressAutomaticLogin && !tapToSign.inProgress) return
+                val same = latestIsoDep === isoDep
+                latestIsoDep = isoDep
+                same
+            }
         // A tap-to-sign in progress claims the tag before recognition, so
         // signing never depends on a card already resting in the field.
         if (tapToSign.inProgress) {
@@ -1128,7 +1231,17 @@ internal class NfcReaderController(
             }
             return
         }
-        val storedCan = CanSessionStore.canBytes() ?: primedCanStore.read()
+        recognizeOrOpen(isoDep, generation, sameHandle)
+    }
+
+    private fun recognizeOrOpen(
+        isoDep: IsoDep,
+        generation: Int,
+        sameHandle: Boolean,
+    ) {
+        val passiveTap = passiveReadProgress(generation)
+        val prompted = hasTapPrompt()
+        val storedCan = if (suppressAutomaticLogin) null else CanSessionStore.canBytes() ?: primedCanStore.read()
         if (storedCan != null) {
             feedback.onCardDiscovered()
             if (!isOpeningSession.compareAndSet(false, true)) {
@@ -1261,26 +1374,14 @@ internal class NfcReaderController(
         }
         cardProblem = result.cardProblem()
         if (result is NativeCardAccessResult.Success) {
-            val technologies = isoDep.tag.techList
-            val technology =
-                when {
-                    NfcA::class.java.name in technologies -> IsoDepTechnology.A
-                    NfcB::class.java.name in technologies -> IsoDepTechnology.B
-                    else -> IsoDepTechnology.UNKNOWN
-                }
-            val profile =
-                if (technology == IsoDepTechnology.A && result.summary.cardKind == NfcCardKind.PERSONAL) {
-                    NativeContactlessCore.profile(isoDep.historicalBytes)
-                } else {
-                    NfcProfile.UNKNOWN
-                }
-            val observation = NfcObservation(technology, profile, result.summary.paceEntryCount)
-            recognizedKind = result.summary.cardKind
-            if (result.summary.cardKind == NfcCardKind.ORGANIZATION) {
-                organizationRecognized(isoDep, generation, observation)
+            val summary = result.summary
+            recognizedKind = summary.cardKind
+            if (summary.cardKind == NfcCardKind.ORGANIZATION) {
+                organizationRecognized(isoDep, generation, summary.paceEntryCount)
                 return
             }
             typedOrganizationPin1.drop()
+            val observation = observe(isoDep, summary.cardKind, summary.paceEntryCount)
             publishAsync(generation, result.toReaderStatus(), observation = observation, observedTag = isoDep)
             return
         } else {
@@ -1303,6 +1404,23 @@ internal class NfcReaderController(
         }
         recognizedKind = null
         publishAsync(generation, result.toReaderStatus())
+    }
+
+    private fun observe(
+        tag: IsoDep,
+        kind: NfcCardKind?,
+        entries: Int,
+        remaining: PinRetries? = null,
+    ): NfcObservation {
+        val technologies = tag.tag.techList
+        val technology =
+            when {
+                NfcA::class.java.name in technologies -> IsoDepTechnology.A
+                NfcB::class.java.name in technologies -> IsoDepTechnology.B
+                else -> IsoDepTechnology.UNKNOWN
+            }
+        val history = if (technology == IsoDepTechnology.A) tag.historicalBytes else null
+        return NfcObservation(technology, NativeContactlessCore.entry(history, kind, remaining), entries)
     }
 
     private fun ensureIsoDepConnected(isoDep: IsoDep): Boolean =
@@ -1721,7 +1839,6 @@ internal class NfcReaderController(
         organizationPin1Attempts = null
         organizationPin1Answer = null
         recognizedKind = null
-        suppressAutomaticLogin = false
         if (snapshot.cardKind == NfcCardKind.PERSONAL) {
             CanSessionStore.drop()
             primedCardStored = false
@@ -1974,6 +2091,7 @@ internal class NfcReaderController(
     ) {
         mainHandler.post {
             if (generation == probeGeneration && (observedTag == null || latestIsoDep === observedTag)) {
+                publishedTag = observedTag
                 if (pin2ChangeRequired != null) {
                     pin2RequiresChangeBeforeSigning = pin2ChangeRequired
                 }
@@ -2044,14 +2162,20 @@ internal class NfcReaderController(
                 if (present) {
                     watchRecognition(tag, recognized)
                 } else {
-                    latestIsoDep = null
-                    recognizedKind = null
-                    organizationPin1Attempts = null
-                    organizationPin1Answer = null
-                    publish(NfcReaderSnapshot(status = NfcReaderStatus.WAITING_FOR_CARD))
+                    recognitionLost(tag)
                 }
             }
         }, PRESENCE_CHECK_DELAY_MILLISECONDS.toLong(), TimeUnit.MILLISECONDS)
+    }
+
+    private fun recognitionLost(tag: IsoDep) {
+        if (latestIsoDep !== tag) return
+        latestIsoDep = null
+        publishedTag = null
+        recognizedKind = null
+        organizationPin1Attempts = null
+        organizationPin1Answer = null
+        publish(NfcReaderSnapshot(status = NfcReaderStatus.WAITING_FOR_CARD))
     }
 
     private fun primedOrganizationOnly(): Boolean = !primedCanStore.hasAccessNumber() && !CanSessionStore.hasCan

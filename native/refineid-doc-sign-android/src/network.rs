@@ -435,7 +435,7 @@ mod tests {
         let resolved = transport
             .resolve("public.example", PORT)
             .expect("two addresses");
-        assert_eq!(resolved.len(), 2);
+        assert!(matches!(resolved.as_slice(), [_, _]));
         assert_eq!(resolved[0], SocketAddr::new(IpAddr::V4(PUBLIC_V4), PORT));
         assert!(resolved.iter().all(|address| address.port() == PORT));
     }

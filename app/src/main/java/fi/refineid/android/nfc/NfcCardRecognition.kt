@@ -11,6 +11,7 @@ import fi.refineid.android.core.NfcCardKind
 import fi.refineid.android.core.NfcProfile
 import fi.refineid.android.core.PersonCardDetails
 import fi.refineid.android.core.Pin1Verification
+import fi.refineid.android.core.PinRetries
 
 internal enum class NfcReaderStatus {
     NOT_AVAILABLE,
@@ -28,7 +29,8 @@ internal enum class NfcReaderStatus {
 
 internal enum class IsoDepTechnology { A, B, UNKNOWN }
 
-internal data class NfcObservation(
+/** Each successful probe is a distinct presentation, even for identical public profiles. */
+internal class NfcObservation(
     val technology: IsoDepTechnology,
     val profile: NfcProfile,
     val paceEntries: Int,
@@ -55,7 +57,7 @@ internal data class NfcReaderSnapshot(
     /** What opens the card last read in the field; null before one has answered. */
     val cardKind: NfcCardKind? = null,
     /** An organization card's PIN 1 tries, read before any entry; null when not read. */
-    val pin1AttemptsLeft: Int? = null,
+    val pin1AttemptsLeft: PinRetries? = null,
     /** The organization card's answer to the PIN 1 last offered to open it. */
     val pin1Answer: Pin1Verification? = null,
     /** Why the card in the field cannot be used, while the status says so. */
@@ -188,5 +190,11 @@ internal fun NfcReaderSnapshot.diagnosticLine(): String {
     if (status != NfcReaderStatus.CARD_RECOGNIZED) return line
     val kind = cardKind?.name ?: "UNKNOWN"
     val probe = observation ?: return "$line $kind"
-    return "$line $kind " + probe.technology.name + " " + probe.profile.name + " " + probe.paceEntries
+    val profile =
+        when (probe.profile) {
+            NfcProfile.IDENTITY_CARD, NfcProfile.CITIZEN_CAN -> "IDENTITY_CARD"
+            NfcProfile.ORGANIZATION_PIN1 -> "UNKNOWN"
+            NfcProfile.UNKNOWN, NfcProfile.PASSPORT -> probe.profile.name
+        }
+    return "$line $kind " + probe.technology.name + " " + profile + " " + probe.paceEntries
 }

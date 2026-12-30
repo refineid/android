@@ -13,31 +13,31 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.ui.graphics.Color
 
-private val REFINED_ID_PRIMARY = Color(0xFF0056A6)
-private val REFINED_ID_PRIMARY_CONTAINER = Color(0xFFD7E9FF)
-private val REFINED_ID_ON_PRIMARY_CONTAINER = Color(0xFF001C38)
-private val REFINED_ID_SECONDARY = Color(0xFF35618E)
-private val REFINED_ID_BACKGROUND = Color(0xFFF7F9FC)
-private val REFINED_ID_ON_BACKGROUND = Color(0xFF171C22)
-private val REFINED_ID_SURFACE_VARIANT = Color(0xFFE2E8F0)
-private val REFINED_ID_ON_SURFACE_VARIANT = Color(0xFF424A54)
-private val REFINED_ID_ERROR = Color(0xFFBA1A1A)
+private const val REFINED_ID_PRIMARY_ARGB = 0xFF0056A6
+private const val REFINED_ID_PRIMARY_CONTAINER_ARGB = 0xFFD7E9FF
+private const val REFINED_ID_ON_PRIMARY_CONTAINER_ARGB = 0xFF001C38
+private const val REFINED_ID_SECONDARY_ARGB = 0xFF35618E
+private const val REFINED_ID_BACKGROUND_ARGB = 0xFFF7F9FC
+private const val REFINED_ID_ON_BACKGROUND_ARGB = 0xFF171C22
+private const val REFINED_ID_SURFACE_VARIANT_ARGB = 0xFFE2E8F0
+private const val REFINED_ID_ON_SURFACE_VARIANT_ARGB = 0xFF424A54
+private const val REFINED_ID_ERROR_ARGB = 0xFFBA1A1A
 
 private val RefineIdColors =
     lightColorScheme(
-        primary = REFINED_ID_PRIMARY,
+        primary = Color(REFINED_ID_PRIMARY_ARGB),
         onPrimary = Color.White,
-        primaryContainer = REFINED_ID_PRIMARY_CONTAINER,
-        onPrimaryContainer = REFINED_ID_ON_PRIMARY_CONTAINER,
-        secondary = REFINED_ID_SECONDARY,
+        primaryContainer = Color(REFINED_ID_PRIMARY_CONTAINER_ARGB),
+        onPrimaryContainer = Color(REFINED_ID_ON_PRIMARY_CONTAINER_ARGB),
+        secondary = Color(REFINED_ID_SECONDARY_ARGB),
         onSecondary = Color.White,
-        background = REFINED_ID_BACKGROUND,
-        onBackground = REFINED_ID_ON_BACKGROUND,
+        background = Color(REFINED_ID_BACKGROUND_ARGB),
+        onBackground = Color(REFINED_ID_ON_BACKGROUND_ARGB),
         surface = Color.White,
-        onSurface = REFINED_ID_ON_BACKGROUND,
-        surfaceVariant = REFINED_ID_SURFACE_VARIANT,
-        onSurfaceVariant = REFINED_ID_ON_SURFACE_VARIANT,
-        error = REFINED_ID_ERROR,
+        onSurface = Color(REFINED_ID_ON_BACKGROUND_ARGB),
+        surfaceVariant = Color(REFINED_ID_SURFACE_VARIANT_ARGB),
+        onSurfaceVariant = Color(REFINED_ID_ON_SURFACE_VARIANT_ARGB),
+        error = Color(REFINED_ID_ERROR_ARGB),
     )
 
 /**
@@ -64,29 +64,29 @@ internal fun RefineIdTheme(
     }
 }
 
-private val SUCCESS_GREEN_DARK = Color(0xFF75D69B)
-private val SUCCESS_GREEN_LIGHT = Color(0xFF168447)
-private val WARNING_AMBER_DARK = Color(0xFFFFB74D)
-private val WARNING_AMBER_LIGHT = Color(0xFFE18400)
+private const val SUCCESS_GREEN_DARK_ARGB = 0xFF75D69B
+private const val SUCCESS_GREEN_LIGHT_ARGB = 0xFF168447
+private const val WARNING_AMBER_DARK_ARGB = 0xFFFFB74D
+private const val WARNING_AMBER_LIGHT_ARGB = 0xFFE18400
 
 /** Status green that stays readable on both light and dark surfaces. */
 @Composable
 internal fun successStatusColor(): Color =
-    if (LocalRefineIdDarkTheme.current) SUCCESS_GREEN_DARK else SUCCESS_GREEN_LIGHT
+    if (LocalRefineIdDarkTheme.current) Color(SUCCESS_GREEN_DARK_ARGB) else Color(SUCCESS_GREEN_LIGHT_ARGB)
 
 /** Warning amber that stays readable on both light and dark surfaces. */
 @Composable
 internal fun permissionStatusColor(): Color =
-    if (LocalRefineIdDarkTheme.current) WARNING_AMBER_DARK else WARNING_AMBER_LIGHT
+    if (LocalRefineIdDarkTheme.current) Color(WARNING_AMBER_DARK_ARGB) else Color(WARNING_AMBER_LIGHT_ARGB)
 
-private val SUCCESS_CONTAINER_LIGHT = Color(0xFFD4F2DF)
-private val ON_SUCCESS_CONTAINER_LIGHT = Color(0xFF00391B)
-private val SUCCESS_CONTAINER_DARK = Color(0xFF1D4A30)
-private val ON_SUCCESS_CONTAINER_DARK = Color(0xFFB7F0C8)
-private val WARNING_CONTAINER_LIGHT = Color(0xFFFFE8C2)
-private val ON_WARNING_CONTAINER_LIGHT = Color(0xFF3A2400)
-private val WARNING_CONTAINER_DARK = Color(0xFF5A3E00)
-private val ON_WARNING_CONTAINER_DARK = Color(0xFFFFDDB0)
+private const val SUCCESS_CONTAINER_LIGHT_ARGB = 0xFFD4F2DF
+private const val ON_SUCCESS_CONTAINER_LIGHT_ARGB = 0xFF00391B
+private const val SUCCESS_CONTAINER_DARK_ARGB = 0xFF1D4A30
+private const val ON_SUCCESS_CONTAINER_DARK_ARGB = 0xFFB7F0C8
+private const val WARNING_CONTAINER_LIGHT_ARGB = 0xFFFFE8C2
+private const val ON_WARNING_CONTAINER_LIGHT_ARGB = 0xFF3A2400
+private const val WARNING_CONTAINER_DARK_ARGB = 0xFF5A3E00
+private const val ON_WARNING_CONTAINER_DARK_ARGB = 0xFFFFDDB0
 
 /** Container and content colors of a status banner. */
 internal data class StatusContainerColors(
@@ -98,16 +98,16 @@ internal data class StatusContainerColors(
 @Composable
 internal fun successContainerColors(): StatusContainerColors =
     if (LocalRefineIdDarkTheme.current) {
-        StatusContainerColors(SUCCESS_CONTAINER_DARK, ON_SUCCESS_CONTAINER_DARK)
+        StatusContainerColors(Color(SUCCESS_CONTAINER_DARK_ARGB), Color(ON_SUCCESS_CONTAINER_DARK_ARGB))
     } else {
-        StatusContainerColors(SUCCESS_CONTAINER_LIGHT, ON_SUCCESS_CONTAINER_LIGHT)
+        StatusContainerColors(Color(SUCCESS_CONTAINER_LIGHT_ARGB), Color(ON_SUCCESS_CONTAINER_LIGHT_ARGB))
     }
 
 /** Amber banner colors for a caution, readable in both themes. */
 @Composable
 internal fun warningContainerColors(): StatusContainerColors =
     if (LocalRefineIdDarkTheme.current) {
-        StatusContainerColors(WARNING_CONTAINER_DARK, ON_WARNING_CONTAINER_DARK)
+        StatusContainerColors(Color(WARNING_CONTAINER_DARK_ARGB), Color(ON_WARNING_CONTAINER_DARK_ARGB))
     } else {
-        StatusContainerColors(WARNING_CONTAINER_LIGHT, ON_WARNING_CONTAINER_LIGHT)
+        StatusContainerColors(Color(WARNING_CONTAINER_LIGHT_ARGB), Color(ON_WARNING_CONTAINER_LIGHT_ARGB))
     }

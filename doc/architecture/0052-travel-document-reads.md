@@ -3,17 +3,25 @@
 ## Scope
 
 An available NFC reader with no identified document offers **Read
-document**. The public card access probe identifies the access method.
-A personal card and passport share the CAN field. Use **Read passport**
-or **Read identity card** only when the complete NFC-A historical bytes
-match a single known document family. Finnish profiles use Core tables.
-The Estonian eID 2025 profile follows GED24035_015 section 2.3.1.
-E-resident cards use the same identity-card label. Keep **Read document** for
-an unknown profile. The hint never grants a capability. Organisation
-cards have a separate PIN entry.
+document**. For each NFC presentation, pass the public PACE classification,
+NFC-A historical field and any organisational PIN 1 retry evidence to
+Core's `DocumentRegistry::contactless_entry`. On an idle phone, open
+the empty CAN field for a recognised Finnish citizen card or passport.
+Offer Basic PIN 1 only for a confirmed organisational card with a safe
+counter. A blocked card keeps its activation or recovery route. An
+Estonian eID, including an e-resident card, keeps **Read identity card**.
+An unknown profile keeps **Read document**.
 
-On a phone, show Remote Access for a primed NFC card or a ready USB
-card. Tablets can request pairing without preparing a local card.
+Recognition never submits a credential. Discard an automatic prompt
+on removal and honour cancellation until the next tap. An offered
+organisational PIN belongs to that presentation alone. The opening
+operation checks the card and retry policy again before use.
+
+On a phone, show Remote Access for a primed NFC card, a ready USB card
+or a verified NFC passport in the foreground. Keep pairing on the home
+screen. Opening Remote Access does not send
+a document. A paired travel request still requires a current source.
+Tablets can request pairing without preparing a local card.
 
 The foreground debug build answers `refineid android nfc` via the
 activity dump on an authorized adb transport. Only the current public
@@ -21,8 +29,7 @@ reader state, radio type, access family, profile and PACE entry count
 are eligible. The query performs no card I/O and records no tag IDs,
 credentials, holder data or APDU traffic.
 
-For a passport, show
-the surname followed by all given names in the identity row. Keep the
+For a passport, show the surname followed by all given names in the identity row. Keep the
 passport in memory only while the activity is in front. After an NFC
 read the holder can lift the passport and inspect the result. Clearing
 the identity row or leaving the app discards it. A USB result is also
@@ -30,9 +37,10 @@ cleared when the passport leaves the reader. These actions preserve any
 registered identity card.
 A passport provides no sign-in, PIN management or signing actions.
 
-Tap the name to open the travel page. A passport already read needs no
-further tap to display its text. For an eligible registered card, prefer the matching USB
-insertion and otherwise ask for the card on the phone.
+Open the travel page once a passport read succeeds. Tap the name to
+reopen it without reading the document again. For an eligible registered
+card, prefer the matching USB insertion and otherwise ask for the card
+on the phone.
 
 Two local actions can load images automatically when Android reports
 extended APDU support on the built-in NFC reader for that tap.
@@ -60,9 +68,12 @@ that count. The original EF.SOD inventory distinguishes an absent DG7
 from an unread or invalid signature.
 
 Center the photo above the signature and the name. In the local preview,
-fade the connected neutral backdrop. Matching light grey upper margins
-can identify paper behind a scan border. Preserve
-enclosed highlights and the original bytes for copy, save and delivery.
+Core removes the connected neutral backdrop and paper spill along the
+silhouette of opaque portraits. A measured backdrop can also separate a
+detached scanner frame from the subject. Keep enclosed highlights in the
+interior. The Android bridge converts Core's premultiplied BGRA back to
+straight ARGB for the bitmap. Leave portraits that already contain
+transparency alone. Copy, save and delivery use the original bytes.
 Offer a retry for an unread or undecodable listed image. Omit the
 signature and its action entirely when the inventory lacks DG7.
 Draw the signature in the theme's text color

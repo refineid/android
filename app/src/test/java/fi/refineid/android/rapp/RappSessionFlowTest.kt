@@ -32,6 +32,7 @@ import uniffi.refineid_rapp.RappSignatureAlgorithm
 import uniffi.refineid_rapp.RappSigningAvailability
 import uniffi.refineid_rapp.RappTerminalReason
 import uniffi.refineid_rapp.RappTravelDocument
+import uniffi.refineid_rapp.RappTravelField
 import uniffi.refineid_rapp.rappRandomByteCounts
 import java.io.IOException
 import java.security.MessageDigest
@@ -163,7 +164,10 @@ class RappSessionFlowTest {
         val (requester, custodian) = establish()
         val operation = RappOperationId.random(random)
         val id = operation.toWire()
-        val nameOnly: UShort = 4u
+        val nameOnly =
+            RappTravelField.SURNAME.value
+                .toInt()
+                .toUShort()
 
         fun report(available: Boolean) =
             report(custodian, RappCardReport(RappOfferedCard.Absent, RappCardReader.ABSENT, travel = available))
@@ -189,7 +193,10 @@ class RappSessionFlowTest {
         val id = operation.toWire()
         val der = "synthetic authentication leaf".encodeToByteArray()
         val fingerprint = MessageDigest.getInstance("SHA-256").digest(der)
-        val nameOnly: UShort = 4u
+        val nameOnly =
+            RappTravelField.SURNAME.value
+                .toInt()
+                .toUShort()
 
         fun status(
             standalone: Boolean,
@@ -231,7 +238,7 @@ class RappSessionFlowTest {
 
     @Test
     fun standaloneTravelReadRequiresApprovalAndPublishesOnlyRequestedName() {
-        val document = standaloneTravel(TravelFields(TravelFields.SURNAME))
+        val document = standaloneTravel(TravelFields(RappTravelField.SURNAME))
         assertEquals("TEST", document.surname)
         assertNull(document.documentNumber)
         assertNull(document.portrait)
@@ -256,7 +263,7 @@ class RappSessionFlowTest {
     ): RappTravelDocument {
         val (requester, custodian) = establish()
         val id = RappOperationId.random(random).toWire()
-        val fileSize = 700UL
+        val fileSize = TEST_FILE_SIZE
         val scanner = RappCardReport(RappOfferedCard.Absent, RappCardReader.ABSENT, travel = true)
         report(custodian, scanner).deliverTo(requester)
         val admitted =
@@ -623,3 +630,5 @@ class RappSessionFlowTest {
         assertTrue(ended is RappBridgeOutcome.Closed)
     }
 }
+
+private const val TEST_FILE_SIZE = 700UL

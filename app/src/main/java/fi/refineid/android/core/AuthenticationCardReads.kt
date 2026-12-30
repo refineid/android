@@ -44,25 +44,25 @@ internal object AuthenticationCardReads {
      * read without a VERIFY; null for another card, or when the service does
      * not say in time. A count read this way always belongs to [card].
      */
-    suspend fun pin1AttemptsLeft(
+    suspend fun pin1Counter(
         service: AuthenticationCardService,
         card: AuthenticationCardIdentity,
         timeoutMs: Long = TIMEOUT_MS,
-    ): Int? {
+    ): Pin1Counter? {
         if (identity(service, timeoutMs) != card) return null
-        return pin1AttemptsLeft(service, timeoutMs)
+        return pin1Counter(service, timeoutMs)
     }
 
     /**
      * The PIN 1 attempts the card behind [service] allows, read without a
      * VERIFY; null when it does not say in time.
      */
-    suspend fun pin1AttemptsLeft(
+    suspend fun pin1Counter(
         service: AuthenticationCardService,
         timeoutMs: Long = TIMEOUT_MS,
-    ): Int? {
-        val answer = CompletableDeferred<Int?>()
-        service.requestPin1AttemptsLeft { attempts -> answer.complete(attempts) }
+    ): Pin1Counter? {
+        val answer = CompletableDeferred<Pin1Counter?>()
+        service.requestPin1Counter { attempts -> answer.complete(attempts) }
         return withTimeoutOrNull(timeoutMs) { answer.await() }
     }
 }

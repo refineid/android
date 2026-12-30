@@ -43,6 +43,10 @@ if [[ "$need_shell" == "1" ]]; then
     run_shellcheck
 fi
 
+if [[ "$lane" != meta ]]; then
+    python3 -B tools/check-numbers.py --staged
+fi
+
 case "$lane" in
     meta)
         echo "pre-commit gates passed (meta-only)"

@@ -9,11 +9,13 @@ import fi.refineid.android.core.CardActivationNeeds
 import fi.refineid.android.core.CardManagementResult
 import fi.refineid.android.core.CardManagementScheme
 import fi.refineid.android.core.CredentialHealth
+import fi.refineid.android.core.MINIMUM_REMAINING_ATTEMPTS
 import fi.refineid.android.core.NativeCertificateReadFailure
 import fi.refineid.android.core.NativeCertificateReadResult
 import fi.refineid.android.core.NativePin1State
 import fi.refineid.android.core.NativePin2State
 import fi.refineid.android.core.NativePinReferenceScheme
+import fi.refineid.android.core.PinRetries
 import fi.refineid.android.prime.needsRegistration
 import fi.refineid.android.rapp.RappTestCertificate.certificate
 import fi.refineid.android.usb.CardPresence
@@ -36,7 +38,7 @@ class RappCardReportTest {
     private val ready =
         CredentialHealth(
             pin1State = NativePin1State.NoInformation,
-            pin2State = NativePin2State.Remaining(RappCardAnswer.MINIMUM_REMAINING_ATTEMPTS),
+            pin2State = NativePin2State.Remaining(PinRetries(MINIMUM_REMAINING_ATTEMPTS)),
             pukState = NativePin1State.NoInformation,
             scheme = NativePinReferenceScheme.ESTONIAN,
             pin2ChangeKnown = true,
@@ -47,7 +49,7 @@ class RappCardReportTest {
     @Test
     fun firstUseAndLastAttemptDoNotReadASigningLeaf() {
         val first = ready.copy(pin2RequiresChangeBeforeSigning = true)
-        val last = ready.copy(pin2State = NativePin2State.Remaining(RappCardAnswer.MINIMUM_REMAINING_ATTEMPTS - 1))
+        val last = ready.copy(pin2State = NativePin2State.Remaining(PinRetries(MINIMUM_REMAINING_ATTEMPTS - 1)))
         val inactive = ready.copy(activationNeeds = CardActivationNeeds(pin1 = true, pin2 = true))
         val unknown = ready.copy(pin2State = NativePin2State.NoInformation)
 

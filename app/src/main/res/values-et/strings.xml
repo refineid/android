@@ -97,6 +97,7 @@
     <string name="proceed">Jätka</string>
     <string name="spent_attempts_notice" tools:ignore="PluralsCandidate">%1$s: jäänud %2$d/%3$d katset.</string>
     <string name="refuse_low_attempts_pin">RefineID ei kasuta koodi viimasel katsel. Uue koodi saab siin määrata PUK-koodiga.</string>
+    <string name="refuse_low_attempts_activation">RefineID ei kasuta viimast aktiveerimiskatset.</string>
     <string name="refuse_low_attempts_puk">RefineID ei kasuta viimast PUK-katset.</string>
     <string name="rapp_retry_floor">RefineID ei kasuta PIN-koodi viimasel katsel. PUK-koodiga saab määrata uue PIN-koodi.</string>
     <string name="pin2_change_required_before_signing">Muuda allkirja-PIN&#160;2, et saaksid dokumente allkirjastada.</string>
@@ -140,7 +141,7 @@
     <string name="card_reading_hold_still">Kaardi lugemine. Hoia seda paigal.</string>
     <string name="card_contact_lost">Ühendus kaardiga katkes. Hoia kaarti uuesti telefoni vastas.</string>
     <string name="card_found_enter_can" tools:ignore="Typos">Kaart leitud. Sisesta selle CAN.</string>
-    <string name="organization_card_found_enter_pin1">Organisatsioonikaart leitud. Sisesta põhi-PIN&#160;1.</string>
+    <string name="read">Loe</string>
     <string name="wrong_pin1">Vale põhi-PIN&#160;1</string>
     <string name="card_problem_no_known_kind">Kaarti ei toetata: see ei ole ID-kaart ega organisatsioonikaart.</string>
     <string name="card_problem_access_file_refused">Kaarti ei toetata: kaart keeldus juurdepääsufaili lugemisest.</string>

@@ -50,10 +50,16 @@ class AuthenticationPinCacheTest {
 
     @Test
     fun onlyAPristineCounterOnAKnownCardGivesLeaveToHold() {
-        assertNotNull(Pin1Retention.of(CARD_A, FINEID_PIN_TRY_LIMIT))
-        assertNull(Pin1Retention.of(CARD_A, ONE_ATTEMPT_SPENT))
+        assertNotNull(
+            Pin1Retention.of(CARD_A, Pin1Counter(NativePinReferenceScheme.CITIZEN, PinRetries(FINEID_PIN_TRY_LIMIT))),
+        )
+        assertNull(
+            Pin1Retention.of(CARD_A, Pin1Counter(NativePinReferenceScheme.CITIZEN, PinRetries(ONE_ATTEMPT_SPENT))),
+        )
         assertNull(Pin1Retention.of(CARD_A, null))
-        assertNull(Pin1Retention.of(null, FINEID_PIN_TRY_LIMIT))
+        assertNull(
+            Pin1Retention.of(null, Pin1Counter(NativePinReferenceScheme.CITIZEN, PinRetries(FINEID_PIN_TRY_LIMIT))),
+        )
     }
 
     @Test
@@ -154,7 +160,9 @@ class AuthenticationPinCacheTest {
     private fun pinBytes(): ByteArray = PIN_BYTES.copyOf()
 
     private fun retention(card: AuthenticationCardIdentity): Pin1Retention =
-        checkNotNull(Pin1Retention.of(card, FINEID_PIN_TRY_LIMIT))
+        checkNotNull(
+            Pin1Retention.of(card, Pin1Counter(NativePinReferenceScheme.CITIZEN, PinRetries(FINEID_PIN_TRY_LIMIT))),
+        )
 
     private companion object {
         const val CLEARED_BYTE: Byte = 0

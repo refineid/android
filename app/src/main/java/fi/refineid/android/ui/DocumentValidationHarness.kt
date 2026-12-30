@@ -67,6 +67,8 @@ private sealed interface DocumentValidationUiState {
 
     data object Malformed : DocumentValidationUiState
 
+    data object TooLarge : DocumentValidationUiState
+
     data object ReadFailed : DocumentValidationUiState
 
     data object AnchorsUnavailable : DocumentValidationUiState
@@ -107,8 +109,8 @@ internal fun DocumentValidationHarness(initialUri: Uri? = null) {
         elevation = CardDefaults.cardElevation(defaultElevation = VALIDATION_CARD_ELEVATION),
     ) {
         Column(
-            modifier = Modifier.padding(VALIDATION_CARD_PADDING),
-            verticalArrangement = Arrangement.spacedBy(VALIDATION_CARD_SPACING),
+            modifier = Modifier.padding(AppLayout.sectionPadding),
+            verticalArrangement = Arrangement.spacedBy(AppLayout.rowGap),
         ) {
             DocumentValidationStatus(state = state)
         }
@@ -140,6 +142,8 @@ private fun verifyChosen(
             is VerifyFailure.Unsupported,
             -> DocumentValidationUiState.Malformed
 
+            is VerifyFailure.TooLarge -> DocumentValidationUiState.TooLarge
+
             is VerifyFailure.FileRead -> DocumentValidationUiState.ReadFailed
 
             is VerifyFailure.AnchorsUnavailable -> DocumentValidationUiState.AnchorsUnavailable
@@ -163,6 +167,10 @@ private fun DocumentValidationStatus(state: DocumentValidationUiState) {
 
         DocumentValidationUiState.Working -> {
             Text(stringResource(R.string.checking))
+        }
+
+        DocumentValidationUiState.TooLarge -> {
+            Text(stringResource(R.string.document_too_large), color = MaterialTheme.colorScheme.error)
         }
 
         DocumentValidationUiState.ReadFailed -> {
@@ -196,7 +204,7 @@ private fun DocumentVerdict.judged(): List<JudgedSignature> =
 private fun DocumentValidationVerdict(verdict: DocumentVerdict) {
     Column(
         modifier = Modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(16.dp),
+        verticalArrangement = Arrangement.spacedBy(AppLayout.contentPadding),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         val judged = verdict.judged()
@@ -259,15 +267,15 @@ private fun SignatureDetailsCard(
 
     OutlinedCard(
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(16.dp),
+        shape = RoundedCornerShape(AppLayout.cardRadius),
         colors =
             CardDefaults.outlinedCardColors(
-                containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
+                containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = AppLayout.PANEL_ALPHA),
             ),
     ) {
         Column(
-            modifier = Modifier.padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier.padding(AppLayout.rowPadding),
+            verticalArrangement = Arrangement.spacedBy(AppLayout.itemGap),
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -280,7 +288,7 @@ private fun SignatureDetailsCard(
                     fontWeight = FontWeight.Bold,
                 )
                 Row(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(AppLayout.labelGap),
                 ) {
                     if (judged?.valid == true) {
                         StatusChip(
@@ -345,9 +353,9 @@ private fun StatusChip(
         modifier =
             Modifier
                 .background(
-                    color = color.copy(alpha = 0.12f),
-                    shape = RoundedCornerShape(8.dp),
-                ).padding(horizontal = 8.dp, vertical = 2.dp),
+                    color = color.copy(alpha = AppLayout.STATUS_ALPHA),
+                    shape = RoundedCornerShape(AppLayout.smallRadius),
+                ).padding(horizontal = AppLayout.itemGap, vertical = 2.dp),
     ) {
         Text(
             text = text,
@@ -366,14 +374,14 @@ private fun DetailRow(
 ) {
     Row(
         modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        horizontalArrangement = Arrangement.spacedBy(AppLayout.itemGap),
     ) {
         Text(
             text = "$label:",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             fontWeight = FontWeight.Medium,
-            modifier = Modifier.widthIn(min = 60.dp),
+            modifier = Modifier.widthIn(min = AppLayout.statusMinimumWidth),
         )
         Text(
             text = value,
@@ -414,6 +422,4 @@ private val DISPLAY_TIME: DateTimeFormatter =
 private const val VERIFY_DIRECTORY = "verify"
 private const val TRUSTED_LISTS_DIRECTORY = "trusted-lists"
 private const val DEFAULT_DOCUMENT_NAME = "document"
-private val VALIDATION_CARD_PADDING = 20.dp
-private val VALIDATION_CARD_SPACING = 12.dp
 private val VALIDATION_CARD_ELEVATION = 2.dp

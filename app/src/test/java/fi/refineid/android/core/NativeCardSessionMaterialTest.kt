@@ -44,7 +44,7 @@ class NativeCardSessionMaterialTest {
         val preflight =
             NativePin1Preflight(
                 referenceScheme = NativePinReferenceScheme.ORGANIZATIONAL,
-                state = NativePin1State.Remaining(SAFE_RETRY_COUNT),
+                state = NativePin1State.Remaining(PinRetries(SAFE_RETRY_COUNT)),
                 retryFloorPermits = true,
             )
 
@@ -63,30 +63,30 @@ class NativeCardSessionMaterialTest {
     @Test
     fun anAcceptedPin1ReadsAtTheTryLimitUntilAnotherPinCommandLeaves() {
         val material = NativeCardSessionMaterial()
-        material.cachePin1Preflight(opened(NativePin1State.Remaining(FINEID_PIN_TRY_LIMIT)))
+        material.cachePin1Preflight(opened(NativePin1State.Remaining(PinRetries(FINEID_PIN_TRY_LIMIT))))
 
         material.pin1CountUnknown()
         assertNull("a PIN command in flight leaves the count unknown", attemptsLeft(material))
         material.pin1Accepted()
-        assertEquals(FINEID_PIN_TRY_LIMIT, attemptsLeft(material))
+        assertEquals(PinRetries(FINEID_PIN_TRY_LIMIT), attemptsLeft(material))
 
         // A PIN 2 signature or a card-management command on the same channel.
         material.pin1CountUnknown()
         assertNull(attemptsLeft(material))
 
-        material.cachePin1Preflight(opened(NativePin1State.Remaining(SAFE_RETRY_COUNT)))
-        assertEquals("a fresh open reads the card again", SAFE_RETRY_COUNT, attemptsLeft(material))
+        material.cachePin1Preflight(opened(NativePin1State.Remaining(PinRetries(SAFE_RETRY_COUNT))))
+        assertEquals("a fresh open reads the card again", PinRetries(SAFE_RETRY_COUNT), attemptsLeft(material))
     }
 
     @Test
     fun anAcceptedPin1RestoresTheTryLimitAfterSpentAttempts() {
         val material = NativeCardSessionMaterial()
-        material.cachePin1Preflight(opened(NativePin1State.Remaining(SAFE_RETRY_COUNT)))
+        material.cachePin1Preflight(opened(NativePin1State.Remaining(PinRetries(SAFE_RETRY_COUNT))))
 
         material.pin1CountUnknown()
         material.pin1Accepted()
 
-        assertEquals(FINEID_PIN_TRY_LIMIT, attemptsLeft(material))
+        assertEquals(PinRetries(FINEID_PIN_TRY_LIMIT), attemptsLeft(material))
     }
 
     @Test
@@ -99,8 +99,8 @@ class NativeCardSessionMaterialTest {
         assertNull(material.cachedPin1Preflight())
     }
 
-    private fun attemptsLeft(material: NativeCardSessionMaterial): Int? =
-        material.cachedPin1Preflight()?.state?.attemptsLeft()
+    private fun attemptsLeft(material: NativeCardSessionMaterial): PinRetries? =
+        material.cachedPin1Preflight()?.attemptsLeft()
 
     private fun opened(state: NativePin1State): NativePin1Preflight =
         NativePin1Preflight(

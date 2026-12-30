@@ -7,6 +7,7 @@ import fi.refineid.android.core.NativeCertificateReadFailure
 import fi.refineid.android.core.NativeCertificateReadResult
 import fi.refineid.android.core.NativeQualifiedCertificate
 import fi.refineid.android.core.Pin2Submission
+import fi.refineid.android.core.PinRetries
 import fi.refineid.android.core.QualifiedCardService
 import fi.refineid.android.core.QualifiedSignResult
 import fi.refineid.android.core.QualifiedSigningAlgorithm
@@ -28,7 +29,7 @@ import java.util.concurrent.TimeoutException
  * null back means the holder declined.
  */
 internal fun interface Pin2Entry {
-    fun pin2(attemptsLeft: Int?): Pin2Submission?
+    fun pin2(attemptsLeft: PinRetries?): Pin2Submission?
 }
 
 /** What the holder sees of a signing while the card works. Called on the signing thread. */

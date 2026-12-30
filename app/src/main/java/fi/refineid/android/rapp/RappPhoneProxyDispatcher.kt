@@ -23,6 +23,7 @@ import fi.refineid.android.core.Pin1Lease
 import fi.refineid.android.core.Pin1Retention
 import fi.refineid.android.core.Pin1Submission
 import fi.refineid.android.core.Pin2Submission
+import fi.refineid.android.core.PinRetries
 import fi.refineid.android.core.QualifiedCardService
 import fi.refineid.android.core.QualifiedSignFailure
 import fi.refineid.android.core.QualifiedSignResult
@@ -1608,7 +1609,7 @@ internal class RappPhoneProxyDispatcher(
                         false
                     } else {
                         val command = approve(bridge, operationId) as? RappRequest.ReadTravel
-                        command?.fields?.mask == request.fields.mask && command.identity == request.identity
+                        command?.fields == request.fields && command.identity == request.identity
                     }
                 },
                 authorized = ::live,
@@ -2207,7 +2208,7 @@ internal class RappPhoneProxyDispatcher(
         if (checked.identity != card || authCardService() !== checked.service) {
             return RappCardAnswer.Ends(RappCardFailure.CARD_ERROR)
         }
-        if (checked.attempts == null || checked.attempts < RappCardAnswer.MINIMUM_REMAINING_ATTEMPTS) {
+        if (checked.attempts?.canRetry() != true) {
             pin1Custody.invalidate(checked.attempt.lease)
             return RappCardAnswer.Ends(RappCardFailure.RETRY_FLOOR)
         }
@@ -2450,7 +2451,7 @@ internal class RappPhoneProxyDispatcher(
                 held = pin.isHeld,
                 identity = { AuthenticationCardReads.identity(service) },
                 preflight = { AuthenticationCardReads.pin1Preflight(service) },
-                fallback = { AuthenticationCardReads.pin1AttemptsLeft(service) },
+                fallback = { AuthenticationCardReads.pin1Counter(service)?.retries },
                 unlock = { awaitUnlock(bridge, operationId, RappAuthAction.BROWSER_AUTH) },
             ) ?: return missing
         return CardRun.Answered(AuthenticationPreflight(service, attempt, observed))
@@ -2527,8 +2528,8 @@ internal class RappPhoneProxyDispatcher(
         if (state != null) return Pin1Retention.fromPreflight(checked.identity, state) != null
         // Some one-shot channels only provide the counter, never authorization for reuse.
         if (checked.retention != null || !checked.attempt.live()) return false
-        val attempts = AuthenticationCardReads.pin1AttemptsLeft(service) ?: return false
-        return attempts >= RappCardAnswer.MINIMUM_REMAINING_ATTEMPTS
+        val attempts = AuthenticationCardReads.pin1Counter(service)?.retries ?: return false
+        return attempts.canRetry()
     }
 
     /**
@@ -2537,7 +2538,7 @@ internal class RappPhoneProxyDispatcher(
      */
     private fun authenticationAnswer(
         failure: AuthenticationSignFailure,
-        remainingRetries: Int?,
+        remainingRetries: PinRetries?,
         pin: Pin1Submission,
         card: AuthenticationCardIdentity,
         lease: Pin1Lease?,
@@ -2584,10 +2585,17 @@ internal class RappPhoneProxyDispatcher(
     ): RappCardAnswer {
         try {
             val rawSignature = result.signature.copyBytes()
-            val coordinateBytes = RappEcdsaWireSignature.coordinateBytes(result.signature.algorithm.keyProfile)
+            val curve = RappEcdsaWireSignature.curve(result.signature.algorithm.keyProfile)
             val wireSignature =
-                if (coordinateBytes != null) {
-                    RappEcdsaWireSignature.toRaw(rawSignature, coordinateBytes)
+                if (curve != null) {
+                    try {
+                        RappEcdsaWireSignature.toRaw(rawSignature, curve)
+                    } finally {
+                        rawSignature.fill(0)
+                    } ?: run {
+                        pin1Custody.invalidate(custody.lease)
+                        return RappCardAnswer.Ends(RappCardFailure.CARD_ERROR)
+                    }
                 } else {
                     rawSignature
                 }
@@ -2832,6 +2840,10 @@ internal class RappPhoneProxyDispatcher(
                         QualifiedSignResult.Failure(QualifiedSignFailure.WRONG_PIN, run.attemptsLeft)
                     }
 
+                    RappCardRetry.Run.RetryFloor -> {
+                        return RappBatchSignatureRun.Step.Failed(RappCardFailure.RETRY_FLOOR)
+                    }
+
                     RappCardRetry.Run.CardMissing -> {
                         return RappBatchSignatureRun.Step.Failed(waitFailure)
                     }
@@ -2844,7 +2856,8 @@ internal class RappPhoneProxyDispatcher(
                 when (result) {
                     is QualifiedSignResult.Success -> {
                         return try {
-                            RappBatchSignatureRun.Step.Signed(wireSignature(result))
+                            wireSignature(result)?.let { RappBatchSignatureRun.Step.Signed(it) }
+                                ?: RappBatchSignatureRun.Step.Failed(RappCardFailure.CARD_ERROR)
                         } finally {
                             result.signature.close()
                         }
@@ -2891,7 +2904,7 @@ internal class RappPhoneProxyDispatcher(
         waitFailure: (RappCardFailure) -> Unit,
     ): RappCardRetry.Run<QualifiedSignResult> {
         var fresh: NativeQualifiedCertificate? = null
-        val attemptsLeft: suspend () -> Int? = {
+        val attemptsLeft: suspend () -> PinRetries? = {
             qualifiedCardService()?.let { service -> RappCardRead.pin2AttemptsLeft(service) }
         }
         return try {
@@ -2970,11 +2983,15 @@ internal class RappPhoneProxyDispatcher(
     }
 
     /** The section 9.2 wire form of a qualified signature: raw `r || s` for ECDSA. */
-    private fun wireSignature(result: QualifiedSignResult.Success): ByteArray {
+    private fun wireSignature(result: QualifiedSignResult.Success): ByteArray? {
         val rawSig = result.signature.copyBytes()
-        val coordinateBytes = RappEcdsaWireSignature.coordinateBytes(result.signature.algorithm.keyProfile)
-        return if (coordinateBytes != null) {
-            RappEcdsaWireSignature.toRaw(rawSig, coordinateBytes)
+        val curve = RappEcdsaWireSignature.curve(result.signature.algorithm.keyProfile)
+        return if (curve != null) {
+            try {
+                RappEcdsaWireSignature.toRaw(rawSig, curve)
+            } finally {
+                rawSig.fill(0)
+            }
         } else {
             rawSig
         }
@@ -3015,5 +3032,5 @@ internal fun TravelResult.toRappDocument(fields: TravelFields): RappTravelDocume
         documentType,
         documentNumber,
         dateOfExpiry,
-        signatureAvailable = if (fields.mask == TravelFields.DETAILS) !signatureAbsent else null,
+        signatureAvailable = if (fields == TravelFields.text) !signatureAbsent else null,
     )

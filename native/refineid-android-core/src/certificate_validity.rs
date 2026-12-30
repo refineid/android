@@ -156,7 +156,7 @@ mod tests {
         let whole = certificate(UTC_TIME, AT_CUTOVER);
         assert_eq!(validity_start_epoch_seconds(&[]), None);
         assert_eq!(
-            validity_start_epoch_seconds(&whole[..whole.len() / 2]),
+            validity_start_epoch_seconds(whole.split_at(whole.len().midpoint(0)).0),
             None
         );
         assert_eq!(validity_start_epoch_seconds(&whole[1..]), None);

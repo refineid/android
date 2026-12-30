@@ -38,6 +38,7 @@ import fi.refineid.android.core.FINEID_PIN_TRY_LIMIT
 import fi.refineid.android.core.ManageOutcome
 import fi.refineid.android.core.NativeAuthenticationCertificate
 import fi.refineid.android.core.NativeCertificateReadResult
+import fi.refineid.android.core.NativeContactlessCore
 import fi.refineid.android.core.NativePin1State
 import fi.refineid.android.core.NativePin2PreflightResult
 import fi.refineid.android.core.NativePin2State
@@ -48,6 +49,7 @@ import fi.refineid.android.core.NfcProfile
 import fi.refineid.android.core.PersonCardDetails
 import fi.refineid.android.core.Pin1Submission
 import fi.refineid.android.core.Pin2Submission
+import fi.refineid.android.core.PinRetries
 import fi.refineid.android.core.QualifiedCardService
 import fi.refineid.android.core.QualifiedSignResult
 import fi.refineid.android.core.QualifiedSigningAlgorithm
@@ -219,15 +221,22 @@ internal class MainScreenTest {
         composeRule.onNodeWithText(context.getString(R.string.read_document)).assertIsDisplayed()
         val passport = NfcObservation(IsoDepTechnology.A, NfcProfile.PASSPORT, paceEntries = 1)
         composeRule.runOnIdle { tap.value = personal.copy(observation = passport) }
+        composeRule.onNodeWithTag(UiAutomationIds.NFC_CAN_FIELD).assertIsDisplayed()
+        composeRule.onNodeWithText(context.getString(R.string.cancel)).performClick()
         composeRule.onNodeWithText(context.getString(R.string.read_passport)).assertIsDisplayed()
         composeRule.runOnIdle {
             tap.value =
-                personal.copy(observation = passport.copy(profile = NfcProfile.IDENTITY_CARD))
+                personal.copy(
+                    observation = NfcObservation(IsoDepTechnology.A, NfcProfile.IDENTITY_CARD, paceEntries = 1),
+                )
         }
         composeRule.onNodeWithText(context.getString(R.string.read_identity_card)).assertIsDisplayed()
         composeRule.runOnIdle { tap.value = waiting }
         composeRule.onNodeWithText(context.getString(R.string.read_document)).assertIsDisplayed()
-        composeRule.runOnIdle { tap.value = personal.copy(cardKind = NfcCardKind.ORGANIZATION, pin1AttemptsLeft = 3) }
+        composeRule.runOnIdle {
+            tap.value =
+                personal.copy(cardKind = NfcCardKind.ORGANIZATION, pin1AttemptsLeft = PinRetries(INITIAL_RETRIES))
+        }
         composeRule.onNodeWithText(context.getString(R.string.read_organisation_card)).performClick()
         composeRule.onNodeWithTag(UiAutomationIds.NFC_CAN_FIELD).assertDoesNotExist()
         composeRule.onNodeWithTag(UiAutomationIds.NFC_ORGANIZATION_PIN1_FIELD).assertIsDisplayed()
@@ -571,6 +580,82 @@ internal class MainScreenTest {
     }
 
     @Test
+    fun registryOffersCrossTheNativeBoundaryWithoutChangingCredentialFamily() {
+        val citizen = PublicHistory.citizen()
+        val passport = PublicHistory.passport()
+        val personal = NfcCardKind.PERSONAL
+        val org = NfcCardKind.ORGANIZATION
+        assertEquals(NfcProfile.CITIZEN_CAN, NativeContactlessCore.entry(citizen, personal, null))
+        assertEquals(NfcProfile.PASSPORT, NativeContactlessCore.entry(passport, personal, null))
+        assertEquals(NfcProfile.UNKNOWN, NativeContactlessCore.entry(passport, org, PinRetries(FINEID_PIN_TRY_LIMIT)))
+        assertEquals(NfcProfile.UNKNOWN, NativeContactlessCore.entry(null, org, null))
+        assertEquals(NfcProfile.UNKNOWN, NativeContactlessCore.entry(null, org, PinRetries(1)))
+        assertEquals(
+            NfcProfile.ORGANIZATION_PIN1,
+            NativeContactlessCore.entry(null, org, PinRetries(FINEID_PIN_TRY_LIMIT)),
+        )
+    }
+
+    @Test
+    fun tapOffersOnlyTheObservedCredentialAndCancelLastsUntilRemoval() {
+        CanSessionStore.drop()
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val waiting = NfcReaderSnapshot(status = NfcReaderStatus.WAITING_FOR_CARD)
+        val tap = mutableStateOf(waiting)
+
+        fun recognized(profile: NfcProfile) =
+            NfcReaderSnapshot(
+                status = NfcReaderStatus.CARD_RECOGNIZED,
+                observation = NfcObservation(IsoDepTechnology.A, profile, paceEntries = 1),
+                cardKind = NfcCardKind.PERSONAL,
+            )
+        composeRule.setContent {
+            RefineIdTheme {
+                MainScreen(
+                    snapshot = UsbReaderSnapshot(),
+                    nfcSnapshot = tap.value,
+                    onRequestPermission = {},
+                    onNfcConnect = { _, _ -> error("recognition must not submit") },
+                    onObservedOrganization = { _, _ -> error("recognition must not submit a PIN") },
+                )
+            }
+        }
+        val can = composeRule.onNodeWithTag(UiAutomationIds.NFC_CAN_FIELD)
+        val pin = composeRule.onNodeWithTag(UiAutomationIds.NFC_ORGANIZATION_PIN1_FIELD)
+        composeRule.runOnIdle { tap.value = recognized(NfcProfile.CITIZEN_CAN) }
+        can.assertIsDisplayed()
+        pin.assertDoesNotExist()
+        composeRule.onNodeWithTag(UiAutomationIds.NFC_CONNECT_ACTION).assertIsNotEnabled()
+        composeRule.onNodeWithText(context.getString(R.string.cancel)).performClick()
+        composeRule.runOnIdle { tap.value = tap.value.copy(travelRevision = tap.value.travelRevision + 1) }
+        can.assertDoesNotExist()
+        composeRule.onNodeWithTag(UiAutomationIds.IDENTITY_ROW).performScrollTo().performClick()
+        can.assertIsDisplayed()
+        composeRule.onNodeWithText(context.getString(R.string.cancel)).performClick()
+        composeRule.runOnIdle { tap.value = waiting }
+        composeRule.runOnIdle { tap.value = recognized(NfcProfile.CITIZEN_CAN) }
+        can.assertIsDisplayed()
+        composeRule.runOnIdle { tap.value = waiting }
+        can.assertDoesNotExist()
+        val org =
+            recognized(NfcProfile.ORGANIZATION_PIN1).copy(
+                cardKind = NfcCardKind.ORGANIZATION,
+                pin1AttemptsLeft = PinRetries(FINEID_PIN_TRY_LIMIT),
+            )
+        composeRule.onNodeWithTag(UiAutomationIds.IDENTITY_ROW).performScrollTo().performClick()
+        composeRule.runOnIdle { tap.value = recognized(NfcProfile.IDENTITY_CARD) }
+        can.assertIsDisplayed()
+        composeRule.runOnIdle { tap.value = waiting }
+        can.assertDoesNotExist()
+        composeRule.runOnIdle { tap.value = org }
+        pin.assertIsDisplayed()
+        can.assertDoesNotExist()
+        composeRule.onNodeWithTag(UiAutomationIds.NFC_ORGANIZATION_CONNECT_ACTION).assertIsNotEnabled()
+        composeRule.runOnIdle { tap.value = waiting }
+        pin.assertDoesNotExist()
+    }
+
+    @Test
     fun readCardShowsProgressOnlyAfterSubmittingTheCan() {
         CanSessionStore.drop()
         val context = InstrumentationRegistry.getInstrumentation().targetContext
@@ -781,7 +866,7 @@ internal class MainScreenTest {
             CredentialHealth(
                 pin1State = NativePin1State.Locked,
                 pin2State = NativePin2State.Locked,
-                pukState = NativePin1State.Remaining(FINEID_PIN_TRY_LIMIT),
+                pukState = NativePin1State.Remaining(PinRetries(FINEID_PIN_TRY_LIMIT)),
                 scheme = NativePinReferenceScheme.ORGANIZATIONAL,
                 activationScheme = CardManagementScheme.PUK,
                 activationNeeds = CardActivationNeeds(pin1 = true, pin2 = true),
@@ -860,5 +945,53 @@ internal class MainScreenTest {
                     )
                 }
             }
+    }
+}
+
+private const val INITIAL_RETRIES = 3
+
+/** Public historical bytes, without transport framing. Independent registry fixtures. */
+private object PublicHistory {
+    // ISO/IEC 7816-4 historical bytes, category followed by compact TLVs.
+    private const val COMPACT_TLV: Byte = 0x80.toByte()
+    private const val CARD_SERVICE_DATA: Byte = 0x31
+    private const val PRE_ISSUING_DATA: Byte = 0x65
+    private const val STATUS_INDICATOR: Byte = 0x82.toByte()
+    private const val SUCCESS: Short = 0x9000.toShort()
+
+    // Field observations recorded in Core atr/src/fineid/tables.rs, Thales MultiApp v5.
+    private const val SERVICE_WITH_DIRECTORY: Byte = 0xB8.toByte()
+    private const val SERVICE_WITHOUT_DIRECTORY: Byte = 0xD8.toByte()
+    private const val MULTIAPP_V5_PREFIX: Short = 0xB085.toShort()
+    private const val MAJOR_VERSION: Byte = 0x05
+    private const val CITIZEN_REVISION: Short = 0x1024
+    private const val PASSPORT_REVISION: Short = 0x0011
+
+    // Citizen history includes an extra tag 1, length 2 (ISO/IEC 7816-4).
+    private const val COUNTRY_INDICATOR: Byte = 0x12
+    private const val FINLAND: Short = 0x2460
+
+    // ISO/IEC 7816-3, T0 low nibble K counts historical bytes.
+    private const val MAX_HISTORY_BYTES = 15
+
+    fun citizen(): ByteArray = history(SERVICE_WITH_DIRECTORY, CITIZEN_REVISION, FINLAND)
+
+    fun passport(): ByteArray = history(SERVICE_WITHOUT_DIRECTORY, PASSPORT_REVISION, null)
+
+    private fun history(
+        services: Byte,
+        revision: Short,
+        issuer: Short?,
+    ): ByteArray {
+        val buffer = java.nio.ByteBuffer.allocate(MAX_HISTORY_BYTES)
+        buffer.put(COMPACT_TLV).put(CARD_SERVICE_DATA).put(services)
+        buffer
+            .put(PRE_ISSUING_DATA)
+            .putShort(MULTIAPP_V5_PREFIX)
+            .put(MAJOR_VERSION)
+            .putShort(revision)
+        if (issuer != null) buffer.put(COUNTRY_INDICATOR).putShort(issuer)
+        buffer.put(STATUS_INDICATOR).putShort(SUCCESS)
+        return buffer.array().copyOf(buffer.position())
     }
 }

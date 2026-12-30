@@ -4,7 +4,7 @@
 #
 # Smart pre-push quality floor: classifies pushed changes with tools/push-scope.py
 # so each lane runs only its deeper tests/audits without duplicating pre-commit
-# formatting, detekt, or shellcheck hygiene.
+# formatting or shellcheck. Recheck numeric policy on the outgoing tree.
 
 set -euo pipefail
 cd "$(git rev-parse --show-toplevel)"
@@ -49,6 +49,10 @@ if [[ "$need_py_scripts" == "1" ]]; then
     python3 -B -W error tools/test-push-scope.py
 fi
 
+if [[ "$lane" != meta ]]; then
+    python3 -B tools/check-numbers.py --push < "$updates"
+fi
+
 case "$lane" in
     meta)
         ;;
@@ -63,14 +67,14 @@ case "$lane" in
     kotlin)
         # shellcheck source=Scripts/gradle-environment.sh
         source Scripts/gradle-environment.sh
-        ./gradlew :app:testDebugUnitTest :app:lintDebug
+        ./gradlew :app:detekt :app:testDebugUnitTest :app:lintDebug
         ;;
     *)
         # shellcheck source=Scripts/gradle-environment.sh
         source Scripts/gradle-environment.sh
         ./gradlew :app:check rustClippy rappRustClippy docSignRustClippy \
             -PrefineidAndroidAbis=arm64-v8a \
-            -x spotlessCheck -x detekt -x :app:detekt \
+            -x spotlessCheck \
             -x rustFormatCheck -x rappRustFormatCheck -x docSignRustFormatCheck
         for crate in \
             native/refineid-android-core \

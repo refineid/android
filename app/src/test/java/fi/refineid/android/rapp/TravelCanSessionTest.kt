@@ -318,8 +318,8 @@ class TravelCanSessionTest {
     }
 
     private companion object {
-        const val PORTRAIT = TravelFields.BINDING or TravelFields.PORTRAIT
-        const val SIGNATURE = TravelFields.BINDING or TravelFields.SIGNATURE
+        val PORTRAIT = TravelFields.BINDING or TravelFields.PORTRAIT
+        val SIGNATURE = TravelFields.BINDING or TravelFields.SIGNATURE
         const val THREE_READS = 3
     }
 }

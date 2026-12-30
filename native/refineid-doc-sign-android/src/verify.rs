@@ -32,6 +32,8 @@ pub enum VerifyFailure {
         /// The core's account.
         detail: String,
     },
+    /// Archive processing would exceed the verification limits.
+    TooLarge,
     /// The file parses and carries no signature.
     NoSignatures,
     /// The file uses a profile the core does not implement.
@@ -59,6 +61,7 @@ impl From<DocumentFailure> for VerifyFailure {
             DocumentFailure::Unreadable(_) => Self::Unreadable {
                 detail: failure.to_string(),
             },
+            DocumentFailure::TooLarge(_) => Self::TooLarge,
             DocumentFailure::NoSignatures => Self::NoSignatures,
             DocumentFailure::UnsupportedProfile(_) => Self::Unsupported {
                 detail: failure.to_string(),
@@ -272,9 +275,9 @@ pub fn verify_document(
     path: String,
     cache_directory: String,
 ) -> Result<DocumentVerdict, VerifyFailure> {
-    let bytes = std::fs::read(path).map_err(|_error| VerifyFailure::FileRead)?;
+    let source = std::fs::File::open(path).map_err(|_error| VerifyFailure::FileRead)?;
     let now = refineid_doc_sign::now_date_time();
-    let file = DocumentFile::from_file(bytes)?;
+    let file = DocumentFile::from_file(source)?;
     let (anchors, stale_cache) =
         crate::lists::anchors_with_staleness(std::path::Path::new(&cache_directory), now).map_err(
             |error| match error {
@@ -287,17 +290,6 @@ pub fn verify_document(
         verdict.valid = false;
     }
     Ok(verdict)
-}
-
-/// [`verify_document`] on `bytes` under `anchors` at `now`.
-#[cfg(test)]
-fn verify_bytes(
-    bytes: Vec<u8>,
-    anchors: &TrustAnchors,
-    now: DateTime,
-) -> Result<DocumentVerdict, DocumentFailure> {
-    let file = DocumentFile::from_file(bytes)?;
-    judge(&file, anchors, now)
 }
 
 /// Judge the signatures of the parsed `file` under `anchors` at `now`.
@@ -313,22 +305,24 @@ fn judge(
 
 #[cfg(test)]
 mod tests {
-    use super::{RevocationStatus, SignatureVerdict, VerifyFailure, verify_bytes, verify_document};
+    use super::{
+        DocumentFile, RevocationStatus, SignatureVerdict, VerifyFailure, judge, verify_document,
+    };
     use crate::sign::DocumentFormat;
     use crate::sign::DocumentOutcome;
     use crate::sign::tests::{ScriptedCard, WorkDir, sign_offline};
     use refineid_doc_sign::testkit::minimal_pdf;
     use refineid_doc_sign::verification::TrustAnchors;
 
-    /// [`verify_bytes`] under no anchors: unit tests stay offline, and
+    /// [`judge`] under no anchors: unit tests stay offline, and
     /// the lists' fetching is [`crate::lists`]' to test.
     fn verify_offline(
         path: impl AsRef<std::path::Path>,
     ) -> Result<super::DocumentVerdict, VerifyFailure> {
-        let bytes = std::fs::read(path).map_err(|_error| VerifyFailure::FileRead)?;
+        let source = std::fs::File::open(path).map_err(|_error| VerifyFailure::FileRead)?;
         let anchors = TrustAnchors::new(Vec::new());
-        Ok(verify_bytes(
-            bytes,
+        Ok(judge(
+            &DocumentFile::from_file(source)?,
             &anchors,
             refineid_doc_sign::now_date_time(),
         )?)

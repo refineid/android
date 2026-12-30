@@ -14,6 +14,7 @@ import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import uniffi.refineid_rapp.RappCardReader
+import uniffi.refineid_rapp.RappTravelField
 import java.nio.ByteBuffer
 
 internal class OpenPassportTest {
@@ -117,7 +118,7 @@ internal class OpenPassportTest {
             val first = request(TravelFields.PORTRAIT)
             assertTrue(session.keepStandaloneScan())
             assertFalse(first.sharePassport(0L, passport) {})
-            val second = request(TravelFields.SURNAME)
+            val second = request(RappTravelField.SURNAME.value.toInt())
             assertTrue(second.sharePassport(0L, passport) {})
             assertFalse(session.keepStandaloneScan())
             val selected = checkNotNull(result)

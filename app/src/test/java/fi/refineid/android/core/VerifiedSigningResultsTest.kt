@@ -185,14 +185,14 @@ class VerifiedSigningResultsTest {
                     nativeResult =
                         NativeAuthenticationSignResult.Failure(
                             kind = NativeAuthenticationSignFailure.WRONG_PIN,
-                            remainingRetries = REMAINING_RETRIES_AFTER_WRONG_PIN,
+                            remainingRetries = PinRetries(REMAINING_RETRIES_AFTER_WRONG_PIN),
                         ),
                     paceRejectedFailure = AuthenticationSignFailure.TRANSPORT_ERROR,
                 )
             assertEquals(
                 AuthenticationSignResult.Failure(
                     kind = AuthenticationSignFailure.WRONG_PIN,
-                    remainingRetries = REMAINING_RETRIES_AFTER_WRONG_PIN,
+                    remainingRetries = PinRetries(REMAINING_RETRIES_AFTER_WRONG_PIN),
                 ),
                 wrongPin,
             )
@@ -355,13 +355,13 @@ class VerifiedSigningResultsTest {
                     nativeResult =
                         NativeQualifiedSignResult.Failure(
                             kind = NativeQualifiedSignFailure.WRONG_PIN,
-                            remainingRetries = REMAINING_RETRIES_AFTER_WRONG_PIN,
+                            remainingRetries = PinRetries(REMAINING_RETRIES_AFTER_WRONG_PIN),
                         ),
                 )
             assertEquals(
                 QualifiedSignResult.Failure(
                     kind = QualifiedSignFailure.WRONG_PIN,
-                    remainingRetries = REMAINING_RETRIES_AFTER_WRONG_PIN,
+                    remainingRetries = PinRetries(REMAINING_RETRIES_AFTER_WRONG_PIN),
                 ),
                 wrongPin,
             )

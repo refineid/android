@@ -6,7 +6,6 @@
     "FunctionName",
     "LongMethod",
     "LongParameterList",
-    "MagicNumber",
     "MaxLineLength",
     "TooManyFunctions",
     "UnusedParameter",
@@ -66,13 +65,13 @@ import fi.refineid.android.core.CardManagementScheme
 import fi.refineid.android.core.CardManagementService
 import fi.refineid.android.core.CardPinLengths
 import fi.refineid.android.core.CredentialHealth
-import fi.refineid.android.core.FINEID_PIN_TRY_LIMIT
 import fi.refineid.android.core.ManageOutcome
-import fi.refineid.android.core.NativePin1State
-import fi.refineid.android.core.NativePin2State
 import fi.refineid.android.core.NfcCardKind
 import fi.refineid.android.core.Pin1Submission
+import fi.refineid.android.core.PinRetries
+import fi.refineid.android.core.attemptsLeft
 import fi.refineid.android.core.pinTryLimit
+import fi.refineid.android.core.pukAttempts
 import fi.refineid.android.nfc.NfcCardWait
 import fi.refineid.android.nfc.NfcReaderSnapshot
 import fi.refineid.android.nfc.NfcReaderStatus
@@ -260,21 +259,21 @@ internal fun CardManagementScreen(
     val newPin2Valid = pin2Bounds.contains(newPin2.length) && newPin2.all { it in '0'..'9' }
     val newPin2ConfirmValid = newPin2Valid && newPin2.equalsChars(newPin2Confirm)
 
-    val retryLimit = health?.scheme?.pinTryLimit() ?: FINEID_PIN_TRY_LIMIT
-    val pin1Attempts = health?.pin1State?.let { getAttempts(it, retryLimit) }
-    val pin2Attempts = health?.pin2State?.let { getAttempts(it, retryLimit) }
-    val pukAttempts = health?.pukState?.let { getAttempts(it, retryLimit) }
+    val retryLimit = health?.scheme?.pinTryLimit() ?: PinRetries.fineidLimit
+    val pin1Attempts = health?.let { it.pin1State.attemptsLeft(it.scheme) }
+    val pin2Attempts = health?.let { it.pin2State.attemptsLeft(it.scheme) }
+    val pukAttempts = health?.pukAttempts()
 
-    val pukLocked = isLocked(health?.pukState, retryLimit)
-    val pukLow = isLowAttempts(pukAttempts)
+    val pukLocked = pukAttempts?.blocked == true
+    val pukLow = pukAttempts?.lastAttempt == true
     val pukWarning = isWarningAttempts(pukAttempts, retryLimit)
 
-    val pin1Locked = isLocked(health?.pin1State, retryLimit)
-    val pin1Low = isLowAttempts(pin1Attempts)
+    val pin1Locked = pin1Attempts?.blocked == true
+    val pin1Low = pin1Attempts?.lastAttempt == true
     val pin1Warning = isWarningAttempts(pin1Attempts, retryLimit)
 
-    val pin2Locked = isLocked(health?.pin2State, retryLimit)
-    val pin2Low = isLowAttempts(pin2Attempts)
+    val pin2Locked = pin2Attempts?.blocked == true
+    val pin2Low = pin2Attempts?.lastAttempt == true
     val pin2Warning = isWarningAttempts(pin2Attempts, retryLimit)
 
     // A PUK the card reports blocked is not refused here: the card
@@ -286,7 +285,7 @@ internal fun CardManagementScreen(
             ManagementTask.CHANGE_PIN1 -> pin1Locked || pin1Low
             ManagementTask.CHANGE_PIN2 -> pin2Locked || pin2Low
             ManagementTask.RESET_PIN1, ManagementTask.RESET_PIN2 -> pukLow
-            ManagementTask.ACTIVATE_CARD -> health?.activationScheme == CardManagementScheme.PUK && pukLow
+            ManagementTask.ACTIVATE_CARD -> health?.activationOnLastAttempt() == true
         }
 
     val pukTask =
@@ -296,6 +295,10 @@ internal fun CardManagementScreen(
 
     val (guidanceMessage, guidanceTone) =
         when {
+            selectedTask == ManagementTask.ACTIVATE_CARD && health?.activationOnLastAttempt() == true -> {
+                stringResource(R.string.refuse_low_attempts_activation) to BannerTone.CRITICAL
+            }
+
             pukTask && pukLocked -> {
                 stringResource(R.string.puk_reported_blocked) to BannerTone.WARNING
             }
@@ -312,8 +315,8 @@ internal fun CardManagementScreen(
                 stringResource(
                     R.string.spent_attempts_notice,
                     stringResource(R.string.pin1),
-                    pin1Attempts ?: 0,
-                    retryLimit,
+                    checkNotNull(pin1Attempts).count,
+                    retryLimit.count,
                 ) to BannerTone.WARNING
             }
 
@@ -333,8 +336,8 @@ internal fun CardManagementScreen(
                 stringResource(
                     R.string.spent_attempts_notice,
                     stringResource(R.string.pin2),
-                    pin2Attempts ?: 0,
-                    retryLimit,
+                    checkNotNull(pin2Attempts).count,
+                    retryLimit.count,
                 ) to BannerTone.WARNING
             }
 
@@ -343,7 +346,12 @@ internal fun CardManagementScreen(
             }
 
             pukTask && pukWarning -> {
-                stringResource(R.string.spent_attempts_notice, "PUK", pukAttempts ?: 0, retryLimit) to
+                stringResource(
+                    R.string.spent_attempts_notice,
+                    "PUK",
+                    checkNotNull(pukAttempts).count,
+                    retryLimit.count,
+                ) to
                     BannerTone.WARNING
             }
 
@@ -550,7 +558,13 @@ internal fun CardManagementScreen(
                         }
 
                         is CardManagementResult.Failure -> {
-                            outcomeNotice = OutcomeNotice(pukFailureNotice(result.kind))
+                            val message =
+                                if (result.kind == CardManagementFailure.SAFETY_REFUSED) {
+                                    R.string.refuse_low_attempts_activation
+                                } else {
+                                    R.string.error
+                                }
+                            outcomeNotice = OutcomeNotice(message)
                             outcomeIsError = true
                             // A lost response can follow a completed write. Refresh before another attempt.
                             probe()
@@ -566,7 +580,7 @@ internal fun CardManagementScreen(
             Modifier
                 .fillMaxWidth()
                 .imePadding(),
-        verticalArrangement = Arrangement.spacedBy(16.dp),
+        verticalArrangement = Arrangement.spacedBy(AppLayout.contentPadding),
     ) {
         // NFC Connection section if card is not ready
         if (!isCardReady && onConnectNfc != null) {
@@ -576,8 +590,8 @@ internal fun CardManagementScreen(
                         modifier =
                             Modifier
                                 .fillMaxWidth()
-                                .padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                                .padding(AppLayout.contentPadding),
+                        verticalArrangement = Arrangement.spacedBy(AppLayout.rowGap),
                     ) {
                         val accessNumberKnown =
                             nfcSnapshot?.isPrimed == true || fi.refineid.android.core.CanSessionStore.hasCan
@@ -759,7 +773,7 @@ internal fun CardManagementScreen(
                     val title = stringResource(R.string.confirm_change_title, pinName)
                     val msg =
                         if (isWarningAttempts(attempts, retryLimit)) {
-                            stringResource(R.string.confirm_pin_change_warning, pinName, attempts ?: 0)
+                            stringResource(R.string.confirm_pin_change_warning, pinName, checkNotNull(attempts).count)
                         } else {
                             null
                         }
@@ -773,7 +787,7 @@ internal fun CardManagementScreen(
                     val title = stringResource(R.string.confirm_reset_title, pinName)
                     val msg =
                         if (isWarningAttempts(attempts, retryLimit)) {
-                            stringResource(R.string.confirm_pin_reset_warning, "PUK", attempts ?: 0)
+                            stringResource(R.string.confirm_pin_reset_warning, "PUK", checkNotNull(attempts).count)
                         } else {
                             null
                         }
@@ -830,18 +844,6 @@ private enum class BannerTone {
     CRITICAL,
 }
 
-private fun getAttempts(
-    state: Any,
-    retryLimit: Int = FINEID_PIN_TRY_LIMIT,
-): Int? =
-    when (state) {
-        is NativePin1State.Remaining -> state.attempts
-        is NativePin2State.Remaining -> state.attempts
-        is NativePin1State.Locked, is NativePin2State.Locked -> 0
-        is NativePin1State.Verified, is NativePin2State.Verified -> retryLimit
-        else -> null
-    }
-
 private fun pukFailureNotice(kind: CardManagementFailure): Int =
     if (kind == CardManagementFailure.SAFETY_REFUSED) {
         R.string.refuse_low_attempts_puk
@@ -849,20 +851,10 @@ private fun pukFailureNotice(kind: CardManagementFailure): Int =
         R.string.error
     }
 
-private fun isLowAttempts(attempts: Int?): Boolean = attempts != null && attempts == 1
-
 private fun isWarningAttempts(
-    attempts: Int?,
-    retryLimit: Int = FINEID_PIN_TRY_LIMIT,
-): Boolean = attempts != null && attempts in 2 until retryLimit
-
-private fun isLocked(
-    state: Any?,
-    retryLimit: Int = FINEID_PIN_TRY_LIMIT,
-): Boolean =
-    state is NativePin1State.Locked ||
-        state is NativePin2State.Locked ||
-        (state?.let { getAttempts(it, retryLimit) } == 0)
+    attempts: PinRetries?,
+    retryLimit: PinRetries,
+): Boolean = attempts != null && attempts.canRetry(retryLimit) && attempts < retryLimit
 
 @Composable
 private fun GuidanceBanner(
@@ -897,12 +889,12 @@ private fun GuidanceBanner(
     Card(
         modifier = modifier.fillMaxWidth(),
         colors = CardDefaults.cardColors(containerColor = containerColor),
-        shape = RoundedCornerShape(10.dp),
+        shape = RoundedCornerShape(AppLayout.fieldRadius),
     ) {
         Row(
-            modifier = Modifier.padding(14.dp),
+            modifier = Modifier.padding(AppLayout.rowPadding),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            horizontalArrangement = Arrangement.spacedBy(AppLayout.fieldGap),
         ) {
             Icon(
                 imageVector = icon,
@@ -925,7 +917,7 @@ private fun TaskSelector(
 ) {
     Column(
         modifier = Modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(AppLayout.itemGap),
     ) {
         listOf(
             Triple(ManagementTask.CHANGE_PIN1, R.string.change_pin1, "managementTask.changePin1"),
@@ -955,7 +947,7 @@ private fun TaskButton(
             onClick = onClick,
             modifier = modifier,
             colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary),
-            shape = RoundedCornerShape(10.dp),
+            shape = RoundedCornerShape(AppLayout.fieldRadius),
         ) {
             Text(text = text, style = MaterialTheme.typography.labelLarge)
         }
@@ -963,7 +955,7 @@ private fun TaskButton(
         OutlinedButton(
             onClick = onClick,
             modifier = modifier,
-            shape = RoundedCornerShape(10.dp),
+            shape = RoundedCornerShape(AppLayout.fieldRadius),
         ) {
             Text(text = text, style = MaterialTheme.typography.labelLarge)
         }
@@ -982,12 +974,12 @@ private fun OutcomeBanner(
     Card(
         modifier = Modifier.fillMaxWidth(),
         colors = CardDefaults.cardColors(containerColor = containerColor),
-        shape = RoundedCornerShape(10.dp),
+        shape = RoundedCornerShape(AppLayout.fieldRadius),
     ) {
         Row(
-            modifier = Modifier.padding(14.dp),
+            modifier = Modifier.padding(AppLayout.rowPadding),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            horizontalArrangement = Arrangement.spacedBy(AppLayout.fieldGap),
         ) {
             Icon(
                 imageVector = if (isError) Icons.Outlined.Warning else Icons.Outlined.CheckCircle,
@@ -1019,8 +1011,8 @@ private fun ChangePinForm(
             modifier =
                 Modifier
                     .fillMaxWidth()
-                    .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+                    .padding(AppLayout.contentPadding),
+            verticalArrangement = Arrangement.spacedBy(AppLayout.rowGap),
         ) {
             val isPin2 = task == ManagementTask.CHANGE_PIN2
             val currentLabel =
@@ -1092,7 +1084,7 @@ private fun ChangePinForm(
                         .testTag("managementSubmit"),
             ) {
                 if (isOperating) {
-                    CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
+                    CircularProgressIndicator(modifier = Modifier.size(AppLayout.progressSize), strokeWidth = 2.dp)
                 } else {
                     Text(buttonLabel)
                 }
@@ -1120,8 +1112,8 @@ private fun ResetPinForm(
             modifier =
                 Modifier
                     .fillMaxWidth()
-                    .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+                    .padding(AppLayout.contentPadding),
+            verticalArrangement = Arrangement.spacedBy(AppLayout.rowGap),
         ) {
             val isPin2 = task == ManagementTask.RESET_PIN2
             val newLabel =
@@ -1187,7 +1179,7 @@ private fun ResetPinForm(
                         .testTag("managementSubmit"),
             ) {
                 if (isOperating) {
-                    CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
+                    CircularProgressIndicator(modifier = Modifier.size(AppLayout.progressSize), strokeWidth = 2.dp)
                 } else {
                     Text(buttonLabel)
                 }
@@ -1215,7 +1207,7 @@ private fun CardActivationForm(
 
     Column(
         modifier = Modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(16.dp),
+        verticalArrangement = Arrangement.spacedBy(AppLayout.contentPadding),
     ) {
         if (!needsPin1 && needsPin2) {
             Text(
@@ -1236,8 +1228,8 @@ private fun CardActivationForm(
                 modifier =
                     Modifier
                         .fillMaxWidth()
-                        .padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
+                        .padding(AppLayout.contentPadding),
+                verticalArrangement = Arrangement.spacedBy(AppLayout.rowGap),
             ) {
                 ManagedPasswordField(
                     state = activationCodeState,
@@ -1261,8 +1253,8 @@ private fun CardActivationForm(
                         modifier =
                             Modifier
                                 .fillMaxWidth()
-                                .padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                                .padding(AppLayout.contentPadding),
+                        verticalArrangement = Arrangement.spacedBy(AppLayout.rowGap),
                     ) {
                         ManagedPasswordField(
                             state = newPin1State,
@@ -1304,8 +1296,8 @@ private fun CardActivationForm(
                         modifier =
                             Modifier
                                 .fillMaxWidth()
-                                .padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                                .padding(AppLayout.contentPadding),
+                        verticalArrangement = Arrangement.spacedBy(AppLayout.rowGap),
                     ) {
                         ManagedPasswordField(
                             state = newPin2State,
@@ -1340,7 +1332,7 @@ private fun CardActivationForm(
                     .testTag(UiAutomationIds.ACTIVATION_SUBMIT_ACTION),
         ) {
             if (isOperating) {
-                CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
+                CircularProgressIndicator(modifier = Modifier.size(AppLayout.progressSize), strokeWidth = 2.dp)
             } else {
                 Text(stringResource(R.string.activate_card))
             }
@@ -1373,7 +1365,7 @@ private fun ManagedPasswordField(
     isError: Boolean = false,
     errorMessage: String? = null,
 ) {
-    Column(modifier = modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+    Column(modifier = modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(AppLayout.compactGap)) {
         SecretField(
             state = state,
             testTag = testTag,
@@ -1389,14 +1381,14 @@ private fun ManagedPasswordField(
                 text = errorMessage,
                 color = MaterialTheme.colorScheme.error,
                 style = MaterialTheme.typography.bodySmall,
-                modifier = Modifier.padding(start = 16.dp),
+                modifier = Modifier.padding(start = AppLayout.contentPadding),
             )
         } else if (supportingText != null) {
             Text(
                 text = supportingText,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 style = MaterialTheme.typography.bodySmall,
-                modifier = Modifier.padding(start = 16.dp),
+                modifier = Modifier.padding(start = AppLayout.contentPadding),
             )
         }
     }

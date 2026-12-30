@@ -4,6 +4,7 @@
 package fi.refineid.android.rapp
 
 import fi.refineid.android.core.AuthenticationSignFailure
+import fi.refineid.android.core.PinRetries
 import fi.refineid.android.core.QualifiedSignFailure
 
 /** Why a remote operation ends without a result (RAPP v26.12.29 section 10.3). */
@@ -48,7 +49,7 @@ internal enum class RappCardFailure {
  * nothing; the operation ends the same way on the wire and the holder is told
  * the PIN is blocked. A
  * wrong PIN is the holder's to correct on the phone while the card still
- * allows at least [MINIMUM_REMAINING_ATTEMPTS]; the requester learns nothing
+ * reports enough attempts for [PinRetries.canRetry]. The requester learns nothing
  * of it.
  */
 internal sealed interface RappCardAnswer {
@@ -57,20 +58,20 @@ internal sealed interface RappCardAnswer {
 
     /**
      * The PIN was wrong and the holder is asked again. [attemptsLeft] is the
-     * card's count, at least [MINIMUM_REMAINING_ATTEMPTS], or null when the
+     * card's count, sufficient for [PinRetries.canRetry], or null when the
      * phone refused a PIN the card had already rejected and no command was
      * sent.
      */
     class WrongPin private constructor(
-        val attemptsLeft: Int?,
+        val attemptsLeft: PinRetries?,
     ) : RappCardAnswer {
         companion object {
             /** The phone refused a PIN the card had already rejected; no count is known. */
             val ALREADY_REJECTED = WrongPin(null)
 
             /** The card's count after a wrong PIN, when it leaves the holder another try; null below the floor. */
-            fun after(remainingRetries: Int): WrongPin? =
-                if (remainingRetries >= MINIMUM_REMAINING_ATTEMPTS) WrongPin(remainingRetries) else null
+            fun after(remainingRetries: PinRetries): WrongPin? =
+                if (remainingRetries.canRetry()) WrongPin(remainingRetries) else null
         }
     }
 
@@ -88,13 +89,10 @@ internal sealed interface RappCardAnswer {
     ) : RappCardAnswer
 
     companion object {
-        /** The fewest attempts a card must allow before RefineID presents a PIN to it. */
-        const val MINIMUM_REMAINING_ATTEMPTS = 2
-
         /** The answer of an authentication command that failed with [failure]. */
         fun of(
             failure: AuthenticationSignFailure,
-            remainingRetries: Int?,
+            remainingRetries: PinRetries?,
         ): RappCardAnswer =
             when (failure) {
                 AuthenticationSignFailure.WRONG_PIN -> {
@@ -132,7 +130,7 @@ internal sealed interface RappCardAnswer {
         /** The answer of a qualified-signature command that failed with [failure]. */
         fun of(
             failure: QualifiedSignFailure,
-            remainingRetries: Int?,
+            remainingRetries: PinRetries?,
         ): RappCardAnswer =
             when (failure) {
                 QualifiedSignFailure.WRONG_PIN -> {
@@ -180,7 +178,7 @@ internal sealed interface RappCardAnswer {
          * count, the next verification would be refused, so the operation
          * ends there.
          */
-        private fun afterWrongPin(remainingRetries: Int?): RappCardAnswer =
+        private fun afterWrongPin(remainingRetries: PinRetries?): RappCardAnswer =
             remainingRetries?.let(WrongPin::after) ?: Ends(RappCardFailure.RETRY_FLOOR)
     }
 }

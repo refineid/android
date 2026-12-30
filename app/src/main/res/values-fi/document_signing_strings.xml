@@ -18,6 +18,7 @@
     <string name="document_valid_revocation_checked">Asiakirja ehjä — sulkulista tarkastettu</string>
     <string name="document_invalid">Virheellinen allekirjoitus</string>
     <string name="document_unsigned">Allekirjoitusta ei löytynyt</string>
+    <string name="document_too_large">Asiakirja on liian suuri tarkistettavaksi</string>
     <string name="document_malformed">Lukukelvoton allekirjoitus</string>
     <string name="document_anchors_unavailable">Luottamuslistat eivät ole saatavilla</string>
     <string name="document_anchors_stale">Luottamuslistat ovat vanhentuneet</string>

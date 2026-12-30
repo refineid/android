@@ -15,6 +15,7 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import uniffi.refineid_rapp.RappTravelField
 import java.nio.ByteBuffer
 
 class TravelReadConfirmationTest {
@@ -28,7 +29,8 @@ class TravelReadConfirmationTest {
             .putInt(0)
             .putInt(1)
             .put('X'.code.toByte())
-        val result = checkNotNull(TravelResult.decode(content.array(), TravelFields(TravelFields.SURNAME)))
+        val result =
+            checkNotNull(TravelResult.decode(content.array(), TravelFields(RappTravelField.SURNAME)))
         return checkNotNull(TravelDetails.validated(result))
     }
 

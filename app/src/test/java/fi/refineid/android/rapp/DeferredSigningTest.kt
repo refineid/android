@@ -11,6 +11,7 @@ import fi.refineid.android.core.CardManagementFailure
 import fi.refineid.android.core.CardManagementResult
 import fi.refineid.android.core.CardManagementScheme
 import fi.refineid.android.core.CredentialHealth
+import fi.refineid.android.core.MINIMUM_REMAINING_ATTEMPTS
 import fi.refineid.android.core.NativeAuthenticationCertificate
 import fi.refineid.android.core.NativeCardKeyProfile
 import fi.refineid.android.core.NativeCertificateReadFailure
@@ -19,6 +20,7 @@ import fi.refineid.android.core.NativePin1State
 import fi.refineid.android.core.NativePin2State
 import fi.refineid.android.core.NativePinReferenceScheme
 import fi.refineid.android.core.NativeQualifiedCertificate
+import fi.refineid.android.core.PinRetries
 import fi.refineid.android.prime.PrimedCanStore
 import fi.refineid.android.testutil.TestCertificates
 import org.junit.Assert.assertArrayEquals
@@ -52,7 +54,7 @@ class DeferredSigningTest {
     private val ready =
         CredentialHealth(
             pin1State = NativePin1State.NoInformation,
-            pin2State = NativePin2State.Remaining(RappCardAnswer.MINIMUM_REMAINING_ATTEMPTS),
+            pin2State = NativePin2State.Remaining(PinRetries(MINIMUM_REMAINING_ATTEMPTS)),
             pukState = NativePin1State.NoInformation,
             scheme = profile,
             activationScheme = CardManagementScheme.PUK,
@@ -116,7 +118,7 @@ class DeferredSigningTest {
     fun firstUseAndUnknownOrRestrictedCredentialsNeverOfferDiscovery() {
         prime(health = ready.copy(pin2RequiresChangeBeforeSigning = true))
         assertEquals(RappSigningAvailability.PIN2_CHANGE_REQUIRED, store.signingAvailability)
-        val last = NativePin2State.Remaining(RappCardAnswer.MINIMUM_REMAINING_ATTEMPTS - 1)
+        val last = NativePin2State.Remaining(PinRetries(MINIMUM_REMAINING_ATTEMPTS - 1))
         for (restricted in listOf(
             ready.copy(pin2State = last),
             ready.copy(pin2State = NativePin2State.Locked, pin2RequiresChangeBeforeSigning = true),

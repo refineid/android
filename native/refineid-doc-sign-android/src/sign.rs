@@ -194,10 +194,7 @@ pub fn probe_timestamp_authority(authority: TimestampAuthority) -> TimestampProb
             login.password.fill(0);
             let encoded = base64::encode(&plain);
             plain.fill(0);
-            let mut header = String::with_capacity(6 + encoded.len());
-            header.push_str("Basic ");
-            header.push_str(&encoded);
-            Some(header)
+            Some(format!("Basic {encoded}"))
         }
     };
     let nonce: [u8; TIMESTAMP_PROBE_NONCE_BYTES] = match rng::array() {
@@ -979,8 +976,8 @@ pub(crate) mod tests {
 
     #[test]
     fn the_levels_are_the_first_party_clients() {
-        let anchors = vec![vec![1, 2, 3]];
-        let tsa_anchors = vec![vec![4, 5, 6]];
+        let anchors = vec![b"document anchor".to_vec()];
+        let tsa_anchors = vec![b"timestamp anchor".to_vec()];
         let pades = options(
             Path::new("in/letter.pdf"),
             Vec::new(),
@@ -1058,7 +1055,9 @@ pub(crate) mod tests {
         use super::{TSA_PER_DOCUMENT_SPACING, TsaSpacing};
         use std::time::{Duration, Instant};
 
-        assert_eq!(TSA_PER_DOCUMENT_SPACING, Duration::from_secs(15));
+        const EXPECTED_INTERVAL: Duration = Duration::from_secs(15);
+        const ELAPSED: Duration = Duration::from_secs(5);
+        assert_eq!(TSA_PER_DOCUMENT_SPACING, EXPECTED_INTERVAL);
         let mut spacing = TsaSpacing::default();
         let t0 = Instant::now();
         assert_eq!(spacing.wait_needed(t0), Duration::ZERO);
@@ -1066,15 +1065,15 @@ pub(crate) mod tests {
         spacing.record_completed(t0);
         assert_eq!(spacing.wait_needed(t0), TSA_PER_DOCUMENT_SPACING);
         assert_eq!(
-            spacing.wait_needed(t0 + Duration::from_secs(5)),
-            Duration::from_secs(10)
+            spacing.wait_needed(t0 + ELAPSED),
+            EXPECTED_INTERVAL - ELAPSED
         );
         assert_eq!(
             spacing.wait_needed(t0 + TSA_PER_DOCUMENT_SPACING),
             Duration::ZERO
         );
         assert_eq!(
-            spacing.wait_needed(t0 + Duration::from_secs(30)),
+            spacing.wait_needed(t0 + EXPECTED_INTERVAL + ELAPSED),
             Duration::ZERO
         );
     }

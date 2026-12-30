@@ -80,15 +80,15 @@ internal enum class CardCaReadStep(
     val code: Int,
 ) {
     NOT_ASKED(code = 0),
-    SELECT_MF(code = 1),
-    SELECT_FILE(code = 2),
-    READ_BINARY(code = 3),
+    SELECT_MF(code = CA_READ_STEP_SELECT_MF),
+    SELECT_FILE(code = CA_READ_STEP_SELECT_FILE),
+    READ_BINARY(code = CA_READ_STEP_READ_BINARY),
 
     /** The bytes read are not a CA certificate. */
-    CERTIFICATE(code = 4),
+    CERTIFICATE(code = CA_READ_STEP_CERTIFICATE),
 
     /** The read completed. */
-    READ(code = 5),
+    READ(code = CA_READ_STEP_READ),
 }
 
 /**
@@ -105,7 +105,7 @@ internal data class CardCaReadAnswer(
 
     companion object {
         const val NOT_ASKED_ENCODING = 0
-        private const val STEP_FACTOR = 0x1_0000
+        private val STATUS_MASK = UShort.MAX_VALUE.toInt()
         private const val NO_STATUS_WORD = 0
 
         /** The native encoding is `step * 0x10000 + status word`, with no status word as 0. */
@@ -113,8 +113,8 @@ internal data class CardCaReadAnswer(
             file: CardCaFile,
             encoded: Int,
         ): CardCaReadAnswer {
-            val step = CardCaReadStep.entries.firstOrNull { it.code == encoded / STEP_FACTOR }
-            val status = encoded % STEP_FACTOR
+            val step = CardCaReadStep.entries.firstOrNull { it.code == (encoded ushr UShort.SIZE_BITS) }
+            val status = encoded and STATUS_MASK
             return if (step == null || encoded < NOT_ASKED_ENCODING) {
                 CardCaReadAnswer(file, CardCaReadStep.NOT_ASKED, null)
             } else {
@@ -123,3 +123,13 @@ internal data class CardCaReadAnswer(
         }
     }
 }
+
+private const val CA_READ_STEP_SELECT_MF = 1
+
+private const val CA_READ_STEP_SELECT_FILE = 2
+
+private const val CA_READ_STEP_READ_BINARY = 3
+
+private const val CA_READ_STEP_CERTIFICATE = 4
+
+private const val CA_READ_STEP_READ = 5
