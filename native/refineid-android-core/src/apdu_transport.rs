@@ -8,16 +8,13 @@
 //! `GET RESPONSE` chaining, one typed public wrong-Le (`6Cxx`) retry, and a
 //! non-replayable credential path.
 
-use refineid_apdu::iso7816::GetResponse;
+use refineid_apdu::continuation::{ChainError, ResponseChain, SW1_WRONG_LE};
 use refineid_apdu::{
-    ApduClass, CardTransport, CommandApdu, CredentialCommand, ResponseApdu, TransportErrorExt,
+    CardTransport, CommandApdu, CredentialCommand, ResponseApdu, TransportErrorExt,
     TransportErrorKind, TransportOutcome,
 };
 
-const SW1_BYTES_AVAILABLE: u8 = 0x61;
-const SW1_WRONG_LE: u8 = 0x6C;
-const STATUS_WORD_LENGTH: usize = 2;
-const CHAIN_BODY_MAXIMUM: usize = 1 << 16;
+const STATUS_WORD_LENGTH: usize = size_of::<u16>();
 
 /// Result of exactly one Kotlin-owned ISO-DEP APDU exchange.
 pub(crate) enum SingleExchangeOutcome {
@@ -74,11 +71,20 @@ pub(crate) enum AndroidTransportError {
     ChainStalled,
 }
 
+impl From<ChainError> for AndroidTransportError {
+    fn from(error: ChainError) -> Self {
+        match error {
+            ChainError::Stalled => Self::ChainStalled,
+            ChainError::TooLong | ChainError::IterationLimit => Self::ChainTooLong,
+        }
+    }
+}
+
 impl core::fmt::Display for AndroidTransportError {
     fn fmt(&self, formatter: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         match self {
             Self::Backend => formatter.write_str("Android card transport backend failed"),
-            Self::ChainTooLong => formatter.write_str("card response chain exceeded 64 KiB"),
+            Self::ChainTooLong => formatter.write_str("card response chain exceeded its limit"),
             Self::ChainStalled => formatter.write_str("card response chain made no progress"),
         }
     }
@@ -132,53 +138,23 @@ impl<Exchange: SingleBlockExchange> ApduCardTransport<Exchange> {
         parse_single_exchange(self.exchange.exchange_credential(wire))
     }
 
-    fn settle_response_chain(
-        &mut self,
-        first_body: Vec<u8>,
-        first_le: u8,
-    ) -> Result<TransportOutcome, AndroidTransportError> {
-        let mut combined = first_body;
-        let mut next_le = first_le;
-        loop {
-            let get_response = GetResponse {
-                class: ApduClass::Plain,
-                le: next_le,
-            }
-            .into_apdu();
-            let response = match self.send_public_wire(get_response.as_bytes())? {
-                ParsedExchange::Fault(fault) => return Ok(fault),
-                ParsedExchange::Response(response) => response,
-            };
-            let progressed = !response.body.is_empty();
-            let Some(combined_length) = combined.len().checked_add(response.body.len()) else {
-                return Err(AndroidTransportError::ChainTooLong);
-            };
-            if combined_length > CHAIN_BODY_MAXIMUM {
-                return Err(AndroidTransportError::ChainTooLong);
-            }
-            combined.extend_from_slice(&response.body);
-            if response.sw1 != SW1_BYTES_AVAILABLE {
-                return Ok(TransportOutcome::Response(ResponseApdu {
-                    body: combined,
-                    sw1: response.sw1,
-                    sw2: response.sw2,
-                }));
-            }
-            if !progressed {
-                return Err(AndroidTransportError::ChainStalled);
-            }
-            next_le = response.sw2;
-        }
-    }
-
     fn finish_response(
         &mut self,
-        response: ResponseApdu,
+        mut chain: ResponseChain,
     ) -> Result<TransportOutcome, AndroidTransportError> {
-        if response.sw1 == SW1_BYTES_AVAILABLE {
-            self.settle_response_chain(response.body, response.sw2)
-        } else {
-            Ok(TransportOutcome::Response(response))
+        loop {
+            let pending = match chain {
+                ResponseChain::Complete(response) => {
+                    return Ok(TransportOutcome::Response(response));
+                }
+                ResponseChain::More(pending) => pending,
+            };
+            // PendingResponse can only request GET RESPONSE. The original
+            // command, including a credential, is never replayed here.
+            chain = match self.send_public_wire(pending.command().as_bytes())? {
+                ParsedExchange::Fault(fault) => return Ok(fault),
+                ParsedExchange::Response(next) => pending.append(next)?,
+            };
         }
     }
 }
@@ -187,21 +163,21 @@ impl<Exchange: SingleBlockExchange> CardTransport for ApduCardTransport<Exchange
     type Error = AndroidTransportError;
 
     fn transmit(&mut self, command: &CommandApdu) -> Result<TransportOutcome, Self::Error> {
-        let mut corrected: Option<CommandApdu> = None;
-        loop {
-            let selected = corrected.as_ref().unwrap_or(command);
-            let response = match self.send_public_wire(selected.as_bytes())? {
+        let mut chain = match self.send_public_wire(command.as_bytes())? {
+            ParsedExchange::Fault(fault) => return Ok(fault),
+            ParsedExchange::Response(response) => ResponseChain::start(response)?,
+        };
+        // Only the first validated response may request a corrected public read.
+        if let ResponseChain::Complete(first) = &chain
+            && first.sw1 == SW1_WRONG_LE
+            && let Some(next) = command.corrected_wrong_le(first.sw2)
+        {
+            chain = match self.send_public_wire(next.as_bytes())? {
                 ParsedExchange::Fault(fault) => return Ok(fault),
-                ParsedExchange::Response(response) => response,
+                ParsedExchange::Response(response) => ResponseChain::start(response)?,
             };
-            if response.sw1 == SW1_WRONG_LE
-                && let Some(next) = selected.corrected_wrong_le(response.sw2)
-            {
-                corrected = Some(next);
-                continue;
-            }
-            return self.finish_response(response);
         }
+        self.finish_response(chain)
     }
 
     fn transmit_credential(
@@ -213,7 +189,7 @@ impl<Exchange: SingleBlockExchange> CardTransport for ApduCardTransport<Exchange
                 ParsedExchange::Fault(fault) => return Ok(fault),
                 ParsedExchange::Response(response) => response,
             };
-            self.finish_response(response)
+            self.finish_response(ResponseChain::start(response)?)
         })
     }
 }
@@ -263,22 +239,31 @@ mod tests {
     };
 
     use super::{
-        AndroidTransportError, ApduCardTransport, SW1_WRONG_LE, SingleBlockExchange,
-        SingleExchangeOutcome,
+        AndroidTransportError, ApduCardTransport, SingleBlockExchange, SingleExchangeOutcome,
     };
 
     const SYNTHETIC_PIN: &[u8] = b"1234";
-    const VERIFY_WIRE: &[u8] = &[0x00, 0x20, 0x00, 0x01, 0x04, b'1', b'2', b'3', b'4'];
+    /// ISO/IEC 7816-4 VERIFY, plain class, ordinary verification and synthetic reference.
+    const VERIFY_HEADER: &[u8] = &[0x00, 0x20, 0x00, 0x01];
+    /// ISO/IEC 7816-4 wrong expected length, with correction in SW2.
+    const SW1_WRONG_LE: u8 = 0x6C;
     const CHUNK_LE: u8 = 2;
     const FIRST_CHUNK: &[u8] = &[0xAA, 0xBB];
     const LAST_CHUNK: &[u8] = &[0xCC, 0xDD];
 
+    /// ISO/IEC 7816-4 VERIFY instruction.
     const SYNTHETIC_INSTRUCTION_VERIFY: u8 = 0x20;
+    /// ISO/IEC 7816-4 VERIFY, P1 for normal verification.
+    const P1_VERIFY: u8 = 0x00;
+    /// ISO/IEC 7816-4 command header, synthetic fixture field.
     const SYNTHETIC_P2_VERIFY: u8 = 0x01;
     const SYNTHETIC_FIRST_LE: u8 = 0x10;
     const SYNTHETIC_SECOND_LE: u8 = 0x04;
+    /// ISO/IEC 7816-4 normal completion, SW1.
     const ISO_SUCCESS_FIRST: u8 = 0x90;
+    /// ISO/IEC 7816-4 normal completion, SW2.
     const ISO_SUCCESS_SECOND: u8 = 0x00;
+    /// ISO/IEC 7816-4 response status bytes SW1 and SW2.
     const SW1_BYTES_AVAILABLE: u8 = 0x61;
 
     #[derive(Debug, PartialEq, Eq)]
@@ -309,7 +294,7 @@ mod tests {
                 panic!("unexpected exchange on {path:?} with {} bytes", block.len());
             };
             assert_eq!(step.path, path);
-            assert_eq!(step.wire.as_slice(), block);
+            assert!(step.wire.as_slice() == block, "unexpected APDU on {path:?}");
             step.outcome
         }
     }
@@ -342,7 +327,7 @@ mod tests {
             CommandHeader {
                 class: ApduClass::Plain,
                 instruction: SYNTHETIC_INSTRUCTION_VERIFY,
-                p1: 0,
+                p1: P1_VERIFY,
                 p2: SYNTHETIC_P2_VERIFY,
             },
             body,
@@ -392,9 +377,35 @@ mod tests {
     }
 
     #[test]
+    fn public_read_returns_a_second_wrong_le_without_retrying() {
+        let command = read_command(SYNTHETIC_FIRST_LE);
+        let corrected = read_command(SYNTHETIC_SECOND_LE);
+        let mut transport = ApduCardTransport::new(ScriptedExchange::new(vec![
+            ExpectedExchange {
+                path: ExchangePath::Public,
+                wire: command.as_bytes().to_vec(),
+                outcome: SingleExchangeOutcome::Response(vec![SW1_WRONG_LE, SYNTHETIC_SECOND_LE]),
+            },
+            ExpectedExchange {
+                path: ExchangePath::Public,
+                wire: corrected.as_bytes().to_vec(),
+                outcome: SingleExchangeOutcome::Response(vec![SW1_WRONG_LE, CHUNK_LE]),
+            },
+        ]));
+        let result = transport
+            .transmit(&command)
+            .expect("transmit")
+            .into_response()
+            .expect("response");
+        assert_eq!((result.sw1, result.sw2), (SW1_WRONG_LE, CHUNK_LE));
+        assert!(transport.into_exchange().steps.is_empty());
+    }
+
+    #[test]
     fn credential_exchange_never_retries_wrong_le() {
         let command = verify_credential().expect("credential");
-        let expected_wire = VERIFY_WIRE.to_vec();
+        let length = u8::try_from(SYNTHETIC_PIN.len()).expect("short credential");
+        let expected_wire = [VERIFY_HEADER, &[length], SYNTHETIC_PIN].concat();
         let exchange = ScriptedExchange::new(vec![ExpectedExchange {
             path: ExchangePath::Credential,
             wire: expected_wire,
@@ -434,6 +445,90 @@ mod tests {
             transport.transmit(&command),
             Err(AndroidTransportError::ChainStalled)
         );
+    }
+
+    #[test]
+    fn rejects_oversized_first_response_before_any_continuation() {
+        use refineid_apdu::continuation::EXTENDED_RESPONSE_DATA_MAX_BYTES;
+        let command = read_command(CHUNK_LE);
+        for status in [
+            [ISO_SUCCESS_FIRST, ISO_SUCCESS_SECOND],
+            [SW1_BYTES_AVAILABLE, CHUNK_LE],
+            [SW1_WRONG_LE, SYNTHETIC_SECOND_LE],
+        ] {
+            let mut response = vec![0; EXTENDED_RESPONSE_DATA_MAX_BYTES + 1];
+            response.extend_from_slice(&status);
+            let mut transport =
+                ApduCardTransport::new(ScriptedExchange::new(vec![ExpectedExchange {
+                    path: ExchangePath::Public,
+                    wire: command.as_bytes().to_vec(),
+                    outcome: SingleExchangeOutcome::Response(response),
+                }]));
+            assert_eq!(
+                transport.transmit(&command),
+                Err(AndroidTransportError::ChainTooLong)
+            );
+        }
+    }
+
+    #[test]
+    fn rejects_empty_success_after_continuation() {
+        let command = read_command(CHUNK_LE);
+        let mut transport = ApduCardTransport::new(ScriptedExchange::new(vec![
+            ExpectedExchange {
+                path: ExchangePath::Public,
+                wire: command.as_bytes().to_vec(),
+                outcome: SingleExchangeOutcome::Response(vec![SW1_BYTES_AVAILABLE, CHUNK_LE]),
+            },
+            ExpectedExchange {
+                path: ExchangePath::Public,
+                wire: GetResponse {
+                    class: ApduClass::Plain,
+                    le: CHUNK_LE,
+                }
+                .into_apdu()
+                .as_bytes()
+                .to_vec(),
+                outcome: SingleExchangeOutcome::Response(vec![
+                    ISO_SUCCESS_FIRST,
+                    ISO_SUCCESS_SECOND,
+                ]),
+            },
+        ]));
+        assert_eq!(
+            transport.transmit(&command),
+            Err(AndroidTransportError::ChainStalled)
+        );
+    }
+
+    #[test]
+    fn bounds_continuations_after_a_single_credential_exchange() {
+        use refineid_apdu::continuation::MAX_GET_RESPONSE_CHUNKS;
+        let command = verify_credential().expect("credential");
+        let length = u8::try_from(SYNTHETIC_PIN.len()).expect("short credential");
+        let mut steps = vec![ExpectedExchange {
+            path: ExchangePath::Credential,
+            wire: [VERIFY_HEADER, &[length], SYNTHETIC_PIN].concat(),
+            outcome: SingleExchangeOutcome::Response(vec![SW1_BYTES_AVAILABLE, CHUNK_LE]),
+        }];
+        let follow_up = GetResponse {
+            class: ApduClass::Plain,
+            le: CHUNK_LE,
+        }
+        .into_apdu();
+        steps.extend((0..MAX_GET_RESPONSE_CHUNKS).map(|_| ExpectedExchange {
+            path: ExchangePath::Public,
+            wire: follow_up.as_bytes().to_vec(),
+            outcome: SingleExchangeOutcome::Response(
+                [FIRST_CHUNK, &[SW1_BYTES_AVAILABLE, CHUNK_LE]].concat(),
+            ),
+        }));
+        let mut transport = ApduCardTransport::new(ScriptedExchange::new(steps));
+        assert_eq!(
+            transport.transmit_credential(command),
+            Err(AndroidTransportError::ChainTooLong)
+        );
+        assert!(transport.into_exchange().steps.is_empty());
     }
 
     #[test]

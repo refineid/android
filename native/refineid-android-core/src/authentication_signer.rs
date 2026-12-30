@@ -569,6 +569,7 @@ mod tests {
     const VERIFIED_RSA_PUBLIC_CALLS: usize = 4;
     const PSO_HASH_PUBLIC_COMMAND_INDEX: usize = 5;
     const VERIFY_INSTRUCTION: u8 = 0x20;
+    /// ISO/IEC 7816-4 command header, INS follows CLA.
     const INSTRUCTION_OFFSET: usize = 1;
     /// High byte of the PIN changed tag (`DF 2F`, FINEID S1 v4.2 section 3.15.3).
     const PIN_CHANGED_TAG_HIGH: u8 = 0xDF;

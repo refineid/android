@@ -410,6 +410,7 @@ mod tests {
     /// Odd GET DATA instruction byte (ISO 7816-4:2020 section 11.4.2;
     /// FINEID S1 v4.2 section 3.15.2 Table 16).
     const GET_DATA_INS: u8 = 0xCB;
+    /// ISO/IEC 7816-4 command header, INS follows CLA.
     const INSTRUCTION_OFFSET: usize = 1;
     const REFERENCE_OFFSET: usize = 3;
     /// High byte of the PIN changed tag (`DF 2F`, FINEID S1 v4.2 section 3.15.3).
@@ -1108,9 +1109,13 @@ mod tests {
             Err(QualifiedSignFailure::Pin2ChangeRequired)
         ));
         assert_eq!(transport.credential_calls, 0);
+        /// ISO/IEC 7816-4 interindustry class, plain command.
         const CLA_ISO: u8 = 0x00;
+        /// ISO/IEC 7816-4 GET DATA.
         const INS_GET_DATA: u8 = 0xCB;
+        /// FINEID S1 v4.2 section 3.15.2, GET DATA for PIN information.
         const P1_PIN_INFO: u8 = 0x00;
+        /// FINEID S1 v4.2 section 3.15.2, GET DATA for PIN information.
         const P2_PIN_INFO: u8 = 0xFF;
         const LC_PIN2_QUERY: u8 = 0x05;
         const TAG_CRT_AT: u8 = 0xA0;

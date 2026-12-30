@@ -853,22 +853,36 @@ mod tests {
     const TAG_SEQUENCE: u8 = 0x30;
     const TAG_SET: u8 = 0x31;
 
+    /// ISO/IEC 7816-4 SELECT FILE.
     const INS_SELECT: u8 = 0xA4;
+    /// ISO/IEC 7816-4 READ BINARY.
     const INS_READ_BINARY: u8 = 0xB0;
+    /// ISO/IEC 7816-4 MANAGE SECURITY ENVIRONMENT.
     const INS_MSE: u8 = 0x22;
+    /// ISO/IEC 7816-4 GENERAL AUTHENTICATE.
     const INS_GENERAL_AUTHENTICATE: u8 = 0x86;
+    /// ISO/IEC 7816-4 VERIFY.
     const INS_VERIFY: u8 = 0x20;
+    /// ISO/IEC 7816-4 CHANGE REFERENCE DATA.
     const INS_CHANGE_REFERENCE_DATA: u8 = 0x24;
+    /// ISO/IEC 7816-4 RESET RETRY COUNTER.
     const INS_RESET_RETRY_COUNTER: u8 = 0x2C;
+    /// ISO/IEC 7816-4 command header (CLA, INS, P1, P2).
     const INS_INDEX: usize = 1;
+    /// ISO/IEC 7816-4 command header (CLA, INS, P1, P2).
     const P1_INDEX: usize = 2;
+    /// ISO/IEC 7816-4 command header (CLA, INS, P1, P2).
     const P2_INDEX: usize = 3;
-    const LE_MAX_READ: usize = 256;
+    /// ISO/IEC 7816-4 READ BINARY, short Le zero requests the full range.
+    const LE_MAX_READ: usize = u8::MAX as usize + 1;
     const DATA_INDEX: usize = 5;
     /// The MF's file identifier, `3F00` (ISO/IEC 7816-4 section 7.1.1).
     const MF_IDENTIFIER: [u8; size_of::<u16>()] = [0x3F, 0x00];
+    /// ISO/IEC 7816-4 SELECT FILE.
     const P1_SELECT_BY_NAME: u8 = 0x04;
+    /// ISO/IEC 7816-4 response status bytes SW1 and SW2.
     const SW_CONDITIONS_NOT_SATISFIED: StatusWord = StatusWord::Other(0x6985);
+    /// BSI TR-03110-3 section B.14.1, deactivated password.
     const SW_DEACTIVATED: StatusWord = StatusWord::Other(0x6283);
     const SW_FILE_NOT_FOUND: StatusWord = StatusWord::FileNotFound;
     /// EF.4334 and EF.4336, the on-card root and issuing CA (FINEID S4-1 section 8.1.16).
@@ -876,6 +890,7 @@ mod tests {
     const EF_ISSUING_CA: [u8; size_of::<u16>()] = [0x43, 0x36];
     /// The CA reads' SELECTs that carry a file identifier, before the MF by name.
     const SELECTS_BY_IDENTIFIER: usize = 4;
+    /// ISO/IEC 7816-4 response status bytes SW1 and SW2.
     const SW_NOT_SATISFIED_NO_COUNT: StatusWord = StatusWord::Other(0x6300);
     const SW_REFERENCE_NOT_FOUND: StatusWord = StatusWord::ReferenceDataNotFound;
     /// Password-reference object of `MSE:Set AT`, tag and length.
@@ -1329,7 +1344,9 @@ mod tests {
 
     #[test]
     fn non_6a88_org_pin1_refusal_stops_before_puk_and_can_probes() {
+        /// ISO/IEC 7816-4 response status bytes SW1 and SW2.
         const SW_SECURITY_NOT_SATISFIED: StatusWord = StatusWord::Other(0x6982);
+        /// ISO/IEC 7816-4 response status bytes SW1 and SW2.
         const SW_SM_DATA_INCORRECT: StatusWord = StatusWord::Other(0x6988);
         for pin1_refusal in [
             SW_SECURITY_NOT_SATISFIED,
