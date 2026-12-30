@@ -40,8 +40,6 @@ internal class TravelImage private constructor(
     val mime: String,
 ) {
     companion object {
-        private const val MAX_SIDE = 4096
-        private const val MAX_PIXELS = 2_000_000
         private const val MARKER_PREFIX: Byte = -1
         private const val JPEG_START: Byte = -40
 
@@ -51,15 +49,16 @@ internal class TravelImage private constructor(
         ): TravelImage? {
             val bitmap =
                 runCatching {
-                    ImageDecoder.decodeBitmap(ImageDecoder.createSource(ByteBuffer.wrap(bytes))) { decoder, info, _ ->
-                        val size = info.size
-                        require(size.width in 1..MAX_SIDE && size.height in 1..MAX_SIDE)
-                        require(size.width * size.height <= MAX_PIXELS)
-                        decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
-                        decoder.isMutableRequired = portraitPreview
-                    }
+                    ImageDecoder
+                        .decodeBitmap(ImageDecoder.createSource(ByteBuffer.wrap(bytes))) { decoder, info, _ ->
+                            TravelImageSize(info.size.width, info.size.height)
+                            decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+                            decoder.isMutableRequired = portraitPreview
+                        }.also {
+                            val size = TravelImageSize(it.width, it.height)
+                            if (portraitPreview) size.maskPortrait(it)
+                        }
                 }.getOrNull() ?: return null
-            if (portraitPreview) bitmap.maskPortraitPaper()
             // The native reader returns JPEG, JP2 or a raw JPEG 2000 codestream.
             return when {
                 bytes.firstOrNull() != MARKER_PREFIX -> TravelImage(bytes, bitmap, "jp2", "image/jp2")

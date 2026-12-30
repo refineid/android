@@ -106,6 +106,12 @@ def classify(paths: list[str] | None) -> tuple[str, list[str], bool, bool, bool]
             needs_py_scripts = True
             continue
 
+        # A Rust-only change to the portrait bridge still needs the real JVM pixel round trip.
+        if path in {
+            "native/refineid-android-core/src/portrait.rs",
+            "native/refineid-android-core/src/travel.rs",
+        }:
+            needs_full = True
         if path == "core":
             crates.update(ALL_CRATES)
             needs_full = True

@@ -383,6 +383,20 @@ internal object NativeTravel {
             can.fill(0)
         }
 
+    /** Core rejects non-opaque or incomplete rasters without writing to the display copy. */
+    fun maskPortrait(
+        pixels: IntArray,
+        width: Int,
+        height: Int,
+    ): Boolean = NativeCore.isLoaded && maskPortraitNative(pixels, width, height)
+
+    @JvmStatic
+    private external fun maskPortraitNative(
+        pixels: IntArray,
+        width: Int,
+        height: Int,
+    ): Boolean
+
     @JvmStatic
     private external fun readTravelNative(
         can: ByteArray,

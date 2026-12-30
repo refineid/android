@@ -68,9 +68,12 @@ that count. The original EF.SOD inventory distinguishes an absent DG7
 from an unread or invalid signature.
 
 Center the photo above the signature and the name. In the local preview,
-fade the connected neutral backdrop. Matching light grey upper margins
-can identify paper behind a scan border. Preserve
-enclosed highlights and the original bytes for copy, save and delivery.
+Core removes the connected neutral backdrop and paper spill along the
+silhouette of opaque portraits. A measured backdrop can also separate a
+detached scanner frame from the subject. Keep enclosed highlights in the
+interior. The Android bridge converts Core's premultiplied BGRA back to
+straight ARGB for the bitmap. Leave portraits that already contain
+transparency alone. Copy, save and delivery use the original bytes.
 Offer a retry for an unread or undecodable listed image. Omit the
 signature and its action entirely when the inventory lacks DG7.
 Draw the signature in the theme's text color

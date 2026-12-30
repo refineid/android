@@ -8,8 +8,8 @@ use crate::card_certificate::read_authentication_certificate;
 use crate::ccid_transport::with_dispatch_transport;
 use crate::contactless::{abort_stale_secure_messaging, open_secure_channel};
 use crate::{OwnedSecret, take_secret_bytes};
-use jni::objects::{Global, JByteArray, JClass, JObject, JValue};
-use jni::sys::jint;
+use jni::objects::{Global, JByteArray, JClass, JIntArray, JObject, JValue};
+use jni::sys::{jboolean, jint};
 use jni::{Env, JavaVM, NativeMethod};
 use refineid_apdu::{CardTransport, CommandApdu, CredentialCommand, TransportOutcome};
 use refineid_digest::Sha256;
@@ -98,6 +98,21 @@ impl<T: CardTransport, F: Fn() -> bool> CardTransport for Guarded<T, F> {
         }
         self.inner.transmit_credential(command)
     }
+}
+
+const _: NativeMethod = ::jni::native_method! {
+    java_type = "fi.refineid.android.core.NativeTravel",
+    static extern fn mask_portrait_native(pixels: [jint], width: jint, height: jint) -> jboolean,
+};
+
+fn mask_portrait_native<'local>(
+    env: &mut Env<'local>,
+    _class: JClass<'local>,
+    pixels: JIntArray<'local>,
+    width: jint,
+    height: jint,
+) -> Result<jboolean, jni::errors::Error> {
+    crate::portrait::mask_portrait(env, &pixels, width, height)
 }
 
 const _: NativeMethod = ::jni::native_method! {

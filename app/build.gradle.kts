@@ -776,7 +776,21 @@ val verifyCardCertificateBridge =
         systemProperty("java.library.path", File(cargoTargetDir.get(), "debug").absolutePath)
     }
 
-tasks.named("check") { dependsOn(verifyCardCertificateBridge) }
+// Exercise the real pixel conversions without loading JNI in the no-library tests.
+val verifyPortraitPreview =
+    tasks.register<JavaExec>("verifyPortraitPreview") {
+        group = "verification"
+        dependsOn(buildCardHostDebug, "compileDebugUnitTestKotlin")
+        classpath(tasks.named<Test>("testDebugUnitTest").get().classpath)
+        mainClass.set("fi.refineid.android.ui.PortraitPreviewCheck")
+        jvmArgs("--enable-native-access=ALL-UNNAMED")
+        systemProperty("java.library.path", File(cargoTargetDir.get(), "debug").absolutePath)
+    }
+
+tasks.named("check") { dependsOn(verifyCardCertificateBridge, verifyPortraitPreview) }
+tasks.withType<Test>().configureEach {
+    if (name == "testDebugUnitTest") dependsOn(verifyPortraitPreview)
+}
 
 val releaseApk =
     layout.buildDirectory.file(
