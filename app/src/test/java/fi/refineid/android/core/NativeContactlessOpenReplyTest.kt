@@ -177,6 +177,6 @@ class NativeContactlessOpenReplyTest {
         const val CERTIFICATE_ORGANIZATION_CARD: Byte = 8
         const val TRAILING_GARBAGE: Byte = 0x7F
         const val ZERO_BYTE: Byte = 0
-        val SYNTHETIC_DER = byteArrayOf(0x30, 0x00)
+        val SYNTHETIC_DER = "3000".hexToByteArray()
     }
 }

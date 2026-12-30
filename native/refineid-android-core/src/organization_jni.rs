@@ -34,32 +34,32 @@ use crate::{
     take_secret_bytes, take_secret_pair,
 };
 
-const _: NativeMethod = jni::native_method! {
+const _: NativeMethod = ::jni::native_method! {
     java_type = "fi.refineid.android.core.NativeOrganizationCard",
     static extern fn organization_pin1_counter_native(callback: JObject) -> [jbyte],
 };
 
-const _: NativeMethod = jni::native_method! {
+const _: NativeMethod = ::jni::native_method! {
     java_type = "fi.refineid.android.core.NativeOrganizationCard",
     static extern fn organization_pin2_counter_native(callback: JObject) -> [jbyte],
 };
 
-const _: NativeMethod = jni::native_method! {
+const _: NativeMethod = ::jni::native_method! {
     java_type = "fi.refineid.android.core.NativeOrganizationCard",
     static extern fn organization_health_native(callback: JObject) -> [jbyte],
 };
 
-const _: NativeMethod = jni::native_method! {
+const _: NativeMethod = ::jni::native_method! {
     java_type = "fi.refineid.android.core.NativeOrganizationCard",
     static extern fn organization_open_native(pin: [jbyte], callback: JObject) -> [jbyte],
 };
 
-const _: NativeMethod = jni::native_method! {
+const _: NativeMethod = ::jni::native_method! {
     java_type = "fi.refineid.android.core.NativeOrganizationCard",
     static extern fn organization_verify_pin1_native(pin: [jbyte], callback: JObject) -> [jbyte],
 };
 
-const _: NativeMethod = jni::native_method! {
+const _: NativeMethod = ::jni::native_method! {
     java_type = "fi.refineid.android.core.NativeOrganizationCard",
     static extern fn organization_authenticate_and_sign_native(
         request: jint,
@@ -69,7 +69,7 @@ const _: NativeMethod = jni::native_method! {
     ) -> [jbyte],
 };
 
-const _: NativeMethod = jni::native_method! {
+const _: NativeMethod = ::jni::native_method! {
     java_type = "fi.refineid.android.core.NativeOrganizationCard",
     static extern fn organization_qualified_sign_native(
         algorithm: jint,
@@ -81,7 +81,7 @@ const _: NativeMethod = jni::native_method! {
     ) -> [jbyte],
 };
 
-const _: NativeMethod = jni::native_method! {
+const _: NativeMethod = ::jni::native_method! {
     java_type = "fi.refineid.android.core.NativeOrganizationCard",
     static extern fn organization_change_pin1_native(
         current_pin: [jbyte],
@@ -90,7 +90,7 @@ const _: NativeMethod = jni::native_method! {
     ) -> [jbyte],
 };
 
-const _: NativeMethod = jni::native_method! {
+const _: NativeMethod = ::jni::native_method! {
     java_type = "fi.refineid.android.core.NativeOrganizationCard",
     static extern fn organization_change_pin2_native(
         current_pin: [jbyte],
@@ -99,7 +99,7 @@ const _: NativeMethod = jni::native_method! {
     ) -> [jbyte],
 };
 
-const _: NativeMethod = jni::native_method! {
+const _: NativeMethod = ::jni::native_method! {
     java_type = "fi.refineid.android.core.NativeOrganizationCard",
     static extern fn organization_reset_pin1_native(
         puk: [jbyte],
@@ -108,7 +108,7 @@ const _: NativeMethod = jni::native_method! {
     ) -> [jbyte],
 };
 
-const _: NativeMethod = jni::native_method! {
+const _: NativeMethod = ::jni::native_method! {
     java_type = "fi.refineid.android.core.NativeOrganizationCard",
     static extern fn organization_reset_pin2_native(
         puk: [jbyte],

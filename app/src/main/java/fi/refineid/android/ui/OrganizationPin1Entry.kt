@@ -43,7 +43,7 @@ internal fun OrganizationPin1Entry(
         onDispose { pin.clearText() }
     }
     val refused = organizationPin1Refused(attemptsLeft)
-    Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(ENTRY_SPACING)) {
+    Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(AppLayout.rowGap)) {
         answerMessage(answer)?.let { message ->
             Text(text = stringResource(message), color = MaterialTheme.colorScheme.error)
         }
@@ -84,4 +84,3 @@ private fun refusalMessage(attemptsLeft: Int?): Int =
     if (attemptsLeft == 0) R.string.pin1_blocked else R.string.refuse_low_attempts_pin
 
 private const val FULL_ATTEMPTS = fi.refineid.android.core.FINEID_PIN_TRY_LIMIT
-private val ENTRY_SPACING = 12.dp

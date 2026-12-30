@@ -8,6 +8,7 @@ import java.io.StringReader
 import java.nio.charset.StandardCharsets
 import java.time.LocalDate
 import java.time.LocalDateTime
+import java.time.LocalTime
 import java.time.ZoneOffset
 import java.time.ZonedDateTime
 import java.time.temporal.ChronoUnit
@@ -34,9 +35,14 @@ val docSignCrateDirectory =
     rootProject.layout.projectDirectory.dir("native/refineid-doc-sign-android")
 val docSignHostLibrary =
     File(cargoTargetDir.get(), "debug/" + System.mapLibraryName("refineid_doc_sign_android"))
-val minimumAndroidApi = 33
-val currentAndroidApi = 37
-val currentAndroidApiMinor = 2
+
+// The NDK build and Android package must agree on the minimum API.
+object AndroidApi {
+    const val MINIMUM = 33
+    const val TARGET = 37
+    const val MINOR = 2
+}
+
 val defaultAndroidAbis = listOf("arm64-v8a", "x86_64")
 val androidAbis =
     providers
@@ -58,18 +64,20 @@ val javaToolchainVersion =
         .apply { load(StringReader(providers.fileContents(daemonJvmPropertiesFile).asText.get())) }
         .getProperty(daemonJvmVersionKey)
         .toInt()
-val calendarYearBase = 2000
-val twoDigitYearModulus = 100
-val maximumUtcHour = 23
-val minutesPerHour = 60
-val buildNumberHourScale = 100
-val versionCodeHourScale = 10
-val minutesPerVersionCodeBucket = 10
-val versionCodeYearScale = 10_000_000
-val versionCodeMonthScale = 100_000
-val versionCodeDayScale = 1_000
-val minimumGooglePlayVersionCode = 1
-val maximumGooglePlayVersionCode = 2_100_000_000
+
+// Shared with Scripts/stamp-version.sh. The Play code packs YYMMDD and the UTC time bucket.
+object VersionFormat {
+    const val CALENDAR_YEAR_BASE = 2000
+    const val TWO_DIGIT_YEAR_MODULUS = 100
+    const val BUILD_NUMBER_HOUR_SCALE = 100
+    const val VERSION_CODE_HOUR_SCALE = 10
+    const val MINUTES_PER_VERSION_CODE_BUCKET = 10
+    const val VERSION_CODE_YEAR_SCALE = 10_000_000
+    const val VERSION_CODE_MONTH_SCALE = 100_000
+    const val VERSION_CODE_DAY_SCALE = 1_000
+    const val MINIMUM_GOOGLE_PLAY_VERSION_CODE = 1
+    const val MAXIMUM_GOOGLE_PLAY_VERSION_CODE = 2_100_000_000
+}
 
 // --- Feature gates ---------------------------------------------------------
 //
@@ -121,9 +129,28 @@ plugins {
 
 detekt {
     buildUponDefaultConfig = true
-    config.setFrom(rootProject.files("config/detekt/detekt.yml"))
+    config.setFrom(rootProject.files("config/detekt/detekt.yml", "config/detekt/numbers.yml"))
     basePath.set(rootProject.layout.projectDirectory)
 }
+
+// The standard Android Detekt task omits variant and instrumented sources.
+// Also enforce the numeric rule across every authored Kotlin source set.
+val checkSourceNumbers by tasks.registering(dev.detekt.gradle.Detekt::class) {
+    setSource(fileTree("src") { include("**/*.kt") })
+    buildUponDefaultConfig.set(false)
+    config.setFrom(rootProject.files("config/detekt/numbers.yml"))
+}
+
+// A partially staged file or a separate outgoing ref can differ from the
+// checkout. Lint its stored Kotlin and policy together, without checking it out.
+tasks.register<dev.detekt.gradle.Detekt>("checkSnapshotNumbers") {
+    val snapshot = providers.gradleProperty("numberSnapshot").map { file(it) }
+    setSource(snapshot.map { fileTree(it.resolve("app/src")) { include("**/*.kt") } })
+    buildUponDefaultConfig.set(false)
+    config.setFrom(snapshot.map { it.resolve("config/detekt/numbers.yml") })
+}
+
+tasks.named("detekt") { dependsOn(checkSourceNumbers) }
 
 val versionPropertiesFile = rootProject.layout.projectDirectory.file("version.properties")
 val versionProperties =
@@ -152,9 +179,10 @@ abstract class LiveUtcMinute : ValueSource<String, ValueSourceParameters.None> {
 val liveUtcDate by lazy { LocalDateTime.parse(providers.of(LiveUtcMinute::class) {}.get()) }
 
 fun defaultLiveVersionName() =
-    "${liveUtcDate.year % twoDigitYearModulus}.${liveUtcDate.monthValue}.${liveUtcDate.dayOfMonth}"
+    "${liveUtcDate.year % VersionFormat.TWO_DIGIT_YEAR_MODULUS}.${liveUtcDate.monthValue}.${liveUtcDate.dayOfMonth}"
 
-fun defaultLiveBuildNumber() = (liveUtcDate.hour * buildNumberHourScale + liveUtcDate.minute).toString()
+fun defaultLiveBuildNumber() =
+    (liveUtcDate.hour * VersionFormat.BUILD_NUMBER_HOUR_SCALE + liveUtcDate.minute).toString()
 
 val refineIdVersionName =
     (
@@ -169,11 +197,10 @@ val calendarVersionMatch =
     requireNotNull(calendarVersionPattern.matchEntire(refineIdVersionName)) {
         "versionName must use YY.M.D without zero padding (got '$refineIdVersionName')"
     }
-val versionYear = calendarVersionMatch.groupValues[1].toInt()
-val versionMonth = calendarVersionMatch.groupValues[2].toInt()
-val versionDay = calendarVersionMatch.groupValues[3].toInt()
 val calendarVersionDate =
-    LocalDate.of(calendarYearBase + versionYear, versionMonth, versionDay)
+    calendarVersionMatch.destructured.let { (year, month, day) ->
+        LocalDate.of(VersionFormat.CALENDAR_YEAR_BASE + year.toInt(), month.toInt(), day.toInt())
+    }
 
 val rawBuildNumber =
     providers.gradleProperty("buildNumber").orNull
@@ -184,21 +211,24 @@ val refineIdBuildNumber =
     rawBuildNumber.trim().toIntOrNull()
         ?: error("buildNumber must be an integer (got '$rawBuildNumber')")
 
-val buildHour = refineIdBuildNumber / buildNumberHourScale
-val buildMinute = refineIdBuildNumber % buildNumberHourScale
+val buildHour = refineIdBuildNumber / VersionFormat.BUILD_NUMBER_HOUR_SCALE
+val buildMinute = refineIdBuildNumber % VersionFormat.BUILD_NUMBER_HOUR_SCALE
 
-require(refineIdBuildNumber >= 0 && buildHour <= maximumUtcHour && buildMinute < minutesPerHour) {
+require(refineIdBuildNumber >= 0 && buildHour <= LocalTime.MAX.hour && buildMinute <= LocalTime.MAX.minute) {
     "buildNumber must be the UTC time as HHMM (got $refineIdBuildNumber)"
 }
 
 val refineIdVersionCode =
-    versionYear * versionCodeYearScale +
-        calendarVersionDate.monthValue * versionCodeMonthScale +
-        calendarVersionDate.dayOfMonth * versionCodeDayScale +
-        buildHour * versionCodeHourScale +
-        buildMinute / minutesPerVersionCodeBucket
+    (calendarVersionDate.year - VersionFormat.CALENDAR_YEAR_BASE) * VersionFormat.VERSION_CODE_YEAR_SCALE +
+        calendarVersionDate.monthValue * VersionFormat.VERSION_CODE_MONTH_SCALE +
+        calendarVersionDate.dayOfMonth * VersionFormat.VERSION_CODE_DAY_SCALE +
+        buildHour * VersionFormat.VERSION_CODE_HOUR_SCALE +
+        buildMinute / VersionFormat.MINUTES_PER_VERSION_CODE_BUCKET
 
-require(refineIdVersionCode in minimumGooglePlayVersionCode..maximumGooglePlayVersionCode) {
+require(
+    refineIdVersionCode in
+        VersionFormat.MINIMUM_GOOGLE_PLAY_VERSION_CODE..VersionFormat.MAXIMUM_GOOGLE_PLAY_VERSION_CODE,
+) {
     "derived versionCode is outside the Google Play range"
 }
 
@@ -277,16 +307,16 @@ android {
     namespace = "fi.refineid.android"
     compileSdk {
         version =
-            release(currentAndroidApi) {
-                minorApiLevel = currentAndroidApiMinor
+            release(AndroidApi.TARGET) {
+                minorApiLevel = AndroidApi.MINOR
             }
     }
     ndkVersion = "28.2.13676358"
 
     defaultConfig {
         applicationId = "fi.refineid.android"
-        minSdk = minimumAndroidApi
-        targetSdk = currentAndroidApi
+        minSdk = AndroidApi.MINIMUM
+        targetSdk = AndroidApi.TARGET
         versionCode = refineIdVersionCode
         versionName = refineIdVersionName
         buildConfigField("int", "BUILD_NUMBER", "$refineIdBuildNumber")
@@ -524,7 +554,7 @@ fun registerCoreCrateBuild(
             "ndk",
             *abiTargetArgs.toTypedArray(),
             "-P",
-            minimumAndroidApi,
+            AndroidApi.MINIMUM,
             "-o",
             output.get().asFile.absolutePath,
             "build",
@@ -575,7 +605,7 @@ val buildRustDebug =
             "ndk",
             *abiTargetArgs.toTypedArray(),
             "-P",
-            minimumAndroidApi,
+            AndroidApi.MINIMUM,
             "-o",
             rustDebugJniLibs.get().asFile.absolutePath,
             "build",
@@ -603,7 +633,7 @@ val buildRustRelease =
             "ndk",
             *abiTargetArgs.toTypedArray(),
             "-P",
-            minimumAndroidApi,
+            AndroidApi.MINIMUM,
             "-o",
             rustReleaseJniLibs.get().asFile.absolutePath,
             "build",
@@ -735,6 +765,19 @@ val releaseMergedManifest =
     layout.buildDirectory.file(
         "intermediates/merged_manifest/release/processReleaseMainManifest/AndroidManifest.xml",
     )
+
+// Android DEX format, header_item and method_id_item. Each table size
+// immediately precedes its offset. Both fields are little-endian uints.
+object DexLayout {
+    const val HEADER_MINIMUM_SIZE = 0x70
+    const val STRING_IDS_SIZE_OFFSET = 0x38
+    const val TYPE_IDS_SIZE_OFFSET = 0x40
+    const val METHOD_IDS_SIZE_OFFSET = 0x58
+    const val METHOD_NAME_INDEX_OFFSET = Short.SIZE_BYTES + Short.SIZE_BYTES
+    const val METHOD_ID_SIZE = METHOD_NAME_INDEX_OFFSET + Int.SIZE_BYTES
+    const val LEB128_PAYLOAD_BITS = Byte.SIZE_BITS - 1
+}
+
 val verifyReleaseNoLogging =
     tasks.register("verifyReleaseNoLogging") {
         group = "verification"
@@ -743,20 +786,10 @@ val verifyReleaseNoLogging =
         inputs.file(releaseApk)
 
         doLast {
-            val dexHeaderMinimumSize = 0x70
-            val dexStringIdsSizeOffset = 0x38
-            val dexStringIdsOffsetOffset = 0x3C
-            val dexTypeIdsSizeOffset = 0x40
-            val dexTypeIdsOffsetOffset = 0x44
-            val dexMethodIdsSizeOffset = 0x58
-            val dexMethodIdsOffsetOffset = 0x5C
-            val dexMethodIdSize = 8
-            val dexMethodClassIndexOffset = 0
-            val dexMethodNameIndexOffset = 4
-            val dexLeb128PayloadBits = 7
-            val dexLeb128ContinuationMask = 1 shl dexLeb128PayloadBits
+            val dexMagic = "dex\n".toByteArray(StandardCharsets.US_ASCII)
+            val dexLeb128ContinuationMask = 1 shl DexLayout.LEB128_PAYLOAD_BITS
             val dexUnsignedLeb128MaximumBytes =
-                (Int.SIZE_BITS + dexLeb128PayloadBits - 1) / dexLeb128PayloadBits
+                (Int.SIZE_BITS + DexLayout.LEB128_PAYLOAD_BITS - 1) / DexLayout.LEB128_PAYLOAD_BITS
             val dexStringTerminator: Byte = 0
 
             fun ByteArray.readDexLittleEndian(
@@ -824,17 +857,17 @@ val verifyReleaseNoLogging =
 
             fun ByteArray.forEachDexMethodReference(action: (String, () -> String) -> Unit) {
                 check(
-                    size >= dexHeaderMinimumSize &&
-                        copyOfRange(0, 4).contentEquals("dex\n".toByteArray()),
+                    size >= DexLayout.HEADER_MINIMUM_SIZE &&
+                        copyOfRange(0, dexMagic.size).contentEquals(dexMagic),
                 ) {
                     "release APK contains a malformed DEX file"
                 }
-                val stringIdsSize = readDexInt(dexStringIdsSizeOffset)
-                val stringIdsOffset = readDexInt(dexStringIdsOffsetOffset)
-                val typeIdsSize = readDexInt(dexTypeIdsSizeOffset)
-                val typeIdsOffset = readDexInt(dexTypeIdsOffsetOffset)
-                val methodIdsSize = readDexInt(dexMethodIdsSizeOffset)
-                val methodIdsOffset = readDexInt(dexMethodIdsOffsetOffset)
+                val stringIdsSize = readDexInt(DexLayout.STRING_IDS_SIZE_OFFSET)
+                val stringIdsOffset = readDexInt(DexLayout.STRING_IDS_SIZE_OFFSET + Int.SIZE_BYTES)
+                val typeIdsSize = readDexInt(DexLayout.TYPE_IDS_SIZE_OFFSET)
+                val typeIdsOffset = readDexInt(DexLayout.TYPE_IDS_SIZE_OFFSET + Int.SIZE_BYTES)
+                val methodIdsSize = readDexInt(DexLayout.METHOD_IDS_SIZE_OFFSET)
+                val methodIdsOffset = readDexInt(DexLayout.METHOD_IDS_SIZE_OFFSET + Int.SIZE_BYTES)
                 check(stringIdsSize >= 0 && typeIdsSize >= 0 && methodIdsSize >= 0) {
                     "release APK contains negative DEX table sizes"
                 }
@@ -852,15 +885,15 @@ val verifyReleaseNoLogging =
                 }
 
                 repeat(methodIdsSize) { methodIndex ->
-                    val methodOffset = methodIdsOffset + methodIndex * dexMethodIdSize
+                    val methodOffset = methodIdsOffset + methodIndex * DexLayout.METHOD_ID_SIZE
                     val classIndex =
-                        readDexUnsignedShort(methodOffset + dexMethodClassIndexOffset)
+                        readDexUnsignedShort(methodOffset)
                     check(classIndex in 0 until typeIdsSize) {
                         "DEX method class index is outside the type table"
                     }
                     val descriptorIndex =
                         readDexInt(typeIdsOffset + classIndex * Int.SIZE_BYTES)
-                    val nameIndex = readDexInt(methodOffset + dexMethodNameIndexOffset)
+                    val nameIndex = readDexInt(methodOffset + DexLayout.METHOD_NAME_INDEX_OFFSET)
                     action(getDexString(descriptorIndex)) {
                         getDexString(nameIndex)
                     }
@@ -1098,9 +1131,6 @@ val verifyReleaseAbis =
             }
             val nativeLibraryPrefix = "lib/"
             val sharedObjectSuffix = ".so"
-            val apkEntrySegments = 3
-            val abiSegmentIndex = 1
-            val librarySegmentIndex = 2
             val librariesByAbi = mutableMapOf<String, MutableSet<String>>()
             ZipFile(inputs.files.singleFile).use { apk ->
                 apk.entries().asSequence().forEach { entry ->
@@ -1108,16 +1138,15 @@ val verifyReleaseAbis =
                         entry.name.startsWith(nativeLibraryPrefix) &&
                             entry.name.endsWith(sharedObjectSuffix)
                     if (isNativeLibrary) {
-                        val segments = entry.name.split("/")
-                        check(segments.size == apkEntrySegments) {
+                        val segments = entry.name.removePrefix(nativeLibraryPrefix).split("/")
+                        check(segments.size == 2 && segments.none { it.isBlank() }) {
                             "release APK has a malformed native library entry: " + entry.name
                         }
                         check(entry.size > 0) {
                             "release APK has an empty native library: " + entry.name
                         }
-                        librariesByAbi.getOrPut(segments[abiSegmentIndex]) { mutableSetOf() }.add(
-                            segments[librarySegmentIndex],
-                        )
+                        val (abi, library) = segments
+                        librariesByAbi.getOrPut(abi) { mutableSetOf() }.add(library)
                     }
                 }
             }

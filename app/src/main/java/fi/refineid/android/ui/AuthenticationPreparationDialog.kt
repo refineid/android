@@ -53,7 +53,7 @@ internal fun AuthenticationPreparationDialog(
                 properties = DialogProperties(securePolicy = ScreenSecurity.dialogPolicy),
                 title = { Text(stringResource(title)) },
                 text = {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Column(verticalArrangement = Arrangement.spacedBy(AppLayout.itemGap)) {
                         Text(stringResource(message))
                         state.attemptsLeft?.let { Text(stringResource(R.string.pin_attempts_left, it)) }
                     }
@@ -69,7 +69,7 @@ internal fun AuthenticationPreparationDialog(
                 properties = DialogProperties(securePolicy = ScreenSecurity.dialogPolicy),
                 title = { Text(stringResource(title)) },
                 text = {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Column(verticalArrangement = Arrangement.spacedBy(AppLayout.itemGap)) {
                         Text(stringResource(nfcProblem?.let(::cardProblemMessage) ?: cardMessage(state, nfcStatus)))
                         NfcPromptProgress(waitingForTap = nfcStatus != null)
                     }
@@ -157,7 +157,7 @@ private fun PreparationCredentialsDialog(
         properties = DialogProperties(securePolicy = ScreenSecurity.dialogPolicy),
         title = { Text(stringResource(title)) },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(AppLayout.contentPadding)) {
                 NfcPromptProgress(enteringCredentials = true)
                 if (asksCan) {
                     CanField(

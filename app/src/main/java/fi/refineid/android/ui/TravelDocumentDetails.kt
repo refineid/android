@@ -50,10 +50,6 @@ import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 import java.time.format.FormatStyle
 
-private val PORTRAIT_WIDTH = 156.dp
-private val PORTRAIT_HEIGHT = 192.dp
-private val SIGNATURE_WIDTH = 192.dp
-private val SIGNATURE_HEIGHT = 68.dp
 private const val SIGNATURE_BASELINE = 0.9f
 private val NAME_WORD = Regex("""\p{L}[\p{L}\p{M}]*""")
 
@@ -178,15 +174,15 @@ private fun TravelPicture(
     var saveFailed by remember(image) { mutableStateOf(false) }
     Box(
         Modifier
-            .then(if (portrait) Modifier.clip(RoundedCornerShape(8.dp)) else Modifier)
+            .then(if (portrait) Modifier.clip(RoundedCornerShape(AppLayout.smallRadius)) else Modifier)
             .combinedClickable(onClick = { menu = true }, onLongClick = { menu = true })
             .then(if (portrait) Modifier else Modifier.signatureLine(MaterialTheme.colorScheme.outline)),
     ) {
         val modifier =
             Modifier
                 .sizeIn(
-                    maxWidth = if (portrait) PORTRAIT_WIDTH else SIGNATURE_WIDTH,
-                    maxHeight = if (portrait) PORTRAIT_HEIGHT else SIGNATURE_HEIGHT,
+                    maxWidth = if (portrait) AppLayout.portraitWidth else AppLayout.signatureWidth,
+                    maxHeight = if (portrait) AppLayout.portraitHeight else AppLayout.signatureHeight,
                 ).aspectRatio(image.bitmap.width.toFloat() / image.bitmap.height)
         Image(image.bitmap.asImageBitmap(), label, modifier, colorFilter = filter)
         DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {

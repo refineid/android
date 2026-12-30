@@ -25,3 +25,45 @@ pub mod signer;
 pub mod verify;
 
 uniffi::setup_scaffolding!();
+
+/// The EC key profiles supported by the Android card bridge.
+#[derive(Clone, Copy, uniffi::Enum)]
+pub enum EcdsaCurve {
+    /// NIST P-256.
+    P256,
+    /// NIST P-384.
+    P384,
+}
+
+impl EcdsaCurve {
+    const fn coordinate_bytes(self) -> usize {
+        const P256_BITS: usize = 256;
+        const P384_BITS: usize = 384;
+        let bits = match self {
+            Self::P256 => P256_BITS,
+            Self::P384 => P384_BITS,
+        };
+        bits / u8::BITS as usize
+    }
+}
+
+/// RAPP prioritizes the fixed-width wire form, including when r begins with
+/// a SEQUENCE tag. Only alternate DER inputs need Core's strict decoder.
+#[uniffi::export]
+pub fn card_ecdsa_raw(signature: Vec<u8>, curve: EcdsaCurve) -> Option<Vec<u8>> {
+    let width = curve.coordinate_bytes();
+    if signature.len() == width + width {
+        return Some(signature);
+    }
+    refineid_doc_sign::xades::ecdsa_signature_to_xml(&signature, width)
+}
+
+/// Android signature providers require DER for the card's P-384 signature.
+#[uniffi::export]
+pub fn card_p384_der(raw: Vec<u8>) -> Option<Vec<u8>> {
+    let width = EcdsaCurve::P384.coordinate_bytes();
+    if raw.len() != width + width {
+        return None;
+    }
+    refineid_doc_sign::cades::ecdsa_signature_to_cms(&raw)
+}

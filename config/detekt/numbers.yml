@@ -1,0 +1,16 @@
+# Copyright 2026 Petri Koistinen
+# SPDX-License-Identifier: Apache-2.0
+
+style:
+  active: true
+  MagicNumber:
+    active: true
+    excludes: []
+    ignorePropertyDeclaration: false
+    ignoreLocalVariableDeclaration: false
+    ignoreCompanionObjectPropertyDeclaration: false
+    ignoreAnnotation: false
+    ignoreEnums: false
+    ignoreNamedArgument: false
+    ignoreHashCodeFunction: false
+    ignoreExtensionFunctions: false

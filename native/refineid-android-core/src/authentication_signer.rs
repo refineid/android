@@ -582,13 +582,13 @@ mod tests {
     /// Changed-flag value of a PIN already changed since manufacture (FINEID S1
     /// v4.2 section 3.15.3).
     const PIN_CHANGED_FLAG_CHANGED: u8 = 0x01;
-    const CHANGED_PIN_CONTAINER: [u8; 4] = [
+    const CHANGED_PIN_CONTAINER: &[u8] = &[
         PIN_CHANGED_TAG_HIGH,
         PIN_CHANGED_TAG_LOW,
         PIN_CHANGED_LEN,
         PIN_CHANGED_FLAG_CHANGED,
     ];
-    const UNCHANGED_PIN_CONTAINER: [u8; 4] = [
+    const UNCHANGED_PIN_CONTAINER: &[u8] = &[
         PIN_CHANGED_TAG_HIGH,
         PIN_CHANGED_TAG_LOW,
         PIN_CHANGED_LEN,
@@ -699,7 +699,8 @@ mod tests {
 
     /// A status word the card gives for a blocked or exhausted PIN, with
     /// the same word for its counter probes and its answer to the VERIFY.
-    fn blocked_answers() -> [StatusWord; 2] {
+    const BLOCKED_ANSWERS: usize = 2;
+    fn blocked_answers() -> [StatusWord; BLOCKED_ANSWERS] {
         [StatusWord::AuthenticationBlocked, status(NO_RETRIES)]
     }
 

@@ -137,21 +137,21 @@ mod tests {
     const DATA_INDEX: usize = 5;
     const LE_MAX_READ: usize = 256;
     /// The MF's file identifier, `3F00` (ISO/IEC 7816-4 section 7.1.1).
-    const MF_IDENTIFIER: [u8; 2] = [0x3F, 0x00];
+    const MF_IDENTIFIER: [u8; size_of::<u16>()] = [0x3F, 0x00];
     /// SELECT by DF name, as the second MF variant sends it.
     const P1_SELECT_BY_NAME: u8 = 0x04;
     /// `id-PACE-ECDH-GM-AES-CBC-CMAC-256` (BSI TR-03110-3 section A.1.1.1).
-    const ID_PACE_GM_256: [u8; 10] = [0x04, 0x00, 0x7F, 0x00, 0x07, 0x02, 0x02, 0x04, 0x02, 0x04];
+    const ID_PACE_GM_256: &[u8] = &[0x04, 0x00, 0x7F, 0x00, 0x07, 0x02, 0x02, 0x04, 0x02, 0x04];
     const PACE_VERSION: u8 = 2;
     const TAG_OID: u8 = 0x06;
     const TAG_INTEGER: u8 = 0x02;
     const TAG_SEQUENCE: u8 = 0x30;
     const TAG_SET: u8 = 0x31;
     /// Password-reference object of `MSE:Set AT`, tag and length (BSI TR-03110-3 section B.14.1).
-    const MSE_PASSWORD_HEADER: [u8; 2] = [0x83, 0x01];
-    /// Organizational PIN 1 reference (`0x03`, FINEID S4-2 v4.0 section 4.2).
+    const MSE_PASSWORD_HEADER: [u8; size_of::<u16>()] = [0x83, 0x01];
+    /// Organizational PIN 1 reference (FINEID S4-2 v4.0 section 4.2).
     const PIN1_REF_ORGANIZATIONAL: u8 = 0x03;
-    /// Organizational PUK reference (`0x12`, FINEID S4-2 v4.0 section 4.3).
+    /// Organizational PUK reference (FINEID S4-2 v4.0 section 4.3).
     const PUK_REF_ORGANIZATIONAL: u8 = 0x12;
 
     /// A card before PACE: it refuses any SELECT of the MF as the
@@ -184,7 +184,7 @@ mod tests {
             for &domain in domains {
                 let mut fields = BerEncoder::default();
                 fields
-                    .push_tlv(TAG_OID, &ID_PACE_GM_256)
+                    .push_tlv(TAG_OID, ID_PACE_GM_256)
                     .expect("the OID encodes");
                 fields
                     .push_tlv(TAG_INTEGER, &[PACE_VERSION])
@@ -351,7 +351,8 @@ mod tests {
     #[test]
     fn a_card_refusing_ef_card_access_twice_is_rejected() {
         let mut card = PrePaceCard::new(PaceDomain::NistP384);
-        card.refusals = [StatusWord::Other(SW_CONDITIONS_NOT_SATISFIED); 4].into();
+        const REFUSAL_BUDGET: usize = 4;
+        card.refusals = [StatusWord::Other(SW_CONDITIONS_NOT_SATISFIED); REFUSAL_BUDGET].into();
         assert_eq!(
             probe_card_access(&mut card),
             Err(CardAccessProbeFailure::Rejected)

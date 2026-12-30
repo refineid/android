@@ -8,7 +8,7 @@
 
 use jni::objects::{JByteArray, JClass, JObject, JValue};
 use jni::sys::{jint, jlong};
-use jni::{Env, NativeMethod, jni_sig, jni_str};
+use jni::{Env, NativeMethod};
 use refineid_cms::x509::{DateTime, OwnedCert};
 use refineid_doc_sign::verification::trust::{AnchorRole, TrustAnchor, TrustAnchors};
 use refineid_doc_sign::verification::trusted_list::{
@@ -26,7 +26,7 @@ const NANOSECONDS_PER_SECOND: u32 = 1_000_000_000;
 
 static CACHE: Mutex<Option<CachedAnchors>> = Mutex::new(None);
 
-const _: NativeMethod = jni::native_method! {
+const _: NativeMethod = ::jni::native_method! {
     java_type = "fi.refineid.android.network.NativeTimestampTrust",
     static extern fn timestamp_anchors_native(
         generated_at: jlong,
@@ -209,8 +209,8 @@ fn fetch(env: &mut Env<'_>, callback: &JObject<'_>, address: &str) -> Option<Vec
     let input = env.new_string(address).ok()?;
     let result = env.call_method(
         callback,
-        jni_str!("get"),
-        jni_sig!((JString) -> [jbyte]),
+        ::jni::jni_str!("get"),
+        ::jni::jni_sig!((JString) -> [jbyte]),
         &[JValue::Object(input.as_ref())],
     );
     env.delete_local_ref(input);
@@ -231,7 +231,10 @@ fn fetch(env: &mut Env<'_>, callback: &JObject<'_>, address: &str) -> Option<Vec
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{
+        AnchorRole, CachedAnchors, DateTime, Duration, MAXIMUM_CACHE_AGE_SECONDS, TrustAnchor,
+        TrustAnchors, WORD_BYTES, encode_anchors, epoch_time, load_anchors,
+    };
     use refineid_cms::testkit::{CertificateSpec, TestKey, certificate};
     use refineid_cms::x509::OwnedCert;
     use refineid_doc_sign::verification::trust::GrantedPeriod;

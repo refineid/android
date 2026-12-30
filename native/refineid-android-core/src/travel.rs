@@ -10,7 +10,7 @@ use crate::contactless::{abort_stale_secure_messaging, open_secure_channel};
 use crate::{OwnedSecret, take_secret_bytes};
 use jni::objects::{Global, JByteArray, JClass, JObject, JValue};
 use jni::sys::jint;
-use jni::{Env, JavaVM, NativeMethod, jni_sig, jni_str};
+use jni::{Env, JavaVM, NativeMethod};
 use refineid_apdu::{CardTransport, CommandApdu, CredentialCommand, TransportOutcome};
 use refineid_digest::Sha256;
 use refineid_emrtd::{
@@ -100,7 +100,7 @@ impl<T: CardTransport, F: Fn() -> bool> CardTransport for Guarded<T, F> {
     }
 }
 
-const _: NativeMethod = jni::native_method! {
+const _: NativeMethod = ::jni::native_method! {
     java_type = "fi.refineid.android.core.NativeTravel",
     static extern fn read_travel_native(
         can: [jbyte], fingerprint: [jbyte], fields: jint, exchange: JObject, observer: JObject,
@@ -220,8 +220,8 @@ impl PassportReader {
         let today = env
             .call_method(
                 observer,
-                jni_str!("referenceDate"),
-                jni_sig!(() -> jint),
+                ::jni::jni_str!("referenceDate"),
+                ::jni::jni_sig!(() -> jint),
                 &[],
             )?
             .i()?;
@@ -243,8 +243,8 @@ impl PassportReader {
             .attach_current_thread(|env| {
                 env.call_method(
                     self.observer.as_obj(),
-                    jni_str!("isLive"),
-                    jni_sig!(() -> jboolean),
+                    ::jni::jni_str!("isLive"),
+                    ::jni::jni_sig!(() -> jboolean),
                     &[],
                 )?
                 .z()
@@ -268,8 +268,8 @@ impl PassportReader {
             .attach_current_thread(|env| {
                 env.call_method(
                     self.observer.as_obj(),
-                    jni_str!("progress"),
-                    jni_sig!((jint,jint) -> jboolean),
+                    ::jni::jni_str!("progress"),
+                    ::jni::jni_sig!((jint,jint) -> jboolean),
                     &[JValue::Int(accepted), JValue::Int(total)],
                 )?
                 .z()
@@ -440,9 +440,14 @@ mod tests {
 
     #[test]
     fn only_a_complete_count_matching_the_verified_files_survives() {
-        assert_eq!(verified_count(Some(30), 30), 30);
-        assert_eq!(verified_count(Some(30), 20), 0);
-        assert_eq!(verified_count(None, 20), 0);
+        const VERIFIED: usize = 30;
+        const PARTIAL: usize = 20;
+        assert_eq!(
+            verified_count(Some(VERIFIED), VERIFIED),
+            i32::try_from(VERIFIED).expect("small test count")
+        );
+        assert_eq!(verified_count(Some(VERIFIED), PARTIAL), 0);
+        assert_eq!(verified_count(None, PARTIAL), 0);
         assert_eq!(verified_count(Some(usize::MAX), usize::MAX), 0);
     }
 

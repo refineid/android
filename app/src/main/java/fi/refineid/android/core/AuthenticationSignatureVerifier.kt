@@ -245,85 +245,6 @@ internal object AuthenticationSignatureVerifier {
             AuthenticationDigest.SHA512 -> MGF1ParameterSpec.SHA512
         }
 
-    private fun AuthenticationDigest.rsaDigestInfoPrefix(): ByteArray =
-        when (this) {
-            AuthenticationDigest.SHA256 -> SHA256_DIGEST_INFO_PREFIX
-            AuthenticationDigest.SHA384 -> SHA384_DIGEST_INFO_PREFIX
-            AuthenticationDigest.SHA512 -> SHA512_DIGEST_INFO_PREFIX
-        }
-
-    // RFC 8017 Appendix B.1: DER DigestInfo prefix for id-sha256 with NULL parameters.
-    private val SHA256_DIGEST_INFO_PREFIX =
-        byteArrayOf(
-            0x30,
-            0x31,
-            0x30,
-            0x0D,
-            0x06,
-            0x09,
-            0x60,
-            0x86.toByte(),
-            0x48,
-            0x01,
-            0x65,
-            0x03,
-            0x04,
-            0x02,
-            0x01,
-            0x05,
-            0x00,
-            0x04,
-            0x20,
-        )
-
-    // RFC 8017 Appendix B.1: DER DigestInfo prefix for id-sha384 with NULL parameters.
-    private val SHA384_DIGEST_INFO_PREFIX =
-        byteArrayOf(
-            0x30,
-            0x41,
-            0x30,
-            0x0D,
-            0x06,
-            0x09,
-            0x60,
-            0x86.toByte(),
-            0x48,
-            0x01,
-            0x65,
-            0x03,
-            0x04,
-            0x02,
-            0x02,
-            0x05,
-            0x00,
-            0x04,
-            0x30,
-        )
-
-    // RFC 8017 Appendix B.1: DER DigestInfo prefix for id-sha512 with NULL parameters.
-    private val SHA512_DIGEST_INFO_PREFIX =
-        byteArrayOf(
-            0x30,
-            0x51,
-            0x30,
-            0x0D,
-            0x06,
-            0x09,
-            0x60,
-            0x86.toByte(),
-            0x48,
-            0x01,
-            0x65,
-            0x03,
-            0x04,
-            0x02,
-            0x03,
-            0x05,
-            0x00,
-            0x04,
-            0x40,
-        )
-
     private const val JCA_NONE_WITH_RSA = "NONEwithRSA"
     private const val JCA_NONE_WITH_ECDSA = "NONEwithECDSA"
     private const val JCA_SHA256_WITH_RSA = "SHA256withRSA"
@@ -338,3 +259,16 @@ internal object AuthenticationSignatureVerifier {
     private const val JCA_SHA384_WITH_ECDSA = "SHA384withECDSA"
     private const val ZERO_BYTE: Byte = 0
 }
+
+// RFC 8017 section 9.2, DER DigestInfo up to the digest OCTET STRING contents.
+// Decode to a fresh buffer so neither verifier shares mutable bytes.
+internal fun AuthenticationDigest.rsaDigestInfoPrefix(): ByteArray =
+    when (this) {
+        AuthenticationDigest.SHA256 -> SHA256_DIGEST_INFO_PREFIX
+        AuthenticationDigest.SHA384 -> SHA384_DIGEST_INFO_PREFIX
+        AuthenticationDigest.SHA512 -> SHA512_DIGEST_INFO_PREFIX
+    }.hexToByteArray()
+
+private const val SHA256_DIGEST_INFO_PREFIX = "3031300D060960864801650304020105000420"
+private const val SHA384_DIGEST_INFO_PREFIX = "3041300D060960864801650304020205000430"
+private const val SHA512_DIGEST_INFO_PREFIX = "3051300D060960864801650304020305000440"

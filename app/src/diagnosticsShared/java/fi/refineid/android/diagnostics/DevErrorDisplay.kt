@@ -43,13 +43,9 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import fi.refineid.android.ui.AppLayout
 import kotlin.math.roundToInt
 
-private val PILL_MARGIN = 12.dp
-private val LIST_MAXIMUM_HEIGHT = 320.dp
-private val LIST_MAXIMUM_WIDTH = 360.dp
-private val LIST_PADDING = 12.dp
-private val LIST_SPACING = 6.dp
 private const val PILL_ELEVATION_DP = 6
 private const val CLIP_LABEL = "RefineID errors"
 
@@ -76,7 +72,7 @@ internal fun DevErrorOverlay() {
             Modifier
                 .fillMaxSize()
                 .windowInsetsPadding(WindowInsets.safeDrawing)
-                .padding(PILL_MARGIN),
+                .padding(AppLayout.rowGap),
         contentAlignment = Alignment.BottomEnd,
     ) {
         Surface(
@@ -89,16 +85,19 @@ internal fun DevErrorOverlay() {
                             dragged += amount
                         }
                     },
-            shape = RoundedCornerShape(PILL_MARGIN),
+            shape = RoundedCornerShape(AppLayout.panelRadius),
             color = MaterialTheme.colorScheme.errorContainer,
             contentColor = MaterialTheme.colorScheme.onErrorContainer,
             shadowElevation = PILL_ELEVATION_DP.dp,
         ) {
             if (isOpen) {
-                Column(modifier = Modifier.widthIn(max = LIST_MAXIMUM_WIDTH).padding(LIST_PADDING)) {
+                Column(modifier = Modifier.widthIn(max = AppLayout.diagnosticsMaximumWidth).padding(AppLayout.rowGap)) {
                     DevErrorEntries(
                         entries,
-                        Modifier.heightIn(max = LIST_MAXIMUM_HEIGHT).verticalScroll(rememberScrollState()),
+                        Modifier
+                            .heightIn(
+                                max = AppLayout.diagnosticsMaximumHeight,
+                            ).verticalScroll(rememberScrollState()),
                     )
                     DevErrorActions(entries, onClose = { isOpen = false })
                 }
@@ -139,7 +138,7 @@ private fun DevErrorEntries(
     SelectionContainer {
         Column(
             modifier = modifier,
-            verticalArrangement = Arrangement.spacedBy(LIST_SPACING),
+            verticalArrangement = Arrangement.spacedBy(AppLayout.labelGap),
         ) {
             entries.forEach { entry ->
                 Text(
@@ -159,7 +158,7 @@ private fun DevErrorActions(
     onClose: (() -> Unit)?,
 ) {
     val context = LocalContext.current
-    Row(horizontalArrangement = Arrangement.spacedBy(LIST_SPACING)) {
+    Row(horizontalArrangement = Arrangement.spacedBy(AppLayout.labelGap)) {
         TextButton(onClick = { copy(context, DevErrorLog.transcript(entries)) }) { Text("Copy all") }
         TextButton(onClick = DevErrorLog::clear) { Text("Clear") }
         if (onClose != null) {

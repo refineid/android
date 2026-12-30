@@ -145,8 +145,8 @@ class NfcNativeBlockExchangeTest {
         // The ISO 7816 extended response bound plus a status word,
         // plus one byte past the exchange's acceptance limit.
         const val OVERSIZED_RESPONSE_LENGTH = (1 shl 16) + 2 + 1
-        val SYNTHETIC_COMMAND = byteArrayOf(0x00, 0xA4.toByte(), 0x00, 0x0C)
-        val ISO_SUCCESS_STATUS = byteArrayOf(0x90.toByte(), 0x00)
-        val SYNTHETIC_RESPONSE = byteArrayOf(0x11, *ISO_SUCCESS_STATUS)
+        val SYNTHETIC_COMMAND = "00a4000c".hexToByteArray()
+        val ISO_SUCCESS_STATUS = "9000".hexToByteArray()
+        val SYNTHETIC_RESPONSE = "11".hexToByteArray() + ISO_SUCCESS_STATUS
     }
 }

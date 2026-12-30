@@ -87,15 +87,15 @@ internal class TravelIdentityScreenTest {
             composeRule.onNodeWithText(app.getString(R.string.read_document)).assertDoesNotExist()
         }
         expectMeter(0)
-        composeRule.runOnIdle { read.accept(1, 4) }
-        expectMeter(25)
-        composeRule.runOnIdle { read.accept(4, 4) }
-        expectMeter(99)
+        composeRule.runOnIdle { read.accept(1, READ_STEPS) }
+        expectMeter(COMPLETE_PERCENT / READ_STEPS)
+        composeRule.runOnIdle { read.accept(READ_STEPS, READ_STEPS) }
+        expectMeter(COMPLETE_PERCENT - 1)
         composeRule.runOnIdle {
             meter.clear()
             read.finish(true)
         }
-        composeRule.onNodeWithText(app.getString(R.string.travel_meter, 100)).assertDoesNotExist()
+        composeRule.onNodeWithText(app.getString(R.string.travel_meter, COMPLETE_PERCENT)).assertDoesNotExist()
         composeRule.onNodeWithText(app.getString(R.string.read_document)).performScrollTo().assertIsDisplayed()
     }
 
@@ -120,8 +120,8 @@ internal class TravelIdentityScreenTest {
         composeRule.runOnIdle { view.detected = true }
         composeRule.onNodeWithText(app.getString(R.string.travel_hold)).assertIsDisplayed()
         composeRule.onNodeWithText(app.getString(R.string.travel_meter, 0)).assertIsDisplayed()
-        composeRule.runOnIdle { view.percent = 50 }
-        composeRule.onNodeWithText(app.getString(R.string.travel_meter, 50)).assertIsDisplayed()
+        composeRule.runOnIdle { view.percent = HALFWAY_PERCENT }
+        composeRule.onNodeWithText(app.getString(R.string.travel_meter, HALFWAY_PERCENT)).assertIsDisplayed()
     }
 
     @Test
@@ -137,9 +137,9 @@ internal class TravelIdentityScreenTest {
         composeRule.onNodeWithText(app.getString(R.string.travel_hold)).assertDoesNotExist()
         composeRule.runOnIdle {
             view.detected = true
-            view.percent = 50
+            view.percent = HALFWAY_PERCENT
         }
-        composeRule.onNodeWithText(app.getString(R.string.travel_meter, 50)).assertIsDisplayed()
+        composeRule.onNodeWithText(app.getString(R.string.travel_meter, HALFWAY_PERCENT)).assertIsDisplayed()
         composeRule.onNodeWithText(app.getString(R.string.travel_hold)).assertDoesNotExist()
     }
 
@@ -359,7 +359,13 @@ internal class TravelIdentityScreenTest {
         composeRule.setContent {
             RefineIdTheme(darkTheme = dark.value) {
                 val background = MaterialTheme.colorScheme.background
-                Column(Modifier.width(240.dp).background(background).verticalScroll(rememberScrollState())) {
+                Column(
+                    Modifier
+                        .width(
+                            TEST_SCREEN_WIDTH_DP.dp,
+                        ).background(background)
+                        .verticalScroll(rememberScrollState()),
+                ) {
                     TravelDocumentDetails(details, view) { picture ->
                         val incoming = checkNotNull(TravelDetails.validated(syntheticDocument(picture)))
                         check(details.accept(picture, incoming))
@@ -388,10 +394,10 @@ internal class TravelIdentityScreenTest {
 
         fun inkIsLighter(): Boolean {
             val pixels = signature.performScrollTo().captureToImage().toPixelMap()
-            val left = pixels.width / 4
+            val left = pixels.width / EDGE_DIVISOR
             val middle = pixels.height / 2
             // The baseline extends past both edges of the ink, with room for descenders below.
-            val foot = pixels.height - pixels.height / 4
+            val foot = pixels.height - pixels.height / EDGE_DIVISOR
             for (edge in listOf(1, pixels.width - 2)) {
                 val paper = pixels[edge, middle]
                 assertTrue((foot until pixels.height).any { row -> pixels[edge, row] != paper })
@@ -726,3 +732,10 @@ internal class TravelIdentityScreenTest {
         const val IMAGE_TIMEOUT_MS = 5_000L
     }
 }
+
+private const val READ_STEPS = 4
+private const val COMPLETE_PERCENT = 100
+private const val HALFWAY_PERCENT = COMPLETE_PERCENT / 2
+private const val EDGE_DIVISOR = 4
+
+private const val TEST_SCREEN_WIDTH_DP = 240

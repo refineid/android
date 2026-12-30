@@ -66,7 +66,7 @@ internal object RsaPssPrehashedVerifier {
             encodedMessageLength - digestLength - PSS_TRAILER_LENGTH_BYTES
         val hashOffset = maskedDataBlockLength
         val trailerOffset = encodedMessage.lastIndex
-        if (encodedMessage[trailerOffset] != PSS_TRAILER_FIELD) {
+        if (encodedMessage[trailerOffset].toUByte() != PSS_TRAILER_FIELD) {
             encodedMessage.fill(ZERO_BYTE)
             return false
         }
@@ -265,6 +265,8 @@ internal object RsaPssPrehashedVerifier {
     private const val BYTE_LENGTH_ROUNDING_BITS = Byte.SIZE_BITS - 1
     private val UNSIGNED_BYTE_MAX = UByte.MAX_VALUE.toInt()
     private const val PSS_DATA_BLOCK_DELIMITER: Byte = 0x01
-    private val PSS_TRAILER_FIELD: Byte = 0xBC.toByte()
+
+    // RFC 8017 section 9.1.2, trailer field 1.
+    private const val PSS_TRAILER_FIELD: UByte = 0xBCu
     private const val ZERO_BYTE: Byte = 0
 }

@@ -39,7 +39,9 @@ Android app and RAPP reader for national electronic identity cards.
 - **Types, STPA & no backwards compat:** follow `refineid-core`
   [refinement-types.md](https://github.com/refineid/core/blob/main/Documentation/policy/refinement-types.md)
   (no magic numbers), size STPA to the change, and delete replaced
-  code/APIs in the same change.
+  code/APIs in the same change. Remove at least one existing lint exception
+  per feature while any remain. Keep the numeric checks free of exceptions
+  across every Kotlin source set and the native Rust crates.
 - **Build & toolchain:** run Gradle via `Scripts/gradle.sh` (never bare
   `./gradlew`; see [build-environment.md](doc/process/build-environment.md)).
   Warnings are errors (`./gradlew check`). Rust stays on `stable`;

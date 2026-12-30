@@ -107,7 +107,7 @@ internal fun ForgetIdentityButton(onForget: () -> Unit) {
         onClick = onForget,
         modifier =
             Modifier
-                .size(FORGET_IDENTITY_BUTTON_SIZE)
+                .size(AppLayout.actionSize)
                 .testTag(UiAutomationIds.FORGET_IDENTITY_ACTION),
     ) {
         Icon(
@@ -119,16 +119,14 @@ internal fun ForgetIdentityButton(onForget: () -> Unit) {
     }
 }
 
-private val FORGET_IDENTITY_BUTTON_SIZE = 44.dp
-
 private val MinusCircleIcon: ImageVector by lazy {
     ImageVector
         .Builder(
             name = "MinusCircle",
-            defaultWidth = 24.dp,
-            defaultHeight = 24.dp,
-            viewportWidth = 24f,
-            viewportHeight = 24f,
+            defaultWidth = AppLayout.iconSize,
+            defaultHeight = AppLayout.iconSize,
+            viewportWidth = AppLayout.ICON_VIEWPORT,
+            viewportHeight = AppLayout.ICON_VIEWPORT,
         ).addPath(
             pathData =
                 PathParser()

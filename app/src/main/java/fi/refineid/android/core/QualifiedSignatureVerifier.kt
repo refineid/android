@@ -124,7 +124,7 @@ internal object QualifiedSignatureVerifier {
         digest: ByteArray,
         signature: ByteArray,
     ): Boolean {
-        val digestInfo = SHA384_DIGEST_INFO_PREFIX + digest
+        val digestInfo = AuthenticationDigest.SHA384.rsaDigestInfoPrefix() + digest
         return try {
             Signature
                 .getInstance(JCA_NONE_WITH_RSA)
@@ -154,30 +154,6 @@ internal object QualifiedSignatureVerifier {
             derSignature.fill(ZERO_BYTE)
         }
     }
-
-    // RFC 8017 Appendix B.1: DER DigestInfo prefix for id-sha384 with NULL parameters.
-    private val SHA384_DIGEST_INFO_PREFIX =
-        byteArrayOf(
-            0x30,
-            0x41,
-            0x30,
-            0x0D,
-            0x06,
-            0x09,
-            0x60,
-            0x86.toByte(),
-            0x48,
-            0x01,
-            0x65,
-            0x03,
-            0x04,
-            0x02,
-            0x02,
-            0x05,
-            0x00,
-            0x04,
-            0x30,
-        )
 
     private const val X509_CERTIFICATE_TYPE = "X.509"
     private const val JCA_NONE_WITH_RSA = "NONEwithRSA"

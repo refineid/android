@@ -126,13 +126,13 @@ internal interface NativeBlockExchange {
 internal enum class NativeExchangeReplyTag(
     val wireValue: Byte,
 ) {
-    RESPONSE(0),
-    NO_CARD(1),
-    TIMEOUT_UNKNOWN_STATE(2),
-    CARD_RESET(3),
-    PROTOCOL_DESYNC(4),
-    READER_REMOVED(5),
-    BACKEND_FAILURE(6),
+    RESPONSE(REPLY_RESPONSE),
+    NO_CARD(REPLY_NO_CARD),
+    TIMEOUT_UNKNOWN_STATE(REPLY_TIMEOUT_UNKNOWN_STATE),
+    CARD_RESET(REPLY_CARD_RESET),
+    PROTOCOL_DESYNC(REPLY_PROTOCOL_DESYNC),
+    READER_REMOVED(REPLY_READER_REMOVED),
+    BACKEND_FAILURE(REPLY_BACKEND_FAILURE),
 }
 
 internal object NativeCore {
@@ -340,6 +340,26 @@ internal object NativeCore {
     @JvmStatic
     private external fun selectPkcs15ApplicationNative(callback: Any?): Int
 
+    /** Takes ownership of the supplied DER copy. No card or credential exchange. */
+    fun <T> parseCardCertificate(
+        der: ByteArray,
+        factory: (NativeCardKeyProfile, ByteArray) -> T,
+    ): T? =
+        try {
+            if (!isLoaded) return null
+            when (val parsed = NativeCertificateReply.decode(parseCardCertificateNative(der), factory)) {
+                is NativeCertificateReadResult.Success -> parsed.certificate
+                is NativeCertificateReadResult.Failure -> null
+            }
+        } catch (_: LinkageError) {
+            null
+        } finally {
+            der.fill(0)
+        }
+
+    @JvmStatic
+    private external fun parseCardCertificateNative(der: ByteArray): ByteArray
+
     @JvmStatic
     private external fun readAuthenticationCertificateNative(callback: Any?): ByteArray
 
@@ -492,3 +512,12 @@ internal object NativeCertificateReply {
     private const val MAXIMUM_REPLY_LENGTH =
         CERTIFICATE_REPLY_HEADER_LENGTH + MAXIMUM_CERTIFICATE_LENGTH
 }
+
+// JNI wire discriminants match the native Android core, independent of enum order.
+private const val REPLY_RESPONSE: Byte = 0
+private const val REPLY_NO_CARD: Byte = 1
+private const val REPLY_TIMEOUT_UNKNOWN_STATE: Byte = 2
+private const val REPLY_CARD_RESET: Byte = 3
+private const val REPLY_PROTOCOL_DESYNC: Byte = 4
+private const val REPLY_READER_REMOVED: Byte = 5
+private const val REPLY_BACKEND_FAILURE: Byte = 6

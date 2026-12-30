@@ -225,7 +225,10 @@ internal class MainScreenTest {
         composeRule.onNodeWithText(context.getString(R.string.read_identity_card)).assertIsDisplayed()
         composeRule.runOnIdle { tap.value = waiting }
         composeRule.onNodeWithText(context.getString(R.string.read_document)).assertIsDisplayed()
-        composeRule.runOnIdle { tap.value = personal.copy(cardKind = NfcCardKind.ORGANIZATION, pin1AttemptsLeft = 3) }
+        composeRule.runOnIdle {
+            tap.value =
+                personal.copy(cardKind = NfcCardKind.ORGANIZATION, pin1AttemptsLeft = INITIAL_RETRIES)
+        }
         composeRule.onNodeWithText(context.getString(R.string.read_organisation_card)).performClick()
         composeRule.onNodeWithTag(UiAutomationIds.NFC_CAN_FIELD).assertDoesNotExist()
         composeRule.onNodeWithTag(UiAutomationIds.NFC_ORGANIZATION_PIN1_FIELD).assertIsDisplayed()
@@ -934,3 +937,5 @@ internal class MainScreenTest {
             }
     }
 }
+
+private const val INITIAL_RETRIES = 3

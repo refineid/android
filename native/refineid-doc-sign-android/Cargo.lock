@@ -725,6 +725,7 @@ name = "refineid-doc-sign-android"
 version = "26.12.30"
 dependencies = [
  "const-oid",
+ "refineid-ber",
  "refineid-cms",
  "refineid-doc-sign",
  "refineid-remote",

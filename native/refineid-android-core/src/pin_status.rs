@@ -158,7 +158,7 @@ mod tests {
     const ONE_SPENT_RETRIES: u8 = 4;
     const LAST_RETRY: u8 = 1;
     const NO_RETRIES: u8 = 0;
-    const SERVED_RETRIES: [u8; 5] = [
+    const SERVED_RETRIES: &[u8] = &[
         PRISTINE_RETRIES,
         ONE_SPENT_RETRIES,
         THREE_RETRIES,
@@ -330,7 +330,8 @@ mod tests {
     #[test]
     fn retry_floor_serves_five_four_three_two_zero_blocked_and_verified_for_both_slots() {
         let served = SERVED_RETRIES
-            .into_iter()
+            .iter()
+            .copied()
             .map(|count| (remaining(count), PinState::Remaining(count)))
             .chain([
                 (StatusWord::Success, PinState::Verified),

@@ -6,9 +6,9 @@
 //! response; every other tag is a typed transport state and carries no bytes.
 //! Java arrays are cleared before their local references are released.
 
+use jni::Env;
 use jni::objects::{JByteArray, JObject, JValue};
 use jni::strings::JNIStr;
-use jni::{Env, jni_sig, jni_str};
 
 use crate::apdu_transport::{SingleBlockExchange, SingleExchangeOutcome};
 
@@ -63,7 +63,7 @@ impl<'env, 'local> JniBlockExchange<'env, 'local> {
         let call = self.env.call_method(
             &self.callback,
             method,
-            jni_sig!(([jbyte]) -> [jbyte]),
+            ::jni::jni_sig!(([jbyte]) -> [jbyte]),
             &[JValue::Object(input.as_ref())],
         );
 
@@ -83,11 +83,11 @@ impl<'env, 'local> JniBlockExchange<'env, 'local> {
 
 impl SingleBlockExchange for JniBlockExchange<'_, '_> {
     fn exchange_public(&mut self, block: &[u8]) -> SingleExchangeOutcome {
-        self.exchange(jni_str!("exchangePublic"), block)
+        self.exchange(::jni::jni_str!("exchangePublic"), block)
     }
 
     fn exchange_credential(&mut self, block: &[u8]) -> SingleExchangeOutcome {
-        self.exchange(jni_str!("exchangeCredential"), block)
+        self.exchange(::jni::jni_str!("exchangeCredential"), block)
     }
 }
 

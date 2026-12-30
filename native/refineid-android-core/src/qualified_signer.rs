@@ -424,13 +424,13 @@ mod tests {
     /// Changed-flag value of a PIN already changed since manufacture (FINEID S1
     /// v4.2 section 3.15.3).
     const PIN_CHANGED_FLAG_CHANGED: u8 = 0x01;
-    const CHANGED_PIN_CONTAINER: [u8; 4] = [
+    const CHANGED_PIN_CONTAINER: &[u8] = &[
         PIN_CHANGED_TAG_HIGH,
         PIN_CHANGED_TAG_LOW,
         PIN_CHANGED_LEN,
         PIN_CHANGED_FLAG_CHANGED,
     ];
-    const UNCHANGED_PIN_CONTAINER: [u8; 4] = [
+    const UNCHANGED_PIN_CONTAINER: &[u8] = &[
         PIN_CHANGED_TAG_HIGH,
         PIN_CHANGED_TAG_LOW,
         PIN_CHANGED_LEN,
@@ -1119,7 +1119,7 @@ mod tests {
         const LEN_PIN_REF: u8 = 0x01;
         const PIN2_REF_ESTONIAN: u8 = 0x82;
         const LE_ANY: u8 = 0x00;
-        const EXPECTED_GET_DATA: [u8; 11] = [
+        const EXPECTED_GET_DATA: &[u8] = &[
             CLA_ISO,
             INS_GET_DATA,
             P1_PIN_INFO,
@@ -1146,7 +1146,7 @@ mod tests {
         );
         assert_eq!(
             transport.public_commands[GET_DATA_INDEX].as_slice(),
-            &EXPECTED_GET_DATA
+            EXPECTED_GET_DATA
         );
     }
 

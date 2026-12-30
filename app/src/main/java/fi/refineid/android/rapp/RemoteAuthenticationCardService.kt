@@ -4,7 +4,6 @@
 @file:Suppress(
     "TooGenericExceptionCaught",
     "SwallowedException",
-    "MagicNumber",
     "MaxLineLength",
 )
 
@@ -21,6 +20,7 @@ import fi.refineid.android.core.NativeAuthenticationSignature
 import fi.refineid.android.core.NativeCardKeyProfile
 import fi.refineid.android.core.P384EcdsaSignature
 import fi.refineid.android.core.Pin1Submission
+import fi.refineid.android.core.primedAuthenticationCertificate
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -28,10 +28,6 @@ import kotlinx.coroutines.runBlocking
 import uniffi.refineid_rapp.RappCardKeyProfile
 import uniffi.refineid_rapp.RappSignatureAlgorithm
 import java.security.MessageDigest
-import java.security.cert.CertificateFactory
-import java.security.cert.X509Certificate
-import java.security.interfaces.ECPublicKey
-import java.security.interfaces.RSAPublicKey
 
 /**
  * AuthenticationCardService backed by a paired remote proxy phone over RAPP.
@@ -48,21 +44,15 @@ internal class RemoteAuthenticationCardService(
     override fun requestAuthenticationCertificate(onResult: (NativeAuthenticationCertificate?) -> Unit) {
         val offeredDer = remoteCardModel.offeredCertificateDer
         if (offeredDer != null) {
-            val keyProfile = determineKeyProfile(offeredDer)
-            onResult(NativeAuthenticationCertificate(keyProfile = keyProfile, ownedDer = offeredDer.copyOf()))
+            // The parser clears its input. The StateFlow still owns the offered certificate.
+            onResult(primedAuthenticationCertificate(offeredDer.copyOf()))
             return
         }
 
         scope.launch(Dispatchers.IO) {
             val certDer = remoteCardModel.readAuthenticationCertificate()?.toWire()
-            if (certDer != null) {
-                val keyProfile = determineKeyProfile(certDer)
-                mainHandler.post {
-                    onResult(NativeAuthenticationCertificate(keyProfile = keyProfile, ownedDer = certDer.copyOf()))
-                }
-            } else {
-                mainHandler.post { onResult(null) }
-            }
+            val parsed = certDer?.let(::primedAuthenticationCertificate)
+            mainHandler.post { onResult(parsed) }
         }
     }
 
@@ -142,35 +132,6 @@ internal class RemoteAuthenticationCardService(
             ),
         )
     }
-
-    private fun determineKeyProfile(certDer: ByteArray): NativeCardKeyProfile =
-        try {
-            val cert =
-                CertificateFactory
-                    .getInstance("X.509")
-                    .generateCertificate(certDer.inputStream()) as? X509Certificate
-            when (val pub = cert?.publicKey) {
-                is ECPublicKey -> {
-                    val fieldSize =
-                        pub.params
-                            ?.curve
-                            ?.field
-                            ?.fieldSize ?: 384
-                    if (fieldSize <= 256) NativeCardKeyProfile.ECDSA_P256 else NativeCardKeyProfile.ECDSA_P384
-                }
-
-                is RSAPublicKey -> {
-                    val bitLength = pub.modulus?.bitLength() ?: 3072
-                    if (bitLength <= 2048) NativeCardKeyProfile.RSA_2048 else NativeCardKeyProfile.RSA_3072
-                }
-
-                else -> {
-                    NativeCardKeyProfile.ECDSA_P384
-                }
-            }
-        } catch (_: Exception) {
-            NativeCardKeyProfile.ECDSA_P384
-        }
 
     private companion object {
         const val AUTHENTICATION_TIMEOUT_MS = 60_000L

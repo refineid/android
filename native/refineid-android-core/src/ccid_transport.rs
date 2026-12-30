@@ -15,7 +15,7 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use jni::objects::{Global, JByteArray, JObject, JValue};
-use jni::{Env, JavaVM, jni_sig, jni_str};
+use jni::{Env, JavaVM};
 use refineid_apdu::{
     CardTransport, CommandApdu, CredentialCommand, TransportErrorExt, TransportErrorKind,
     TransportOutcome,
@@ -92,8 +92,8 @@ impl UsbHostTransport for JniUsbHostTransport {
             let java_data = env.byte_array_from_slice(data)?;
             let call = env.call_method(
                 self.usb_io.as_obj(),
-                jni_str!("bulkOut"),
-                jni_sig!((jint, [jbyte], jint) -> jint),
+                ::jni::jni_str!("bulkOut"),
+                ::jni::jni_sig!((jint, [jbyte], jint) -> jint),
                 &[
                     JValue::Int(i32::from(endpoint)),
                     JValue::Object(java_data.as_ref()),
@@ -131,8 +131,8 @@ impl UsbHostTransport for JniUsbHostTransport {
                 let java_buf = env.byte_array_from_slice(&zeros)?;
                 let call = env.call_method(
                     self.usb_io.as_obj(),
-                    jni_str!("bulkIn"),
-                    jni_sig!((jint, [jbyte], jint) -> jint),
+                    ::jni::jni_str!("bulkIn"),
+                    ::jni::jni_sig!((jint, [jbyte], jint) -> jint),
                     &[
                         JValue::Int(i32::from(endpoint)),
                         JValue::Object(java_buf.as_ref()),
@@ -198,8 +198,8 @@ impl UsbHostTransport for JniUsbHostTransport {
                 let java_data = env.byte_array_from_slice(data)?;
                 let call = env.call_method(
                     self.usb_io.as_obj(),
-                    jni_str!("controlTransfer"),
-                    jni_sig!((jint, jint, jint, jint, [jbyte], jint) -> jint),
+                    ::jni::jni_str!("controlTransfer"),
+                    ::jni::jni_sig!((jint, jint, jint, jint, [jbyte], jint) -> jint),
                     &[
                         JValue::Int(i32::from(request_type)),
                         JValue::Int(i32::from(request)),
@@ -360,12 +360,12 @@ fn encode_ready_reply(descriptor: &CcidFunctionalDescriptor) -> Vec<u8> {
     };
     let max_len = u32::try_from(descriptor.maximum_message_length()).unwrap_or(u32::MAX);
     let features = descriptor.features();
-    let mut reply = Vec::with_capacity(10);
-    reply.push(CCID_CONNECT_READY);
-    reply.push(level);
-    reply.extend_from_slice(&max_len.to_be_bytes());
-    reply.extend_from_slice(&features.to_be_bytes());
-    reply
+    [
+        &[CCID_CONNECT_READY, level][..],
+        &max_len.to_be_bytes(),
+        &features.to_be_bytes(),
+    ]
+    .concat()
 }
 
 fn map_connect_error(error: CcidError) -> u8 {
@@ -530,19 +530,22 @@ mod tests {
         max_message_len: u32,
     ) -> Vec<u8> {
         let mut iface = [0_u8; USB_INTERFACE_DESCRIPTOR_LENGTH];
-        iface[0] = USB_INTERFACE_DESCRIPTOR_LENGTH as u8;
-        iface[1] = USB_INTERFACE_DESCRIPTOR_TYPE;
-        iface[2] = interface_number;
-        iface[3] = alternate_setting;
-        iface[5] = CCID_INTERFACE_CLASS;
+        let [length, kind, number, alternate, _, class, ..] = &mut iface;
+        *length = USB_INTERFACE_DESCRIPTOR_LENGTH as u8;
+        *kind = USB_INTERFACE_DESCRIPTOR_TYPE;
+        *number = interface_number;
+        *alternate = alternate_setting;
+        *class = CCID_INTERFACE_CLASS;
 
         let mut ccid = [0_u8; CCID_FUNCTIONAL_DESCRIPTOR_LENGTH];
         ccid[0] = CCID_FUNCTIONAL_DESCRIPTOR_LENGTH as u8;
         ccid[1] = CCID_FUNCTIONAL_DESCRIPTOR_TYPE;
-        ccid[PROTOCOLS_OFFSET..PROTOCOLS_OFFSET + 4].copy_from_slice(&PROTOCOL_T0.to_le_bytes());
+        ccid[PROTOCOLS_OFFSET..PROTOCOLS_OFFSET + size_of::<u32>()]
+            .copy_from_slice(&PROTOCOL_T0.to_le_bytes());
         let features = exchange_bits | AUTOMATIC_ACTIVATION | AUTOMATIC_PARAMETER_CONFIGURATION;
-        ccid[FEATURES_OFFSET..FEATURES_OFFSET + 4].copy_from_slice(&features.to_le_bytes());
-        ccid[MAXIMUM_MESSAGE_LENGTH_OFFSET..MAXIMUM_MESSAGE_LENGTH_OFFSET + 4]
+        ccid[FEATURES_OFFSET..FEATURES_OFFSET + size_of::<u32>()]
+            .copy_from_slice(&features.to_le_bytes());
+        ccid[MAXIMUM_MESSAGE_LENGTH_OFFSET..MAXIMUM_MESSAGE_LENGTH_OFFSET + size_of::<u32>()]
             .copy_from_slice(&max_message_len.to_le_bytes());
 
         [iface.as_slice(), ccid.as_slice()].concat()
@@ -550,19 +553,26 @@ mod tests {
 
     #[test]
     fn encodes_ready_reply_with_parsed_descriptor_fields() {
-        let raw = synthetic_usb_descriptors(1, 0, SHORT_AND_EXTENDED_APDU_EXCHANGE, 271);
+        const EXTENDED_MAX: u32 = 271;
+        const TPDU_MAX: u32 = 270;
+        let raw = synthetic_usb_descriptors(1, 0, SHORT_AND_EXTENDED_APDU_EXCHANGE, EXTENDED_MAX);
         let desc = CcidFunctionalDescriptor::parse_from_usb_descriptors(&raw, 1, 0)
             .expect("valid descriptor");
-        let reply = encode_ready_reply(&desc);
-        assert_eq!(reply.len(), 10);
-        assert_eq!(reply[0], CCID_CONNECT_READY);
-        assert_eq!(reply[1], CCID_EXCHANGE_LEVEL_SHORT_AND_EXTENDED_APDU);
-        assert_eq!(
-            u32::from_be_bytes([reply[2], reply[3], reply[4], reply[5]]),
-            271
-        );
+        let expected_features = SHORT_AND_EXTENDED_APDU_EXCHANGE
+            | AUTOMATIC_ACTIVATION
+            | AUTOMATIC_PARAMETER_CONFIGURATION;
+        let expected = [
+            &[
+                CCID_CONNECT_READY,
+                CCID_EXCHANGE_LEVEL_SHORT_AND_EXTENDED_APDU,
+            ][..],
+            &EXTENDED_MAX.to_be_bytes(),
+            &expected_features.to_be_bytes(),
+        ]
+        .concat();
+        assert_eq!(encode_ready_reply(&desc), expected);
 
-        let raw_tpdu = synthetic_usb_descriptors(0, 0, TPDU_EXCHANGE, 270);
+        let raw_tpdu = synthetic_usb_descriptors(0, 0, TPDU_EXCHANGE, TPDU_MAX);
         let desc_tpdu = CcidFunctionalDescriptor::parse_from_usb_descriptors(&raw_tpdu, 0, 0)
             .expect("valid tpdu descriptor");
         let reply_tpdu = encode_ready_reply(&desc_tpdu);

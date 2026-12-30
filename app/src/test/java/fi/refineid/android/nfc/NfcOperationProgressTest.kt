@@ -25,7 +25,7 @@ class NfcOperationProgressTest {
 
     private val channel =
         object : NfcCardChannel {
-            override val maximumTransceiveLength = 256
+            override val maximumTransceiveLength = SHORT_APDU_CAPACITY
 
             override fun transceive(command: ByteArray): NfcTransceiveResult {
                 if (submitted++ == 0) assertEquals(0, percent)
@@ -220,12 +220,17 @@ class NfcOperationProgressTest {
     private companion object {
         const val PLAIN: Byte = 0
         const val CHAINED: Byte = 0x10
-        val SELECT = 0xA4.toByte()
-        val GENERAL_AUTHENTICATE = 0x86.toByte()
-        val SUCCESS = 0x90.toByte()
+        const val SELECT_OCTET: UByte = 0xA4u
+        val SELECT = SELECT_OCTET.toByte()
+        const val GENERAL_AUTHENTICATE_OCTET: UByte = 0x86u
+        val GENERAL_AUTHENTICATE = GENERAL_AUTHENTICATE_OCTET.toByte()
+        const val SUCCESS_OCTET: UByte = 0x90u
+        val SUCCESS = SUCCESS_OCTET.toByte()
         const val CHAINED_ROUNDS = 3
         const val CONTACT = 10
         const val HALF = 50
         const val THREE_QUARTERS = 75
     }
 }
+
+private const val SHORT_APDU_CAPACITY = 256
