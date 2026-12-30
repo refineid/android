@@ -41,8 +41,8 @@ fi
 
 # The Gradle build and CI workflow are the single source of truth for pinned versions.
 ndk_version=$(sed -n 's/^ *ndkVersion = "\(.*\)"$/\1/p' app/build.gradle.kts)
-platform_api=$(sed -n 's/^val currentAndroidApi = \([0-9]*\)$/\1/p' app/build.gradle.kts)
-platform_minor=$(sed -n 's/^val currentAndroidApiMinor = \([0-9]*\)$/\1/p' app/build.gradle.kts)
+platform_api=$(sed -n '/^object AndroidApi {$/,/^}$/s/^ *const val TARGET = \([0-9]*\)$/\1/p' app/build.gradle.kts)
+platform_minor=$(sed -n '/^object AndroidApi {$/,/^}$/s/^ *const val MINOR = \([0-9]*\)$/\1/p' app/build.gradle.kts)
 cargo_ndk_version=$(sed -n 's/^ *tool: cargo-ndk@\([0-9][0-9.]*\)$/\1/p' .github/workflows/check.yml)
 if [[ -z "${ndk_version}" || -z "${platform_api}" || -z "${cargo_ndk_version}" ]]; then
   echo "Error: could not read pinned NDK, Android API, or cargo-ndk version." >&2
