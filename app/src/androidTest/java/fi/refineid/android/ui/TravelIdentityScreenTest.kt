@@ -51,6 +51,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
+import uniffi.refineid_rapp.RappTravelField
 import java.io.ByteArrayOutputStream
 import java.io.DataOutputStream
 import java.util.Locale
@@ -155,7 +156,7 @@ internal class TravelIdentityScreenTest {
                 "operation",
                 "Computer",
                 identity.takeIf { viaNfc },
-                TravelFields(TravelFields.SURNAME),
+                TravelFields(RappTravelField.SURNAME),
                 shown = shown,
                 approve = { error("No reader in this test") },
                 progress = { _, _ -> true },

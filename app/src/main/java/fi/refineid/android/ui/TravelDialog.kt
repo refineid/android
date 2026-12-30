@@ -37,7 +37,7 @@ import fi.refineid.android.rapp.TravelApproval
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
-@Suppress("FunctionName", "ktlint:standard:function-naming")
+@Suppress("ktlint:standard:function-naming")
 @Composable
 internal fun TravelDialog(
     controller: TravelController,
@@ -83,7 +83,7 @@ internal fun TravelDialog(
     }
 }
 
-@Suppress("FunctionName", "ktlint:standard:function-naming")
+@Suppress("ktlint:standard:function-naming")
 @Composable
 private fun LocalIdentityDetails(
     controller: TravelController,
@@ -123,7 +123,7 @@ private fun LocalIdentityDetails(
     }
 }
 
-@Suppress("FunctionName", "ktlint:standard:function-naming")
+@Suppress("ktlint:standard:function-naming")
 @Composable
 internal fun TravelApprovalDialog(
     view: TravelView,
@@ -228,7 +228,7 @@ internal fun TravelApprovalDialog(
     )
 }
 
-@Suppress("FunctionName", "ktlint:standard:function-naming")
+@Suppress("ktlint:standard:function-naming")
 @Composable
 private fun LocalTravelEntry(
     controller: TravelController,
@@ -259,7 +259,7 @@ private fun LocalTravelEntry(
     }
 }
 
-@Suppress("FunctionName", "ktlint:standard:function-naming")
+@Suppress("ktlint:standard:function-naming")
 @Composable
 private fun disclosure(fields: TravelFields): String {
     val labels = travelDisclosureLabels(fields).map { stringResource(it) }
@@ -283,7 +283,7 @@ internal fun travelDisclosureLabels(fields: TravelFields): List<Int> {
     return labels
 }
 
-@Suppress("FunctionName", "ktlint:standard:function-naming")
+@Suppress("ktlint:standard:function-naming")
 @Composable
 internal fun TravelReading(view: TravelView) {
     if (!view.usb) {
@@ -292,7 +292,7 @@ internal fun TravelReading(view: TravelView) {
     DocumentProgress(view.percent)
 }
 
-@Suppress("FunctionName", "ktlint:standard:function-naming")
+@Suppress("ktlint:standard:function-naming")
 @Composable
 internal fun DocumentProgress(percent: Int) {
     LinearProgressIndicator(progress = { percent.toFloat() / TravelObserver.FULL_PERCENT })

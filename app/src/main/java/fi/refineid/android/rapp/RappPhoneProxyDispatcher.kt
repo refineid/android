@@ -1608,7 +1608,7 @@ internal class RappPhoneProxyDispatcher(
                         false
                     } else {
                         val command = approve(bridge, operationId) as? RappRequest.ReadTravel
-                        command?.fields?.mask == request.fields.mask && command.identity == request.identity
+                        command?.fields == request.fields && command.identity == request.identity
                     }
                 },
                 authorized = ::live,
@@ -3027,5 +3027,5 @@ internal fun TravelResult.toRappDocument(fields: TravelFields): RappTravelDocume
         documentType,
         documentNumber,
         dateOfExpiry,
-        signatureAvailable = if (fields.mask == TravelFields.DETAILS) !signatureAbsent else null,
+        signatureAvailable = if (fields == TravelFields.text) !signatureAbsent else null,
     )

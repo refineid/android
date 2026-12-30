@@ -9,12 +9,14 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import uniffi.refineid_rapp.RappTravelField
 import java.nio.ByteBuffer
 
 class NativeTravelTest {
     private companion object {
         const val FIELD_COUNT = 12
         const val OUTSIDE_MASK = 4096
+        const val TEXT_MASK = 4092
         const val TOTAL = 1000
         const val PASSPORT_TAG: Byte = 9
         const val HALF = 500
@@ -28,6 +30,22 @@ class NativeTravelTest {
         buffer.putInt(content.size)
         buffer.put(content)
         return buffer.array()
+    }
+
+    @Test
+    fun onlyDefinedWireSelectionsReachTheReaderInReplyOrder() {
+        for (mask in 1 until OUTSIDE_MASK) {
+            val fields = TravelFields(mask)
+            val expected = BooleanArray(FIELD_COUNT) { mask and (1 shl it) != 0 }
+            assertArrayEquals(booleanArrayOf(false) + expected, fields.readerRequest(localCard = false))
+        }
+        // RAPP section 9.4. Only the complete text request can start a local card read.
+        val request = TravelFields(TEXT_MASK).readerRequest(localCard = true)
+        assertTrue(request.first())
+        assertThrows(IllegalArgumentException::class.java) { TravelFields(1).readerRequest(localCard = true) }
+        for (mask in listOf(-1, Int.MIN_VALUE, OUTSIDE_MASK or 1, Int.MAX_VALUE)) {
+            assertThrows(IllegalArgumentException::class.java) { TravelFields(mask) }
+        }
     }
 
     @Test
@@ -123,7 +141,12 @@ class NativeTravelTest {
             assertEquals("TEST123", it.documentNumber)
         }
         assertNull(TravelResult.decode(document("TEST<FAMILY"), all))
-        assertNull(TravelResult.decode(document(), TravelFields(TravelFields.ALL xor TravelFields.DATE_OF_EXPIRY)))
+        assertNull(
+            TravelResult.decode(
+                document(),
+                TravelFields(TravelFields.ALL xor RappTravelField.DATE_OF_EXPIRY.value.toInt()),
+            ),
+        )
         assertNull(TravelResult.decode(document().also { ByteBuffer.wrap(it).putInt(Int.MAX_VALUE) }, all))
     }
 
@@ -296,7 +319,7 @@ class NativeTravelTest {
         (accepted as NativeContactlessOpenResult.Passport).document.use {
             assertEquals("TEST FAMILY FIRST SECOND", it.displayName)
             assertEquals(TOTAL, it.verifiedCount)
-            val text = checkNotNull(it.selectPassport(TravelFields(TravelFields.SURNAME)))
+            val text = checkNotNull(it.selectPassport(TravelFields(RappTravelField.SURNAME)))
             assertEquals("TEST FAMILY", text.surname)
             assertNull(text.documentNumber)
             assertNull(it.selectPassport(TravelFields(TravelFields.PORTRAIT)))

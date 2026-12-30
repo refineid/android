@@ -17,6 +17,7 @@ import org.junit.Test
 import uniffi.refineid_rapp.RappCardReader
 import uniffi.refineid_rapp.RappCardTravel
 import uniffi.refineid_rapp.RappSigningAvailability
+import uniffi.refineid_rapp.RappTravelField
 
 class TravelImageConsentTest {
     private val session = TravelCanSession()
@@ -272,7 +273,7 @@ class TravelImageConsentTest {
                     { request(PORTRAIT, cached = false) },
                     { request(TravelFields.PORTRAIT) },
                     { request(PORTRAIT or TravelFields.SIGNATURE) },
-                    { request(SIGNATURE or TravelFields.SURNAME) },
+                    { request(SIGNATURE or RappTravelField.SURNAME.value.toInt()) },
                 )
             for (change in changes) {
                 details().delivered()
@@ -407,7 +408,7 @@ class TravelImageConsentTest {
     private companion object {
         const val FACE_TOTAL = 8125
         const val MARK_TOTAL = 4621
-        const val PORTRAIT = TravelFields.BINDING or TravelFields.PORTRAIT
-        const val SIGNATURE = TravelFields.BINDING or TravelFields.SIGNATURE
+        val PORTRAIT = TravelFields.BINDING or TravelFields.PORTRAIT
+        val SIGNATURE = TravelFields.BINDING or TravelFields.SIGNATURE
     }
 }
