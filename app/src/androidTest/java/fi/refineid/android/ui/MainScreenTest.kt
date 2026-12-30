@@ -573,9 +573,8 @@ internal class MainScreenTest {
 
     @Test
     fun registryOffersCrossTheNativeBoundaryWithoutChangingCredentialFamily() {
-        // Public ATS history, excluding the transport header and checksum.
-        val citizen = "8031B865B085051024122460829000".hexToByteArray()
-        val passport = "8031D865B085050011829000".hexToByteArray()
+        val citizen = PublicHistory.citizen()
+        val passport = PublicHistory.passport()
         val personal = NfcCardKind.PERSONAL
         val org = NfcCardKind.ORGANIZATION
         assertEquals(NfcProfile.CITIZEN_CAN, NativeContactlessCore.entry(citizen, personal, null))
@@ -939,3 +938,49 @@ internal class MainScreenTest {
 }
 
 private const val INITIAL_RETRIES = 3
+
+/** Public historical bytes, without transport framing. Independent registry fixtures. */
+private object PublicHistory {
+    // ISO/IEC 7816-4 historical bytes, category followed by compact TLVs.
+    private const val COMPACT_TLV: Byte = 0x80.toByte()
+    private const val CARD_SERVICE_DATA: Byte = 0x31
+    private const val PRE_ISSUING_DATA: Byte = 0x65
+    private const val STATUS_INDICATOR: Byte = 0x82.toByte()
+    private const val SUCCESS: Short = 0x9000.toShort()
+
+    // Field observations recorded in Core atr/src/fineid/tables.rs, Thales MultiApp v5.
+    private const val SERVICE_WITH_DIRECTORY: Byte = 0xB8.toByte()
+    private const val SERVICE_WITHOUT_DIRECTORY: Byte = 0xD8.toByte()
+    private const val MULTIAPP_V5_PREFIX: Short = 0xB085.toShort()
+    private const val MAJOR_VERSION: Byte = 0x05
+    private const val CITIZEN_REVISION: Short = 0x1024
+    private const val PASSPORT_REVISION: Short = 0x0011
+
+    // Citizen history includes an extra tag 1, length 2 (ISO/IEC 7816-4).
+    private const val COUNTRY_INDICATOR: Byte = 0x12
+    private const val FINLAND: Short = 0x2460
+
+    // ISO/IEC 7816-3, T0 low nibble K counts historical bytes.
+    private const val MAX_HISTORY_BYTES = 15
+
+    fun citizen(): ByteArray = history(SERVICE_WITH_DIRECTORY, CITIZEN_REVISION, FINLAND)
+
+    fun passport(): ByteArray = history(SERVICE_WITHOUT_DIRECTORY, PASSPORT_REVISION, null)
+
+    private fun history(
+        services: Byte,
+        revision: Short,
+        issuer: Short?,
+    ): ByteArray {
+        val buffer = java.nio.ByteBuffer.allocate(MAX_HISTORY_BYTES)
+        buffer.put(COMPACT_TLV).put(CARD_SERVICE_DATA).put(services)
+        buffer
+            .put(PRE_ISSUING_DATA)
+            .putShort(MULTIAPP_V5_PREFIX)
+            .put(MAJOR_VERSION)
+            .putShort(revision)
+        if (issuer != null) buffer.put(COUNTRY_INDICATOR).putShort(issuer)
+        buffer.put(STATUS_INDICATOR).putShort(SUCCESS)
+        return buffer.array().copyOf(buffer.position())
+    }
+}

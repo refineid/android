@@ -106,6 +106,67 @@ def check_wire_values(sources):
             raise SystemExit(f"JNI {prefix} tags must be distinct and match in {kt} and {rs}")
 
 
+KOTLIN_TOKEN = re.compile(rb"""[A-Za-z0-9_]+|\x60[^\x60\n]*\x60|/\*|"{3}|["'{}]""")
+HEX_DECODERS = {b"hexToByteArray", b"parseHex", b"decodeHex"}
+
+
+def kotlin_identifiers(data):
+    """Skip comments and quoted text, descending into template expressions."""
+    stack = []
+    pos = 0
+    while pos < len(data):
+        state = stack[-1] if stack else None
+        if state == b"/*":
+            if data.startswith(b"/*", pos):
+                stack.append(state)
+                pos += 2
+            elif data.startswith(b"*/", pos):
+                stack.pop()
+                pos += 2
+            else:
+                pos += 1
+        elif state in (b'"', b'"""', b"'"):
+            if data.startswith(state, pos):
+                stack.pop()
+                pos += len(state)
+            elif state != b'"""' and data.startswith(b"\\", pos):
+                pos += 2
+            elif state != b"'" and data.startswith(b"\x24{", pos):
+                stack.append(b"{")
+                pos += 2
+            else:
+                pos += 1
+        elif data.startswith(b"//", pos):
+            end = data.find(b"\n", pos)
+            pos = len(data) if end < 0 else end
+        elif token := KOTLIN_TOKEN.match(data, pos):
+            value = token.group()
+            if value in (b"/*", b'"', b'"""', b"'", b"{"):
+                stack.append(value)
+            elif value == b"}" and state == b"{":
+                stack.pop()
+            else:
+                yield value.strip(b"\x60"), pos
+            pos = token.end()
+        else:
+            pos += 1
+
+
+def check_kotlin_fixtures(path, data):
+    if path.suffix != ".kt" or not any(
+            part == "src" and "test" in source_set.lower()
+            for part, source_set in zip(path.parts, path.parts[1:])):
+        return
+    if not any(name in data for name in HEX_DECODERS):
+        return
+    # Reject references (including imports), so aliases and callable
+    # references cannot hide a decoder from the rule.
+    for name, pos in kotlin_identifiers(data):
+        if name in HEX_DECODERS:
+            line = data.count(b"\n", 0, pos) + 1
+            raise SystemExit(f"{path}:{line}: construct fixtures from protocol fields instead of hex decoders")
+
+
 def check(tree, root):
     sources = dict(stored_sources(tree, root))
     check_wire_values(sources)
@@ -120,6 +181,7 @@ def check(tree, root):
     if flags != required or sources[policy].count(b"active: true") != 2:
         raise SystemExit("Keep the full MagicNumber policy enabled for every source set")
     for path, data in sources.items():
+        check_kotlin_fixtures(path, data)
         target = root / path
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_bytes(data)

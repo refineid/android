@@ -158,14 +158,14 @@ class PasskeyProtocolTest {
 
     @Test
     fun theAttestationObjectStatesNoneAndCarriesTheAuthenticatorData() {
-        val authenticatorData = "070809".hexToByteArray()
+        val authenticatorData = "abc".encodeToByteArray()
 
         assertArrayEquals(expectedNoneAttestationObject, PasskeyProtocol.noneAttestationObject(authenticatorData))
     }
 
     @Test
     fun theSignatureMessageIsTheAuthenticatorDataFollowedByTheClientDataHash() {
-        val authenticatorData = "010203".hexToByteArray()
+        val authenticatorData = "msg".encodeToByteArray()
         val clientDataHash =
             ClientDataHash.of(
                 ByteArray(PASSKEY_CREDENTIAL_ID_LENGTH_BYTES) { index -> index.toByte() },
@@ -246,7 +246,7 @@ class PasskeyProtocolTest {
         const val SHORT_RSA_BITS = 2_048
         const val P256_CURVE = "secp256r1"
         const val MAXIMUM_CREDENTIAL_ID_LENGTH = 0xFFFF
-        val NOT_A_PUBLIC_KEY = "010203".hexToByteArray()
+        val NOT_A_PUBLIC_KEY = "msg".encodeToByteArray()
 
         // RFC 8949 section 3: map(3) is 0xA3, text(3) 0x63, text(4) 0x64, text(7) 0x67,
         // text(8) 0x68, byte string(3) 0x43 and an empty map is 0xA0.
@@ -273,7 +273,7 @@ class PasskeyProtocolTest {
         }
 
         val expectedNoneAttestationObject: ByteArray by lazy {
-            val authenticatorData = "070809".hexToByteArray()
+            val authenticatorData = "abc".encodeToByteArray()
             byteArrayOf(
                 CBOR_MAP_OF_THREE.toByte(),
                 CBOR_TEXT_OF_THREE.toByte(),

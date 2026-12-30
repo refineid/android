@@ -5,6 +5,7 @@
 
 import importlib.util
 import pathlib
+import runpy
 import unittest
 
 SPEC = importlib.util.spec_from_file_location(
@@ -14,6 +15,23 @@ SPEC = importlib.util.spec_from_file_location(
 assert SPEC is not None and SPEC.loader is not None
 MOD = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(MOD)
+
+
+class NumericFixtureTest(unittest.TestCase):
+    def test_hex_decoder_in_test_source(self):
+        check = runpy.run_path(str(pathlib.Path(__file__).with_name(
+            "check-numbers.py")))["check_kotlin_fixtures"]
+        for source in ("test", "androidTest", "testFixtures", "testDebug"):
+            path = pathlib.Path("app", "src", source, "Fixture.kt")
+            for data in (b'"9000".hexToByteArray()', b'fixture\n .decodeHex ()',
+                         b'HexFormat.of().parseHex("9000")', b'x.hexToByteArray /*why*/ ()',
+                         b'import kotlin.text.hexToByteArray as x', b'"${x.decodeHex()}"'):
+                with self.subTest(path=path, data=data), self.assertRaises(SystemExit):
+                    check(path, data)
+            check(path, b'// decodeHex()\n /* nested /*1*/ parseHex() */ "decodeHex()"')
+            check(path, b'"""hexToByteArray()"""')
+            check(path, b'byteArrayOf(SUCCESS, NO_INFORMATION)')
+        check(pathlib.Path("app/src/main/Decoder.kt"), b'input.hexToByteArray()')
 
 
 class PushScopeTest(unittest.TestCase):
