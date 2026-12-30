@@ -779,7 +779,7 @@ pub(crate) fn organization_activate<T: CardTransport>(
         Err(error) => return (Err(error), transport),
     };
     let Some(scheme @ ActivationScheme::ActivationCodeIsPuk) = health.activation_scheme else {
-        return (Err(SafetyRefused), transport);
+        return (Err(CardManagementFailure::CardUnavailable), transport);
     };
     if refineid_auth::check_retry_floor_with_scheme(
         refineid_auth::FlooredCredential::Puk,
@@ -1807,12 +1807,18 @@ mod tests {
 
     #[test]
     fn activation_refuses_changed_state_or_last_puk_try_before_presentation() {
-        for counters in [
-            [StatusWord::Success, retries(0), StatusWord::Success],
-            [retries(0), retries(0), retries(1)],
+        for (counters, expected) in [
+            (
+                [StatusWord::Success, retries(0), StatusWord::Success],
+                CardManagementFailure::CardUnavailable,
+            ),
+            (
+                [retries(0), retries(0), retries(1)],
+                CardManagementFailure::SafetyRefused,
+            ),
         ] {
             let (answer, card) = activate_organization(scripted(Script::mse(&counters)));
-            assert!(matches!(answer, Err(CardManagementFailure::SafetyRefused)));
+            assert!(matches!(answer, Err(actual) if actual == expected));
             assert_eq!(card.sent(INS_GENERAL_AUTHENTICATE), 0);
         }
     }

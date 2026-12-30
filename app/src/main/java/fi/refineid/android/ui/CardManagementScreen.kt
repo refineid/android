@@ -93,7 +93,7 @@ private fun activationRefusal(report: ActivationReport): OutcomeNotice {
         }
 
         first is ManageOutcome.WrongCredential -> {
-            OutcomeNotice(R.string.activation_wrong_code, first.attemptsRemaining.toString())
+            OutcomeNotice(R.string.activation_wrong_code, first.attemptsRemaining.count.toString())
         }
 
         first is ManageOutcome.Locked -> {
@@ -149,9 +149,15 @@ internal fun CardManagementScreen(
                 ),
             )
         }
-    // Re-polling the resting tag resets the form, but must not erase the write result.
-    var outcomeNotice by remember { mutableStateOf(reading.failure?.let(::probeFailureNotice)) }
-    var outcomeIsError by remember { mutableStateOf(reading.failure != null) }
+    // A confirmed write is history. Retry counts and refusals belong only to this presentation.
+    var confirmedWrite by remember { mutableStateOf<OutcomeNotice?>(null) }
+    var failureNotice by remember(reading) { mutableStateOf(reading.failure?.let(::probeFailureNotice)) }
+
+    fun clearOutcome() {
+        confirmedWrite = null
+        failureNotice = null
+    }
+
     var showConfirmDialog by remember(reading) { mutableStateOf(false) }
 
     val focusManager = LocalFocusManager.current
@@ -189,16 +195,12 @@ internal fun CardManagementScreen(
             when (result) {
                 is CardManagementResult.Success -> {
                     updatePin2Change?.invoke(result.value.pin2RequiresChangeBeforeSigning)
-                    if (outcomeIsError && outcomeNotice?.resId == R.string.unavailable) {
-                        outcomeNotice = null
-                        outcomeIsError = false
-                    }
+                    if (failureNotice?.resId == R.string.unavailable) failureNotice = null
                     selectedTask = taskAfterAnswer(result.value, selectedTask)
                 }
 
                 is CardManagementResult.Failure -> {
-                    if (outcomeNotice == null || !outcomeIsError) outcomeNotice = probeFailureNotice(result.kind)
-                    outcomeIsError = true
+                    if (failureNotice == null) failureNotice = probeFailureNotice(result.kind)
                 }
             }
         }
@@ -407,7 +409,7 @@ internal fun CardManagementScreen(
         when (composedTask) {
             ManagementTask.CHANGE_PIN1, ManagementTask.CHANGE_PIN2 -> {
                 isOperating = true
-                outcomeNotice = null
+                clearOutcome()
                 val curBytes = currentPin.toAsciiBytes()
                 val newBytes = newPin.toAsciiBytes()
                 clearEntries()
@@ -424,8 +426,7 @@ internal fun CardManagementScreen(
                     when (result) {
                         is CardManagementResult.Success -> {
                             if (result.value is ManageOutcome.Succeeded) {
-                                outcomeNotice = OutcomeNotice(R.string.pin_changed_success, pinName)
-                                outcomeIsError = false
+                                confirmedWrite = OutcomeNotice(R.string.pin_changed_success, pinName)
                                 if (isPin1) {
                                     pinCache?.clear()
                                     onPin1Changed?.invoke()
@@ -433,14 +434,13 @@ internal fun CardManagementScreen(
                                     updatePin2Change?.invoke(false)
                                 }
                             } else {
-                                outcomeNotice = OutcomeNotice(changeRefusalNotice(result.value, composedTask))
-                                outcomeIsError = true
+                                failureNotice = OutcomeNotice(changeRefusalNotice(result.value, composedTask))
                             }
                             probe()
                         }
 
                         is CardManagementResult.Failure -> {
-                            outcomeNotice =
+                            failureNotice =
                                 OutcomeNotice(
                                     if (result.kind == CardManagementFailure.SAFETY_REFUSED) {
                                         R.string.refuse_low_attempts_pin
@@ -448,7 +448,6 @@ internal fun CardManagementScreen(
                                         R.string.error
                                     },
                                 )
-                            outcomeIsError = true
                         }
                     }
                 }
@@ -461,7 +460,7 @@ internal fun CardManagementScreen(
 
             ManagementTask.RESET_PIN1, ManagementTask.RESET_PIN2 -> {
                 isOperating = true
-                outcomeNotice = null
+                clearOutcome()
                 val pukBytes = puk.toAsciiBytes()
                 val newBytes = newPin.toAsciiBytes()
                 clearEntries()
@@ -478,8 +477,7 @@ internal fun CardManagementScreen(
                     when (result) {
                         is CardManagementResult.Success -> {
                             if (result.value is ManageOutcome.Succeeded) {
-                                outcomeNotice = OutcomeNotice(R.string.pin_reset_success, pinName)
-                                outcomeIsError = false
+                                confirmedWrite = OutcomeNotice(R.string.pin_reset_success, pinName)
                                 if (isPin1) {
                                     pinCache?.clear()
                                     onPin1Changed?.invoke()
@@ -487,7 +485,7 @@ internal fun CardManagementScreen(
                                     updatePin2Change?.invoke(false)
                                 }
                             } else {
-                                outcomeNotice =
+                                failureNotice =
                                     OutcomeNotice(
                                         if (result.value is ManageOutcome.Locked) {
                                             R.string.puk_reported_blocked
@@ -495,14 +493,12 @@ internal fun CardManagementScreen(
                                             R.string.error
                                         },
                                     )
-                                outcomeIsError = true
                             }
                             probe()
                         }
 
                         is CardManagementResult.Failure -> {
-                            outcomeNotice = OutcomeNotice(pukFailureNotice(result.kind))
-                            outcomeIsError = true
+                            failureNotice = OutcomeNotice(pukFailureNotice(result.kind))
                         }
                     }
                 }
@@ -516,7 +512,7 @@ internal fun CardManagementScreen(
             ManagementTask.ACTIVATE_CARD -> {
                 val scheme = executableActivationScheme(currentHealth) ?: return
                 isOperating = true
-                outcomeNotice = null
+                clearOutcome()
                 val requestedPin1 = needsPin1
                 val requestedPin2 = needsPin2
                 val codeBytes = activationCode.toAsciiBytes()
@@ -544,28 +540,30 @@ internal fun CardManagementScreen(
                             val pin1Ok = !requestedPin1 || actReport.pin1Outcome is ManageOutcome.Succeeded
                             val pin2Ok = !requestedPin2 || actReport.pin2Outcome is ManageOutcome.Succeeded
                             if (pin1Ok && pin2Ok && (requestedPin1 || requestedPin2)) {
-                                outcomeNotice = OutcomeNotice(R.string.card_activated_success)
-                                outcomeIsError = false
+                                confirmedWrite = OutcomeNotice(R.string.card_activated_success)
                                 pinCache?.clear()
                                 onPin1Changed?.invoke()
                                 onActivationSucceeded?.invoke()
                                 probe()
                             } else {
-                                outcomeNotice = activationRefusal(actReport)
-                                outcomeIsError = true
+                                failureNotice = activationRefusal(actReport)
                                 probe()
                             }
                         }
 
                         is CardManagementResult.Failure -> {
-                            val message =
-                                if (result.kind == CardManagementFailure.SAFETY_REFUSED) {
-                                    R.string.refuse_low_attempts_activation
-                                } else {
-                                    R.string.error
+                            failureNotice =
+                                when (result.kind) {
+                                    CardManagementFailure.SAFETY_REFUSED -> {
+                                        OutcomeNotice(
+                                            R.string.refuse_low_attempts_activation,
+                                        )
+                                    }
+
+                                    else -> {
+                                        probeFailureNotice(result.kind)
+                                    }
                                 }
-                            outcomeNotice = OutcomeNotice(message)
-                            outcomeIsError = true
                             // A lost response can follow a completed write. Refresh before another attempt.
                             probe()
                         }
@@ -647,7 +645,7 @@ internal fun CardManagementScreen(
         }
 
         // Guidance / Policy Banner
-        if (guidanceMessage != null && guidanceTone != null && outcomeNotice == null) {
+        if (guidanceMessage != null && guidanceTone != null && failureNotice == null) {
             GuidanceBanner(
                 message = guidanceMessage,
                 tone = guidanceTone,
@@ -674,7 +672,7 @@ internal fun CardManagementScreen(
                     onSubmit = { showConfirmDialog = true },
                 )
             }
-            outcomeNotice?.let { notice ->
+            (failureNotice ?: confirmedWrite)?.let { notice ->
                 val message =
                     if (notice.arg != null) {
                         stringResource(notice.resId, notice.arg)
@@ -683,7 +681,7 @@ internal fun CardManagementScreen(
                     }
                 OutcomeBanner(
                     message = message,
-                    isError = outcomeIsError,
+                    isError = failureNotice != null,
                 )
             }
         } else {
@@ -736,7 +734,7 @@ internal fun CardManagementScreen(
             }
 
             // Inline outcome banner right below the form's submit button.
-            outcomeNotice?.let { notice ->
+            (failureNotice ?: confirmedWrite)?.let { notice ->
                 val message =
                     if (notice.arg != null) {
                         stringResource(notice.resId, notice.arg)
@@ -745,7 +743,7 @@ internal fun CardManagementScreen(
                     }
                 OutcomeBanner(
                     message = message,
-                    isError = outcomeIsError,
+                    isError = failureNotice != null,
                 )
             }
 
@@ -755,7 +753,7 @@ internal fun CardManagementScreen(
                     selectedTask = selectedTask,
                     onSelect = { task ->
                         selectedTask = task
-                        outcomeNotice = null
+                        clearOutcome()
                         clearEntries()
                     },
                 )

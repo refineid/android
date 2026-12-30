@@ -78,7 +78,6 @@ internal class OrganizationContactlessSession(
         checkOwnerThread()
         check(!isClosed) { "contactless session is closed" }
         closeIsoDep()
-        activationTag = null
         isoDep = freshIsoDep
     }
 
@@ -228,8 +227,8 @@ internal class OrganizationContactlessSession(
     override fun probeCredentialHealth(readPinLengths: Boolean): CardManagementResult<CredentialHealth> {
         checkOwnerThread()
         check(!isClosed) { "contactless session is closed" }
-        if (!reconnect()) return CardManagementResult.Failure(CardManagementFailure.CARD_UNAVAILABLE)
         activationTag = null
+        if (!reconnect()) return CardManagementResult.Failure(CardManagementFailure.CARD_UNAVAILABLE)
         val result = NativeOrganizationCard.probeHealth(exchange())
         if (result is CardManagementResult.Success) {
             val health = result.value
@@ -353,22 +352,27 @@ internal class OrganizationContactlessSession(
     private fun reconnect(): Boolean =
         try {
             if (!isoDep.isConnected) {
+                activationTag = null
                 isoDep.connect()
                 isoDep.timeout = TRANSCEIVE_TIMEOUT_MILLISECONDS
             }
             true
         } catch (_: IOException) {
+            activationTag = null
             AppTrace.nfcSessionOpenFailed()
             false
         } catch (_: SecurityException) {
+            activationTag = null
             AppTrace.nfcSessionOpenFailed()
             false
         } catch (_: IllegalStateException) {
+            activationTag = null
             AppTrace.nfcSessionOpenFailed()
             false
         }
 
     private fun closeIsoDep() {
+        activationTag = null
         try {
             isoDep.close()
         } catch (_: IOException) {
