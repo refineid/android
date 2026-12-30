@@ -79,6 +79,24 @@ internal object NativeOrganizationCard {
         return result
     }
 
+    fun activate(
+        code: ByteArray,
+        newPin1: ByteArray,
+        newPin2: ByteArray,
+        exchange: NativeBlockExchange,
+    ): CardManagementResult<ActivationReport> =
+        managed {
+            NativeCardManagement.decodeActivationReport(organizationActivateNative(code, newPin1, newPin2, exchange))
+        }
+
+    @JvmStatic
+    private external fun organizationActivateNative(
+        code: ByteArray,
+        newPin1: ByteArray,
+        newPin2: ByteArray,
+        callback: Any,
+    ): ByteArray
+
     /** PIN 1, PIN 2 and PUK counters, read in plain with no secret. */
     fun probeHealth(exchange: NativeBlockExchange): CardManagementResult<CredentialHealth> =
         managed { NativeCardManagement.decodeCredentialHealth(organizationHealthNative(exchange)) }

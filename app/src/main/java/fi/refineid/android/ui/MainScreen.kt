@@ -262,8 +262,10 @@ internal fun MainScreen(
         usbCardReady || nfcSnapshot.status == NfcReaderStatus.CARD_READY || isActivationRequired
     val managementService =
         if (usbCardReady || usbActivationRequired) cardManagementService else nfcCardManagementService
+    // A replacement NFC tag needs a new health reading and empty activation fields.
+    val activationTag = nfcSnapshot.tagGeneration.takeIf { isActivationRequired && !usbActivationRequired }
     val healthReading =
-        remember(managementService, managementCardReady, isActivationRequired) { CardHealthReading() }
+        remember(managementService, managementCardReady, isActivationRequired, activationTag) { CardHealthReading() }
 
     // Signing follows the one-transport rule: a wired reader signs on
     // its open session, while a contactless card is never assumed
@@ -759,7 +761,7 @@ internal fun MainScreen(
         MainDestination.CARD_MANAGEMENT -> {
             // The title already shown stays while the card is asked again.
             val decidedTitle = cardManagementTitle(healthReading.health, isActivationRequired)
-            var shownTitle by remember { mutableStateOf(decidedTitle) }
+            var shownTitle by remember(activationTag) { mutableStateOf(decidedTitle) }
             SideEffect { if (decidedTitle != null) shownTitle = decidedTitle }
             SubScreen(
                 title =

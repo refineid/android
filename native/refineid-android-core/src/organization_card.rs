@@ -16,11 +16,12 @@
 //! which this card does not answer with a counter over secure messaging.
 
 use refineid_apdu::{CardTransport, PinRetries, StatusWord, TransportOutcome};
+use refineid_auth::activation::{PinChangeRecord, pin_awaits_activation};
 use refineid_auth::{
-    AuthError, CardPinLengths, ChannelProof, CredentialHealthReport, ManageOutcome, Pin1,
-    Pin1PaceChannel as _, Pin1PaceChannelOps as _, Pin2, Pin2ChangeError, Pin2PaceChannelOps as _,
-    PinManageOps as _, PinReferenceScheme, PinSlot, PinStatus, Puk, PukPaceChannelOps as _,
-    UnvalidatedSecret,
+    ActivationReport, ActivationScheme, AuthError, CardActivationNeeds, CardPinLengths,
+    ChannelProof, CredentialHealthReport, ManageOutcome, Pin1, Pin1PaceChannel as _,
+    Pin1PaceChannelOps as _, Pin2, Pin2ChangeError, Pin2PaceChannelOps as _, PinManageOps as _,
+    PinReferenceScheme, PinSlot, PinStatus, Puk, PukPaceChannelOps as _, UnvalidatedSecret,
 };
 use refineid_cms::x509::OwnedCert;
 use refineid_pace::{
@@ -601,10 +602,24 @@ fn sign_on_handshake_presentation<S: Pin2ChannelSignOps>(
     sign_with_qualified_key(key, algorithm, digest)
 }
 
-/// The health the plain `MSE:Set AT` answers report: each credential's
-/// counter, with no secret. Nothing before PACE names the card's lengths or
-/// its activation record, so a blocked PIN reads as blocked, whichever way it
-/// came to be, and the PUK sets it the same way.
+/// No PIN change record is available before PACE. Only the joint factory
+/// pattern is an activation prompt. A single blocked PIN remains recovery.
+fn organization_activation(
+    pin1: PinStatus,
+    pin2: PinStatus,
+) -> Option<(ActivationScheme, CardActivationNeeds)> {
+    let scheme = ActivationScheme::from_numbering_and_validity_start(
+        PinReferenceScheme::Organizational,
+        None,
+    )?;
+    let needs = CardActivationNeeds {
+        pin1: pin_awaits_activation(scheme, PinChangeRecord::Unreadable, pin1),
+        pin2: pin_awaits_activation(scheme, PinChangeRecord::Unreadable, pin2),
+    };
+    (needs.pin1 && needs.pin2).then_some((scheme, needs))
+}
+
+/// Read all three counters without presenting a credential.
 pub(crate) fn organization_credential_health<T: CardTransport>(
     transport: &mut T,
 ) -> Result<CredentialHealthAnswer, CardManagementFailure> {
@@ -619,6 +634,7 @@ pub(crate) fn organization_credential_health<T: CardTransport>(
         .map_err(answer)?;
     let puk_status = counter_from_mse(transport, &card_access, OrganizationalPasswordSlot::Puk)
         .map_err(answer)?;
+    let activation = organization_activation(pin1_status, pin2_status);
     Ok(CredentialHealthAnswer {
         pin2_change_unknown: false,
         report: CredentialHealthReport {
@@ -626,8 +642,8 @@ pub(crate) fn organization_credential_health<T: CardTransport>(
             pin2_status,
             puk_status,
             pin_reference_scheme: PinReferenceScheme::Organizational,
-            activation_scheme: None,
-            activation_needs: None,
+            activation_scheme: activation.map(|(scheme, _)| scheme),
+            activation_needs: activation.map(|(_, needs)| needs),
             pin2_requires_change_before_signing: false,
         },
         lengths: Some(CardPinLengths::not_listed(
@@ -724,6 +740,99 @@ pub(crate) fn organization_change_pin2<T: CardTransport>(
         }),
         Err(error) => pkcs15_refusal(&error).into_management(),
     };
+    (
+        result,
+        secure
+            .into_inner()
+            .unwrap_or_else(refineid_pace::PoisonedTransport::into_transport_for_reset),
+    )
+}
+
+/// A lost reply is not a skipped reset. PIN 2 starts only after PIN 1 succeeds.
+#[derive(Debug)]
+pub(crate) enum OrganizationActivation {
+    Report(ActivationReport),
+    Pin1Unconfirmed,
+    Pin2Unconfirmed,
+}
+
+/// Recheck both targets on the same tag before presenting the activation
+/// PUK. The PACE channel owns the entire operation, including DF.ESIGN.
+/// No retry, reconnect or second presentation follows a failed command.
+pub(crate) fn organization_activate<T: CardTransport>(
+    mut transport: T,
+    code: UnvalidatedSecret,
+    first: UnvalidatedSecret,
+    second: UnvalidatedSecret,
+) -> (Result<OrganizationActivation, CardManagementFailure>, T) {
+    use CardManagementFailure::{InvalidCredential, SafetyRefused};
+    let entries = (
+        Puk::reconstruct(code),
+        Pin1::reconstruct(first),
+        Pin2::reconstruct(second),
+    );
+    let (Ok(puk), Ok(pin1), Ok(pin2)) = entries else {
+        return (Err(InvalidCredential), transport);
+    };
+    let health = match organization_credential_health(&mut transport) {
+        Ok(answer) => answer.report,
+        Err(error) => return (Err(error), transport),
+    };
+    let Some(scheme @ ActivationScheme::ActivationCodeIsPuk) = health.activation_scheme else {
+        return (Err(CardManagementFailure::CardUnavailable), transport);
+    };
+    if refineid_auth::check_retry_floor_with_scheme(
+        refineid_auth::FlooredCredential::Puk,
+        health.puk_status,
+        health.pin_reference_scheme,
+    )
+    .is_err()
+    {
+        return (Err(SafetyRefused), transport);
+    }
+    if puk.digit_count() != scheme.activation_entry_digit_count() {
+        return (Err(InvalidCredential), transport);
+    }
+    let mut secure = match open_channel(transport, &puk) {
+        Ok(secure) => secure,
+        Err((refusal, transport)) => {
+            let result = refusal.into_management().map(|outcome| ActivationReport {
+                scheme,
+                pin1: Some(outcome),
+                pin2: None,
+            });
+            return (result.map(OrganizationActivation::Report), transport);
+        }
+    };
+    let result = (|| {
+        secure
+            .select_pkcs15_application()
+            .map_err(|_| CardManagementFailure::TransportError)?;
+        let lengths = lengths_on_channel(&mut secure)?;
+        // Validate both new PINs before the first irreversible command.
+        lengths.check_pin1(&pin1).map_err(|_| InvalidCredential)?;
+        lengths.check_pin2(&pin2).map_err(|_| InvalidCredential)?;
+        let Ok(first) =
+            secure.reset_pin1_after_puk_pace(&lengths, pin1, ChannelProof::PaceHandshake)
+        else {
+            return Ok(OrganizationActivation::Pin1Unconfirmed);
+        };
+        let second = if first == ManageOutcome::Ok && secure.select_esign_directory().is_ok() {
+            let Ok(outcome) =
+                secure.reset_pin2_after_puk_pace(&lengths, pin2, ChannelProof::PaceHandshake)
+            else {
+                return Ok(OrganizationActivation::Pin2Unconfirmed);
+            };
+            Some(outcome)
+        } else {
+            None
+        };
+        Ok(OrganizationActivation::Report(ActivationReport {
+            scheme,
+            pin1: Some(first),
+            pin2: second,
+        }))
+    })();
     (
         result,
         secure
@@ -1008,6 +1117,7 @@ mod tests {
         org_puk_probe_status: StatusWord,
         classification_phase: ClassificationPhase,
         classification_mse_refs: Vec<u8>,
+        health_answers: VecDeque<StatusWord>,
         inner: C,
     }
 
@@ -1021,6 +1131,7 @@ mod tests {
                 org_puk_probe_status: StatusWord::Success,
                 classification_phase: ClassificationPhase::AwaitingProbe,
                 classification_mse_refs: Vec::new(),
+                health_answers: VecDeque::new(),
                 inner,
             }
         }
@@ -1044,6 +1155,7 @@ mod tests {
                 org_puk_probe_status: SW_REFERENCE_NOT_FOUND,
                 classification_phase: ClassificationPhase::AwaitingProbe,
                 classification_mse_refs: Vec::new(),
+                health_answers: VecDeque::new(),
                 inner,
             }
         }
@@ -1057,6 +1169,7 @@ mod tests {
                 org_puk_probe_status: SW_REFERENCE_NOT_FOUND,
                 classification_phase: ClassificationPhase::AwaitingProbe,
                 classification_mse_refs: Vec::new(),
+                health_answers: VecDeque::new(),
                 inner,
             }
         }
@@ -1152,6 +1265,9 @@ mod tests {
                         return Ok(TransportOutcome::Response(status(self.can_status)));
                     }
                     (ClassificationPhase::Done, _) => {
+                        if let Some(word) = self.health_answers.pop_front() {
+                            return Ok(TransportOutcome::Response(status(word)));
+                        }
                         // Classification already finished; subsequent plain MSE:Set AT
                         // belongs to handshake or counter probing handled by `inner`.
                     }
@@ -1368,6 +1484,7 @@ mod tests {
                 org_puk_probe_status: StatusWord::Success,
                 classification_phase: ClassificationPhase::AwaitingProbe,
                 classification_mse_refs: Vec::new(),
+                health_answers: VecDeque::new(),
                 inner: Script::default(),
             };
             assert_eq!(
@@ -1398,6 +1515,7 @@ mod tests {
                 org_puk_probe_status: puk_status,
                 classification_phase: ClassificationPhase::AwaitingProbe,
                 classification_mse_refs: Vec::new(),
+                health_answers: VecDeque::new(),
                 inner: Script::default(),
             };
             assert_eq!(
@@ -1419,6 +1537,7 @@ mod tests {
                 org_puk_probe_status: puk_refusal,
                 classification_phase: ClassificationPhase::AwaitingProbe,
                 classification_mse_refs: Vec::new(),
+                health_answers: VecDeque::new(),
                 inner: Script::default(),
             };
             assert_eq!(
@@ -1451,6 +1570,7 @@ mod tests {
                 org_puk_probe_status: StatusWord::Success,
                 classification_phase: ClassificationPhase::AwaitingProbe,
                 classification_mse_refs: Vec::new(),
+                health_answers: VecDeque::new(),
                 inner: Script::default(),
             };
             assert_eq!(
@@ -1637,6 +1757,165 @@ mod tests {
                 Ok(expected)
             );
         }
+    }
+
+    #[test]
+    fn only_two_blocked_organization_pins_offer_activation() {
+        for (one, two, factory) in [
+            (retries(0), retries(0), true),
+            (retries(0), StatusWord::Success, false),
+            (StatusWord::Success, retries(0), false),
+            (retries(1), retries(0), false),
+            (StatusWord::Success, StatusWord::Success, false),
+        ] {
+            let mut card = scripted(Script::mse(&[one, two, StatusWord::Success]));
+            let report = organization_credential_health(&mut card)
+                .expect("probe")
+                .report;
+            assert_eq!(
+                report.activation_needs.is_some_and(|n| n.pin1 && n.pin2),
+                factory
+            );
+            assert_eq!(
+                report.activation_scheme == Some(super::ActivationScheme::ActivationCodeIsPuk),
+                factory
+            );
+            assert_eq!(card.sent(INS_GENERAL_AUTHENTICATE), 0);
+        }
+    }
+
+    fn activate_organization<T: CardTransport>(
+        card: T,
+    ) -> (
+        Result<super::OrganizationActivation, CardManagementFailure>,
+        T,
+    ) {
+        let entry = |bytes: &[u8]| super::UnvalidatedSecret::from_owned_bytes(bytes.to_vec());
+        super::organization_activate(
+            card,
+            entry(SYNTHETIC_PUK),
+            entry(SYNTHETIC_NEW_PIN1),
+            entry(SYNTHETIC_NEW_PIN2),
+        )
+    }
+
+    fn factory_card(answers: Vec<ResponseApdu>) -> PlainFront<OrganizationalCard> {
+        let mut card = puk_card(answers);
+        card.health_answers = [retries(0), retries(0), StatusWord::Success].into();
+        card
+    }
+
+    #[test]
+    fn activation_refuses_changed_state_or_last_puk_try_before_presentation() {
+        for (counters, expected) in [
+            (
+                [StatusWord::Success, retries(0), StatusWord::Success],
+                CardManagementFailure::CardUnavailable,
+            ),
+            (
+                [retries(0), retries(0), retries(1)],
+                CardManagementFailure::SafetyRefused,
+            ),
+        ] {
+            let (answer, card) = activate_organization(scripted(Script::mse(&counters)));
+            assert!(matches!(answer, Err(actual) if actual == expected));
+            assert_eq!(card.sent(INS_GENERAL_AUTHENTICATE), 0);
+        }
+    }
+
+    #[test]
+    fn activation_stops_after_first_refused_reset() {
+        let (_, control) = activate_organization(factory_card(successes()));
+        let index = control
+            .inner
+            .protected_commands()
+            .iter()
+            .position(|cmd| cmd.get(INS_INDEX) == Some(&INS_RESET_RETRY_COUNTER))
+            .expect("first reset");
+        let mut answers = successes();
+        *answers.get_mut(index).expect("first reset answer") =
+            status(StatusWord::AuthenticationBlocked);
+        let (answer, card) = activate_organization(factory_card(answers));
+        let super::OrganizationActivation::Report(report) = answer.expect("refusal") else {
+            panic!("expected both outcomes to be known")
+        };
+        assert_ne!(report.pin1, Some(ManageOutcome::Ok));
+        assert_eq!(report.pin2, None);
+        assert_eq!(card.inner.protected_commands().len(), index + 1);
+    }
+
+    #[test]
+    fn failed_esign_selection_keeps_the_confirmed_first_reset() {
+        let (_, control) = activate_organization(factory_card(successes()));
+        let index = control
+            .inner
+            .protected_commands()
+            .iter()
+            .rposition(|cmd| cmd.get(INS_INDEX) == Some(&INS_SELECT))
+            .expect("DF.ESIGN");
+        let mut answers = successes();
+        answers.truncate(index);
+        let (answer, card) = activate_organization(factory_card(answers));
+        let super::OrganizationActivation::Report(report) = answer.expect("selection failed")
+        else {
+            panic!("second reset was not attempted")
+        };
+        assert_eq!(report.pin1, Some(ManageOutcome::Ok));
+        assert_eq!(report.pin2, None);
+        assert_eq!(card.inner.protected_commands().len(), index + 1);
+    }
+
+    #[test]
+    fn lost_reset_replies_are_not_skipped_or_replayed() {
+        let (_, control) = activate_organization(factory_card(successes()));
+        let resets = control
+            .inner
+            .protected_commands()
+            .iter()
+            .enumerate()
+            .filter(|(_, cmd)| cmd.get(INS_INDEX) == Some(&INS_RESET_RETRY_COUNTER))
+            .map(|(index, _)| index)
+            .collect::<Vec<_>>();
+        let [first, second] = resets.as_slice() else {
+            panic!("two resets")
+        };
+        for index in [*first, *second] {
+            let mut answers = successes();
+            answers.truncate(index);
+            let (answer, card) = activate_organization(factory_card(answers));
+            if index == *first {
+                assert!(matches!(
+                    answer,
+                    Ok(super::OrganizationActivation::Pin1Unconfirmed)
+                ));
+            } else {
+                assert!(matches!(
+                    answer,
+                    Ok(super::OrganizationActivation::Pin2Unconfirmed)
+                ));
+            }
+            assert_eq!(card.inner.protected_commands().len(), index + 1);
+        }
+    }
+
+    #[test]
+    fn organization_activation_uses_one_puk_channel_for_both_pins() {
+        const ONE_RESET_PER_PIN: usize = 2;
+        let (answer, card) = activate_organization(factory_card(successes()));
+        let super::OrganizationActivation::Report(report) = answer.expect("fresh card") else {
+            panic!("expected both outcomes to be known")
+        };
+        assert_eq!(report.pin1, Some(ManageOutcome::Ok));
+        assert_eq!(report.pin2, Some(ManageOutcome::Ok));
+        assert!(no_verify(&card.inner));
+        let commands = card.inner.protected_commands();
+        assert_eq!(
+            commands
+                .iter()
+                .filter(|cmd| cmd.get(INS_INDEX) == Some(&INS_RESET_RETRY_COUNTER))
+                .count(),
+            ONE_RESET_PER_PIN
+        );
     }
 
     #[test]

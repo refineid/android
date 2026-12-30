@@ -186,7 +186,8 @@ internal class MainScreenTest {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val waiting = NfcReaderSnapshot(status = NfcReaderStatus.WAITING_FOR_CARD)
         val unactivated =
-            NfcReaderSnapshot(status = NfcReaderStatus.ACTIVATION_REQUIRED, cardKind = NfcCardKind.PERSONAL)
+            NfcReaderSnapshot(status = NfcReaderStatus.ACTIVATION_REQUIRED, cardKind = NfcCardKind.ORGANIZATION)
+        val replacement = unactivated.copy(tagGeneration = unactivated.tagGeneration + 1)
         val tap = mutableStateOf(unactivated)
         val management = HeldCardManagementService()
         composeRule.setContent {
@@ -197,12 +198,18 @@ internal class MainScreenTest {
                     onRequestPermission = {},
                     nfcCardManagementService = management,
                     onDismissNfcActivation = {
-                        assertEquals(unactivated, it)
+                        assertEquals(replacement, it)
                         tap.value = waiting
                     },
                 )
             }
         }
+        composeRule.runOnIdle { management.answer(ORGANIZATION_CARD_AWAITING_ACTIVATION) }
+        composeRule.onNodeWithText(context.getString(R.string.organisation_card_activation)).assertIsDisplayed()
+        composeRule.onNodeWithText(context.getString(R.string.card_pins)).assertDoesNotExist()
+        composeRule.onNodeWithTag(UiAutomationIds.ACTIVATION_CODE_FIELD).assertIsDisplayed()
+        composeRule.runOnIdle { tap.value = replacement }
+        composeRule.onNodeWithTag(UiAutomationIds.ACTIVATION_CODE_FIELD).assertDoesNotExist()
         composeRule.runOnIdle { management.answer(ORGANIZATION_CARD_AWAITING_ACTIVATION) }
         composeRule.onNodeWithTag(UiAutomationIds.ACTIVATION_CODE_FIELD).assertIsDisplayed()
         composeRule.onNodeWithTag(UiAutomationIds.BACK_ACTION).performClick()
@@ -857,8 +864,8 @@ internal class MainScreenTest {
     private companion object {
         val ORGANIZATION_CARD_AWAITING_ACTIVATION =
             CredentialHealth(
-                pin1State = NativePin1State.Remaining(PinRetries(FINEID_PIN_TRY_LIMIT)),
-                pin2State = NativePin2State.Remaining(PinRetries(FINEID_PIN_TRY_LIMIT)),
+                pin1State = NativePin1State.Locked,
+                pin2State = NativePin2State.Locked,
                 pukState = NativePin1State.Remaining(PinRetries(FINEID_PIN_TRY_LIMIT)),
                 scheme = NativePinReferenceScheme.ORGANIZATIONAL,
                 activationScheme = CardManagementScheme.PUK,

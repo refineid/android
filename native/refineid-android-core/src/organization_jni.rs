@@ -8,7 +8,7 @@
 use jni::objects::{JByteArray, JClass, JObject};
 use jni::sys::{jboolean, jint};
 use jni::{Env, NativeMethod};
-use refineid_auth::PinSlot;
+use refineid_auth::{PinSlot, UnvalidatedSecret};
 
 use crate::apdu_transport::{ApduCardTransport, SingleBlockExchange};
 use crate::authentication_signer::AuthenticationSignFailure;
@@ -31,6 +31,13 @@ use crate::{
     encode_authentication_signature_reply, encode_certificate_reply, encode_contactless_open_reply,
     encode_pin_preflight_reply, jni_authentication_sign_reply, jni_qualified_sign_reply,
     take_secret_bytes, take_secret_pair,
+};
+
+const _: NativeMethod = ::jni::native_method! {
+    java_type = "fi.refineid.android.core.NativeOrganizationCard",
+    static extern fn organization_activate_native(
+        code: [jbyte], first: [jbyte], second: [jbyte], callback: JObject,
+    ) -> [jbyte],
 };
 
 const _: NativeMethod = ::jni::native_method! {
@@ -180,6 +187,60 @@ const fn counter_failure(refusal: ChannelRefusal) -> PinPreflightFailure {
         | ChannelRefusal::NotOrganizationCard
         | ChannelRefusal::Transport => PinPreflightFailure::Transport,
     }
+}
+
+fn organization_activate_native<'local>(
+    env: &mut Env<'local>,
+    _class: JClass<'local>,
+    code: JByteArray<'local>,
+    first: JByteArray<'local>,
+    second: JByteArray<'local>,
+    callback: JObject<'local>,
+) -> Result<JByteArray<'local>, jni::errors::Error> {
+    let code = match take_secret_bytes(env, &code) {
+        Ok(value) => UnvalidatedSecret::from_owned_bytes(value),
+        Err(error) => {
+            crate::best_effort_clear_java_arrays(env, &[&first, &second]);
+            return Err(error);
+        }
+    };
+    let (first, second) = take_secret_pair(env, &first, &second)?;
+    let (result, transport) = crate::organization_card::organization_activate(
+        apdu_transport(JniBlockExchange::new(env, callback)),
+        code,
+        UnvalidatedSecret::from_owned_bytes(first),
+        UnvalidatedSecret::from_owned_bytes(second),
+    );
+    let bridge_failed = transport.into_exchange().bridge_failed();
+    // A failed exchange must not erase a reset already confirmed by the card.
+    use crate::card_management::{
+        ACTIVATION_SCHEME_PUK, MANAGEMENT_TAG_SUCCEEDED, MANAGEMENT_TAG_TRANSPORT_ERROR,
+    };
+    use crate::organization_card::OrganizationActivation;
+    let interrupted = |first, second| {
+        vec![
+            MANAGEMENT_TAG_SUCCEEDED,
+            ACTIVATION_SCHEME_PUK,
+            first,
+            0,
+            second,
+            0,
+        ]
+    };
+    let bytes = match result {
+        Ok(OrganizationActivation::Report(report)) => {
+            crate::card_management::encode_activation_reply(Ok(report))
+        }
+        Ok(OrganizationActivation::Pin1Unconfirmed) => {
+            interrupted(MANAGEMENT_TAG_TRANSPORT_ERROR, 0)
+        }
+        Ok(OrganizationActivation::Pin2Unconfirmed) => {
+            interrupted(MANAGEMENT_TAG_SUCCEEDED, MANAGEMENT_TAG_TRANSPORT_ERROR)
+        }
+        Err(_) if bridge_failed => vec![MANAGEMENT_TAG_BRIDGE_ERROR],
+        Err(failure) => crate::card_management::encode_activation_reply(Err(failure)),
+    };
+    reply(env, bytes)
 }
 
 fn organization_health_native<'local>(
