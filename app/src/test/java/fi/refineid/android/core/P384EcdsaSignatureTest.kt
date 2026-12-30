@@ -3,6 +3,8 @@
 
 package fi.refineid.android.core
 
+import fi.refineid.android.testutil.TestDerEncoder
+import fi.refineid.android.testutil.TestDerValues
 import org.junit.Assert.assertArrayEquals
 import org.junit.Test
 import java.security.SecureRandom
@@ -57,19 +59,22 @@ class P384EcdsaSignatureTest {
 
     @Test(expected = IllegalArgumentException::class)
     fun fromDerRejectsInvalidHeader() {
-        val invalid = "0204010203040506".hexToByteArray()
+        val unit = TestDerEncoder.integer(1)
+        val invalid = TestDerEncoder.octetString(unit + unit)
         P384EcdsaSignature.fromDer(invalid)
     }
 
     @Test
     fun rejectsMalformedDerInsteadOfTruncatingCoordinates() {
-        val oversized = "30360231" + "01".repeat(COORDINATE_BYTES + 1) + "020101"
-        val negative = "3006020180020101"
-        val redundantPad = "300702020001020101"
-        val trailing = "300602010102010100"
-        for (encoded in listOf(oversized, negative, redundantPad, trailing)) {
+        val unit = TestDerEncoder.integer(1)
+        val oversized = TestDerEncoder.unsignedInteger(ByteArray(COORDINATE_BYTES + 1) { 1 })
+        val negative = TestDerEncoder.tlv(TestDerValues.TAG_INTEGER, byteArrayOf(Byte.MIN_VALUE))
+        val redundantPad = TestDerEncoder.tlv(TestDerValues.TAG_INTEGER, byteArrayOf(0, 1))
+        val trailing = TestDerEncoder.sequence(listOf(unit, unit)) + byteArrayOf(0)
+        val malformed = listOf(oversized, negative, redundantPad).map { TestDerEncoder.sequence(listOf(it, unit)) }
+        for (encoded in malformed + listOf(trailing)) {
             org.junit.Assert.assertThrows(IllegalArgumentException::class.java) {
-                P384EcdsaSignature.fromDer(encoded.hexToByteArray())
+                P384EcdsaSignature.fromDer(encoded)
             }
         }
     }
