@@ -85,6 +85,7 @@
     <string name="pin_changed_success">%1$s vaihdettiin</string>
     <string name="pin_reset_success">%1$s palautettiin</string>
     <string name="activation_wrong_code">Väärä aktivointitunnusluku. Yrityksiä jäljellä: %1$s.</string>
+    <string name="activation_pin1_unconfirmed">PIN&#160;1:n asettamista ei voitu vahvistaa. PIN&#160;2 jäi asettamatta.</string>
     <string name="activation_pin2_unconfirmed">PIN&#160;1 asetettu. PIN&#160;2:n asettamista ei voitu vahvistaa.</string>
     <string name="activation_pin2_not_set">PIN&#160;1 asetettu. PIN&#160;2 jäi asettamatta.</string>
     <string name="card_activated_success">Kortti aktivoitu onnistuneesti.</string>

@@ -219,22 +219,29 @@ fn organization_activate_native<'local>(
     );
     let bridge_failed = transport.into_exchange().bridge_failed();
     // A failed exchange must not erase a reset already confirmed by the card.
+    use crate::card_management::{
+        ACTIVATION_SCHEME_PUK, MANAGEMENT_TAG_SUCCEEDED, MANAGEMENT_TAG_TRANSPORT_ERROR,
+    };
+    use crate::organization_card::OrganizationActivation;
+    let interrupted = |first, second| {
+        vec![
+            MANAGEMENT_TAG_SUCCEEDED,
+            ACTIVATION_SCHEME_PUK,
+            first,
+            0,
+            second,
+            0,
+        ]
+    };
     let bytes = match result {
-        Ok(crate::organization_card::OrganizationActivation::Report(report)) => {
+        Ok(OrganizationActivation::Report(report)) => {
             crate::card_management::encode_activation_reply(Ok(report))
         }
-        Ok(crate::organization_card::OrganizationActivation::Pin2Unconfirmed) => {
-            use crate::card_management::{
-                ACTIVATION_SCHEME_PUK, MANAGEMENT_TAG_SUCCEEDED, MANAGEMENT_TAG_TRANSPORT_ERROR,
-            };
-            vec![
-                MANAGEMENT_TAG_SUCCEEDED,
-                ACTIVATION_SCHEME_PUK,
-                MANAGEMENT_TAG_SUCCEEDED,
-                0,
-                MANAGEMENT_TAG_TRANSPORT_ERROR,
-                0,
-            ]
+        Ok(OrganizationActivation::Pin1Unconfirmed) => {
+            interrupted(MANAGEMENT_TAG_TRANSPORT_ERROR, 0)
+        }
+        Ok(OrganizationActivation::Pin2Unconfirmed) => {
+            interrupted(MANAGEMENT_TAG_SUCCEEDED, MANAGEMENT_TAG_TRANSPORT_ERROR)
         }
         Err(_) if bridge_failed => vec![MANAGEMENT_TAG_BRIDGE_ERROR],
         Err(failure) => crate::card_management::encode_activation_reply(Err(failure)),

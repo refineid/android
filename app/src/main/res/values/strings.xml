@@ -96,6 +96,7 @@
     <string name="pin_changed_success">%1$s changed</string>
     <string name="pin_reset_success">%1$s reset</string>
     <string name="activation_wrong_code">Wrong activation PIN. Attempts left: %1$s.</string>
+    <string name="activation_pin1_unconfirmed">PIN&#160;1 could not be confirmed. PIN&#160;2 was not set.</string>
     <string name="activation_pin2_unconfirmed">PIN&#160;1 set. PIN&#160;2 could not be confirmed.</string>
     <string name="activation_pin2_not_set">PIN&#160;1 set. PIN&#160;2 was not set.</string>
     <string name="card_activated_success">Card activated successfully.</string>

@@ -85,6 +85,7 @@
     <string name="pin_changed_success">%1$s ändrades</string>
     <string name="pin_reset_success">%1$s återställdes</string>
     <string name="activation_wrong_code">Fel aktiveringskod. Försök kvar: %1$s.</string>
+    <string name="activation_pin1_unconfirmed">Det gick inte att bekräfta PIN&#160;1. PIN&#160;2 ställdes inte in.</string>
     <string name="activation_pin2_unconfirmed">PIN&#160;1 har ställts in. Det gick inte att bekräfta PIN&#160;2.</string>
     <string name="activation_pin2_not_set">PIN&#160;1 har ställts in. PIN&#160;2 ställdes inte in.</string>
     <string name="card_activated_success">Kortet har aktiverats.</string>

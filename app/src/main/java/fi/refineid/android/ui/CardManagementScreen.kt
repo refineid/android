@@ -89,6 +89,10 @@ private fun activationRefusal(report: ActivationReport): OutcomeNotice {
             OutcomeNotice(R.string.error)
         }
 
+        first is ManageOutcome.Unconfirmed -> {
+            OutcomeNotice(R.string.activation_pin1_unconfirmed)
+        }
+
         first is ManageOutcome.WrongCredential -> {
             OutcomeNotice(R.string.activation_wrong_code, first.attemptsRemaining.toString())
         }
@@ -138,7 +142,7 @@ internal fun CardManagementScreen(
     val health = reading.health
     var isOperating by remember { mutableStateOf(false) }
     var selectedTask by
-        remember(activationRequired) {
+        remember(activationRequired, reading) {
             mutableStateOf(
                 taskAfterAnswer(
                     health,
@@ -146,20 +150,21 @@ internal fun CardManagementScreen(
                 ),
             )
         }
+    // Re-polling the resting tag resets the form, but must not erase the write result.
     var outcomeNotice by remember { mutableStateOf(reading.failure?.let(::probeFailureNotice)) }
     var outcomeIsError by remember { mutableStateOf(reading.failure != null) }
-    var showConfirmDialog by remember { mutableStateOf(false) }
+    var showConfirmDialog by remember(reading) { mutableStateOf(false) }
 
     val focusManager = LocalFocusManager.current
     val keyboardController = LocalSoftwareKeyboardController.current
-    val currentPinState = remember { TextFieldState() }
-    val newPinState = remember { TextFieldState() }
-    val newPinConfirmState = remember { TextFieldState() }
-    val newPin2State = remember { TextFieldState() }
-    val newPin2ConfirmState = remember { TextFieldState() }
-    val pukState = remember { TextFieldState() }
-    val activationCodeState = remember { TextFieldState() }
-    val canState = remember { TextFieldState() }
+    val currentPinState = remember(reading) { TextFieldState() }
+    val newPinState = remember(reading) { TextFieldState() }
+    val newPinConfirmState = remember(reading) { TextFieldState() }
+    val newPin2State = remember(reading) { TextFieldState() }
+    val newPin2ConfirmState = remember(reading) { TextFieldState() }
+    val pukState = remember(reading) { TextFieldState() }
+    val activationCodeState = remember(reading) { TextFieldState() }
+    val canState = remember(reading) { TextFieldState() }
 
     fun clearEntries() {
         currentPinState.clearText()
@@ -169,9 +174,10 @@ internal fun CardManagementScreen(
         newPin2ConfirmState.clearText()
         pukState.clearText()
         activationCodeState.clearText()
+        canState.clearText()
     }
 
-    DisposableEffect(Unit) {
+    DisposableEffect(reading) {
         onDispose {
             clearEntries()
         }

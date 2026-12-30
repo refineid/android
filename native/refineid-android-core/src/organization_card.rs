@@ -741,10 +741,11 @@ pub(crate) fn organization_change_pin2<T: CardTransport>(
     )
 }
 
-/// A lost second reply is not a skipped PIN 2. PIN 1 is already set.
+/// A lost reply is not a skipped reset. PIN 2 starts only after PIN 1 succeeds.
 #[derive(Debug)]
 pub(crate) enum OrganizationActivation {
     Report(ActivationReport),
+    Pin1Unconfirmed,
     Pin2Unconfirmed,
 }
 
@@ -804,9 +805,11 @@ pub(crate) fn organization_activate<T: CardTransport>(
         // Validate both new PINs before the first irreversible command.
         lengths.check_pin1(&pin1).map_err(|_| InvalidCredential)?;
         lengths.check_pin2(&pin2).map_err(|_| InvalidCredential)?;
-        let first = secure
-            .reset_pin1_after_puk_pace(&lengths, pin1, ChannelProof::PaceHandshake)
-            .map_err(management_auth_failure)?;
+        let Ok(first) =
+            secure.reset_pin1_after_puk_pace(&lengths, pin1, ChannelProof::PaceHandshake)
+        else {
+            return Ok(OrganizationActivation::Pin1Unconfirmed);
+        };
         let second = if first == ManageOutcome::Ok && secure.select_esign_directory().is_ok() {
             let Ok(outcome) =
                 secure.reset_pin2_after_puk_pace(&lengths, pin2, ChannelProof::PaceHandshake)
@@ -1801,22 +1804,36 @@ mod tests {
     }
 
     #[test]
-    fn lost_second_reset_reply_is_not_a_skipped_reset() {
+    fn lost_reset_replies_are_not_skipped_or_replayed() {
         let (_, control) = activate_organization(factory_card(successes()));
-        let index = control
+        let resets = control
             .inner
             .protected_commands()
             .iter()
-            .rposition(|cmd| cmd.get(INS_INDEX) == Some(&INS_RESET_RETRY_COUNTER))
-            .expect("second reset");
-        let mut answers = successes();
-        answers.truncate(index);
-        let (answer, card) = activate_organization(factory_card(answers));
-        assert!(matches!(
-            answer,
-            Ok(super::OrganizationActivation::Pin2Unconfirmed)
-        ));
-        assert_eq!(card.inner.protected_commands().len(), index + 1);
+            .enumerate()
+            .filter(|(_, cmd)| cmd.get(INS_INDEX) == Some(&INS_RESET_RETRY_COUNTER))
+            .map(|(index, _)| index)
+            .collect::<Vec<_>>();
+        let [first, second] = resets.as_slice() else {
+            panic!("two resets")
+        };
+        for index in [*first, *second] {
+            let mut answers = successes();
+            answers.truncate(index);
+            let (answer, card) = activate_organization(factory_card(answers));
+            if index == *first {
+                assert!(matches!(
+                    answer,
+                    Ok(super::OrganizationActivation::Pin1Unconfirmed)
+                ));
+            } else {
+                assert!(matches!(
+                    answer,
+                    Ok(super::OrganizationActivation::Pin2Unconfirmed)
+                ));
+            }
+            assert_eq!(card.inner.protected_commands().len(), index + 1);
+        }
     }
 
     #[test]
