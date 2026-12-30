@@ -53,6 +53,23 @@ internal fun NativePin1State.attemptsLeft(scheme: NativePinReferenceScheme): Pin
 
 internal fun NativePin1Preflight.attemptsLeft(): PinRetries? = state.attemptsLeft(referenceScheme)
 
+/** A PIN1 counter belongs to its card profile. Three attempts can be pristine or depleted. */
+internal data class Pin1Counter(
+    val scheme: NativePinReferenceScheme,
+    val retries: PinRetries,
+) {
+    init {
+        require(retries <= scheme.pinTryLimit())
+    }
+
+    val pristine get() = retries == scheme.pinTryLimit()
+}
+
+internal fun NativePin1State.counter(scheme: NativePinReferenceScheme): Pin1Counter? =
+    attemptsLeft(scheme)?.let { Pin1Counter(scheme, it) }
+
+internal fun NativePin1Preflight.counter(): Pin1Counter? = state.counter(referenceScheme)
+
 internal data class NativePin1Preflight(
     val referenceScheme: NativePinReferenceScheme,
     val state: NativePin1State,

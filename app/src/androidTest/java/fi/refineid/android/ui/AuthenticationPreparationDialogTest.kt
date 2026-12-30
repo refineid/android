@@ -27,11 +27,11 @@ import fi.refineid.android.core.CanSessionStore
 import fi.refineid.android.core.CanSubmission
 import fi.refineid.android.core.CardConnection
 import fi.refineid.android.core.NativeAuthenticationCertificate
+import fi.refineid.android.core.Pin1Counter
 import fi.refineid.android.core.Pin1Retention
 import fi.refineid.android.core.Pin1Submission
 import fi.refineid.android.core.Pin1Verification
 import fi.refineid.android.core.Pin1VerificationOutcome
-import fi.refineid.android.core.PinRetries
 import fi.refineid.android.nfc.NfcReaderSnapshot
 import fi.refineid.android.nfc.NfcReaderStatus
 import fi.refineid.android.usb.CardPresence
@@ -173,7 +173,7 @@ internal class AuthenticationPreparationDialogTest {
 
         override suspend fun connectedCard(): AuthenticationCardIdentity? = error("no card operation expected")
 
-        override suspend fun pin1AttemptsLeft(): PinRetries? = error("no card operation expected")
+        override suspend fun pin1Counter(): Pin1Counter? = error("no card operation expected")
 
         override suspend fun verify(
             pin1: Pin1Submission,

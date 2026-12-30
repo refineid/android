@@ -554,6 +554,25 @@ internal class AuthenticationPreparationTest {
         }
 
     @Test
+    fun estonianVerifiedAndFullCountersPermitLocalPinRetention() =
+        runBlocking {
+            val profile = NativePinReferenceScheme.ESTONIAN
+            for (state in listOf(NativePin1State.Verified, NativePin1State.Remaining(PinRetries(ESTONIAN_TRIES)))) {
+                val backend =
+                    Backend().apply {
+                        ready = AuthenticationReadiness(false, false, true)
+                        scheme = profile
+                        attemptsLeft = state.attemptsLeft(profile)?.count
+                    }
+                val preparation = AuthenticationPreparation(this, backend, AuthenticationPinCache())
+                preparation.start(AuthenticationPurpose.SIGN_IN) {}
+                preparation.submit(null, syntheticPin())
+                awaitReady(preparation)
+                assertEquals(CARD_A, backend.retainedFor)
+            }
+        }
+
+    @Test
     fun aPinHeldForACardStillHoldingItsLastVerifyIsSentWithoutAPrompt() =
         runBlocking {
             val backend =
@@ -833,6 +852,7 @@ internal class AuthenticationPreparationTest {
 
         /** Attempts the card allows when no scripted answer is queued. */
         var attemptsLeft: Int? = FINEID_PIN_TRY_LIMIT
+        var scheme = NativePinReferenceScheme.CITIZEN
 
         /** The cards successive waits find; the last one found stays, [CARD_A] before any. */
         val cards = ArrayDeque<AuthenticationCardIdentity?>()
@@ -871,9 +891,11 @@ internal class AuthenticationPreparationTest {
 
         override suspend fun connectedCard(): AuthenticationCardIdentity? = connected
 
-        override suspend fun pin1AttemptsLeft(): PinRetries? {
+        override suspend fun pin1Counter(): Pin1Counter? {
             attemptsReads++
-            return (if (attemptsAnswers.isEmpty()) attemptsLeft else attemptsAnswers.removeFirst())?.let(::PinRetries)
+            return (if (attemptsAnswers.isEmpty()) attemptsLeft else attemptsAnswers.removeFirst())?.let {
+                Pin1Counter(scheme, PinRetries(it))
+            }
         }
 
         override suspend fun verify(
@@ -935,6 +957,7 @@ internal class AuthenticationPreparationTest {
     }
 
     private companion object {
+        const val ESTONIAN_TRIES = 3
         const val SYNTHETIC_COUNT = 3
         const val CLEARED_BYTE: Byte = 0
         const val TEST_TIMEOUT_SECONDS = 5L
@@ -949,7 +972,9 @@ internal class AuthenticationPreparationTest {
         val CARD_B = checkNotNull(AuthenticationCardIdentity.of(CERTIFICATE_B.encodeToByteArray()))
 
         fun retention(card: AuthenticationCardIdentity): Pin1Retention =
-            checkNotNull(Pin1Retention.of(card, PinRetries(FINEID_PIN_TRY_LIMIT)))
+            checkNotNull(
+                Pin1Retention.of(card, Pin1Counter(NativePinReferenceScheme.CITIZEN, PinRetries(FINEID_PIN_TRY_LIMIT))),
+            )
 
         val SYNTHETIC_CAN = CharArray(CanSubmission.CAN_DIGITS) { '0' }.concatToString()
 

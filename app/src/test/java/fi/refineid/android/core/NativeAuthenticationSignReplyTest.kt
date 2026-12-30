@@ -36,7 +36,13 @@ class NativeAuthenticationSignReplyTest {
         for (mode in listOf(AuthenticationSigningInputMode.WEB_EID, AuthenticationSigningInputMode.PREHASHED)) {
             val cache = AuthenticationPinCache()
             val card = checkNotNull(AuthenticationCardIdentity.of("synthetic card".encodeToByteArray()))
-            val retention = checkNotNull(Pin1Retention.of(card, PinRetries(FINEID_PIN_TRY_LIMIT)))
+            val retention =
+                checkNotNull(
+                    Pin1Retention.of(
+                        card,
+                        Pin1Counter(NativePinReferenceScheme.CITIZEN, PinRetries(FINEID_PIN_TRY_LIMIT)),
+                    ),
+                )
             Pin1Submission.from("0".repeat(PIN1_MINIMUM_LENGTH)).use {
                 assertTrue(cache.recordVerified(it.copyBytes(), retention))
             }

@@ -14,10 +14,10 @@ import fi.refineid.android.core.ManageOutcome
 import fi.refineid.android.core.NativeCertificateReadResult
 import fi.refineid.android.core.NativePin2PreflightResult
 import fi.refineid.android.core.NativeQualifiedCertificate
+import fi.refineid.android.core.Pin1Counter
 import fi.refineid.android.core.Pin1Submission
 import fi.refineid.android.core.Pin1VerificationResult
 import fi.refineid.android.core.Pin2Submission
-import fi.refineid.android.core.PinRetries
 import fi.refineid.android.core.QualifiedCardSessionOps
 import fi.refineid.android.core.QualifiedSignResult
 import fi.refineid.android.core.QualifiedSigningAlgorithm
@@ -29,10 +29,10 @@ internal class MeteredCardSession(
     private val session: ContactlessCardSession,
     private val progress: NfcOperationProgress,
 ) : ContactlessCardSession by session {
-    override fun pin1AttemptsLeft(): PinRetries? =
+    override fun pin1Counter(): Pin1Counter? =
         progress.observe(Work.PROBE, {
             it != null
-        }) { session.pin1AttemptsLeft() }
+        }) { session.pin1Counter() }
 
     override fun verifyAuthenticationPin(
         pin1: Pin1Submission,

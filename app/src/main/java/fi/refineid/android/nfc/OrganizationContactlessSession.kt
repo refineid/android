@@ -25,16 +25,17 @@ import fi.refineid.android.core.NativePin2PreflightResult
 import fi.refineid.android.core.NativePin2State
 import fi.refineid.android.core.NativeQualifiedCertificate
 import fi.refineid.android.core.NativeQualifiedSignResult
+import fi.refineid.android.core.Pin1Counter
 import fi.refineid.android.core.Pin1Submission
 import fi.refineid.android.core.Pin1Verification
 import fi.refineid.android.core.Pin1VerificationResult
 import fi.refineid.android.core.Pin2Submission
-import fi.refineid.android.core.PinRetries
 import fi.refineid.android.core.QualifiedSignFailure
 import fi.refineid.android.core.QualifiedSignResult
 import fi.refineid.android.core.QualifiedSigningAlgorithm
 import fi.refineid.android.core.QualifiedSigningInputMode
 import fi.refineid.android.core.attemptsLeft
+import fi.refineid.android.core.counter
 import fi.refineid.android.core.organizationPin1Refused
 import fi.refineid.android.core.verifiedAuthenticationResult
 import fi.refineid.android.core.verifiedQualifiedResult
@@ -79,11 +80,11 @@ internal class OrganizationContactlessSession(
     }
 
     /** The counter `MSE:Set AT` reports now, read fresh on every call. */
-    override fun pin1AttemptsLeft(): PinRetries? {
+    override fun pin1Counter(): Pin1Counter? {
         checkOwnerThread()
         if (isClosed || !reconnect()) return null
         val result = NativeOrganizationCard.probePin1(exchange())
-        return (result as? NativePin1PreflightResult.Success)?.preflight?.attemptsLeft()
+        return (result as? NativePin1PreflightResult.Success)?.preflight?.counter()
     }
 
     override fun copyAuthenticationCertificate(): NativeAuthenticationCertificate {

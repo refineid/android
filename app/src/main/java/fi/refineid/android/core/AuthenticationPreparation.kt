@@ -55,7 +55,7 @@ internal interface AuthenticationPreparationBackend {
     suspend fun connectedCard(): AuthenticationCardIdentity?
 
     /** PIN 1 attempts the ready card allows, read without a VERIFY; null when it cannot be read. */
-    suspend fun pin1AttemptsLeft(): PinRetries?
+    suspend fun pin1Counter(): Pin1Counter?
 
     /**
      * Takes ownership of [pin1] and [outcome]; see [runPin1Verification].
@@ -158,7 +158,7 @@ internal class AuthenticationPreparation(
     private var heldCan: CanSubmission? = null
 
     /** Attempts the card allowed before the last VERIFY left, or null when unread. */
-    private var attemptsBeforeVerify: PinRetries? = null
+    private var attemptsBeforeVerify: Pin1Counter? = null
 
     /** True while a VERIFY may have reached the card without an answer. */
     private var answerLost = false
@@ -264,14 +264,14 @@ internal class AuthenticationPreparation(
             return false
         }
         val card = backend.connectedCard()
-        val attempts = backend.pin1AttemptsLeft()
-        if (attempts?.blocked == true) {
+        val attempts = backend.pin1Counter()
+        if (attempts?.retries?.blocked == true) {
             lockedOut()
             return false
         }
-        if (attempts?.lastAttempt == true) {
+        if (attempts?.retries?.lastAttempt == true) {
             backend.invalidate()
-            fail(Pin1VerificationResult.SAFETY_REFUSED, attempts)
+            fail(Pin1VerificationResult.SAFETY_REFUSED, attempts.retries)
             return false
         }
         val held = pinFor(card, attempts)
@@ -293,7 +293,7 @@ internal class AuthenticationPreparation(
     private suspend fun verifyReadyCard(
         held: Pin1Submission,
         card: AuthenticationCardIdentity?,
-        attempts: PinRetries?,
+        attempts: Pin1Counter?,
     ): Boolean {
         attemptsBeforeVerify = attempts
         mutableState.value = AuthenticationPreparationState.Verifying
@@ -414,7 +414,7 @@ internal class AuthenticationPreparation(
      */
     private fun pinFor(
         card: AuthenticationCardIdentity?,
-        attempts: PinRetries?,
+        attempts: Pin1Counter?,
     ): Pin1Submission? {
         val bound = heldFor
         if (bound != null && bound != card) releasePin()
@@ -461,17 +461,19 @@ internal class AuthenticationPreparation(
      */
     private fun pinMayGoAgain(
         held: Pin1Submission,
-        attempts: PinRetries?,
+        attempts: Pin1Counter?,
     ): Boolean {
         val before = attemptsBeforeVerify
         if (attempts != null && before != null && attempts == before) return true
-        if (attempts != null && before != null && attempts < before) {
+        if (attempts != null && before != null && attempts.scheme == before.scheme &&
+            attempts.retries < before.retries
+        ) {
             Pin1VerificationOutcome(held.copyBytes(), pinCache, backend::invalidate).use {
                 it.report(Pin1VerificationResult.WRONG_PIN)
             }
         }
         releasePin()
-        mutableState.value = AuthenticationPreparationState.Credentials(false, true, attempts)
+        mutableState.value = AuthenticationPreparationState.Credentials(false, true, attempts?.retries)
         return false
     }
 

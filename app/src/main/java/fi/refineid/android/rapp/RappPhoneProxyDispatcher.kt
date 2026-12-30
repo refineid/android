@@ -2451,7 +2451,7 @@ internal class RappPhoneProxyDispatcher(
                 held = pin.isHeld,
                 identity = { AuthenticationCardReads.identity(service) },
                 preflight = { AuthenticationCardReads.pin1Preflight(service) },
-                fallback = { AuthenticationCardReads.pin1AttemptsLeft(service) },
+                fallback = { AuthenticationCardReads.pin1Counter(service)?.retries },
                 unlock = { awaitUnlock(bridge, operationId, RappAuthAction.BROWSER_AUTH) },
             ) ?: return missing
         return CardRun.Answered(AuthenticationPreflight(service, attempt, observed))
@@ -2528,7 +2528,7 @@ internal class RappPhoneProxyDispatcher(
         if (state != null) return Pin1Retention.fromPreflight(checked.identity, state) != null
         // Some one-shot channels only provide the counter, never authorization for reuse.
         if (checked.retention != null || !checked.attempt.live()) return false
-        val attempts = AuthenticationCardReads.pin1AttemptsLeft(service) ?: return false
+        val attempts = AuthenticationCardReads.pin1Counter(service)?.retries ?: return false
         return attempts.canRetry()
     }
 

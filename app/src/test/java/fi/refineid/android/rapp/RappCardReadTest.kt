@@ -18,6 +18,7 @@ import fi.refineid.android.core.NativePin2PreflightResult
 import fi.refineid.android.core.NativePin2State
 import fi.refineid.android.core.NativePinReferenceScheme
 import fi.refineid.android.core.NativeQualifiedCertificate
+import fi.refineid.android.core.Pin1Counter
 import fi.refineid.android.core.Pin1Submission
 import fi.refineid.android.core.Pin2Submission
 import fi.refineid.android.core.PinRetries
@@ -61,8 +62,8 @@ class RappCardReadTest {
             if (answers) onResult(certificate())
         }
 
-        override fun requestPin1AttemptsLeft(onResult: (PinRetries?) -> Unit) {
-            if (answers) onResult(attempts?.let(::PinRetries))
+        override fun requestPin1Counter(onResult: (Pin1Counter?) -> Unit) {
+            if (answers) onResult(attempts?.let { Pin1Counter(NativePinReferenceScheme.CITIZEN, PinRetries(it)) })
         }
 
         override fun signAuthenticationMessage(
@@ -131,7 +132,7 @@ class RappCardReadTest {
         runBlocking {
             val silent = AuthenticationService(answers = false)
             assertNull(RappCardRead.authenticationCertificate(silent, TEST_TIMEOUT_MS))
-            assertNull(AuthenticationCardReads.pin1AttemptsLeft(silent, TEST_TIMEOUT_MS))
+            assertNull(AuthenticationCardReads.pin1Counter(silent, TEST_TIMEOUT_MS))
             assertNull(RappCardRead.pin2AttemptsLeft(SigningService(null), TEST_TIMEOUT_MS))
         }
 
@@ -168,8 +169,8 @@ class RappCardReadTest {
     fun theAttemptsAPinAllowsAreReadAsTheCardStatesThem() =
         runBlocking {
             assertEquals(
-                PinRetries(ATTEMPTS),
-                AuthenticationCardReads.pin1AttemptsLeft(AuthenticationService(true, ATTEMPTS), TEST_TIMEOUT_MS),
+                Pin1Counter(NativePinReferenceScheme.CITIZEN, PinRetries(ATTEMPTS)),
+                AuthenticationCardReads.pin1Counter(AuthenticationService(true, ATTEMPTS), TEST_TIMEOUT_MS),
             )
             assertEquals(
                 PinRetries(ATTEMPTS),
@@ -204,9 +205,9 @@ class RappCardReadTest {
                 }
             assertEquals(cardA, AuthenticationCardReads.identity(serving, TEST_TIMEOUT_MS))
             assertEquals(
-                PinRetries(ATTEMPTS),
-                AuthenticationCardReads.pin1AttemptsLeft(serving, cardA, TEST_TIMEOUT_MS),
+                Pin1Counter(NativePinReferenceScheme.CITIZEN, PinRetries(ATTEMPTS)),
+                AuthenticationCardReads.pin1Counter(serving, cardA, TEST_TIMEOUT_MS),
             )
-            assertNull(AuthenticationCardReads.pin1AttemptsLeft(serving, cardB, TEST_TIMEOUT_MS))
+            assertNull(AuthenticationCardReads.pin1Counter(serving, cardB, TEST_TIMEOUT_MS))
         }
 }

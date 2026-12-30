@@ -40,15 +40,16 @@ import fi.refineid.android.core.NativeQualifiedCertificate
 import fi.refineid.android.core.NativeQualifiedCore
 import fi.refineid.android.core.NativeQualifiedSignFailure
 import fi.refineid.android.core.NativeQualifiedSignResult
+import fi.refineid.android.core.Pin1Counter
 import fi.refineid.android.core.Pin1Submission
 import fi.refineid.android.core.Pin2Submission
-import fi.refineid.android.core.PinRetries
 import fi.refineid.android.core.QualifiedCardSessionOps
 import fi.refineid.android.core.QualifiedSignFailure
 import fi.refineid.android.core.QualifiedSignResult
 import fi.refineid.android.core.QualifiedSigningAlgorithm
 import fi.refineid.android.core.QualifiedSigningInputMode
 import fi.refineid.android.core.attemptsLeft
+import fi.refineid.android.core.counter
 import fi.refineid.android.core.verifiedAuthenticationResult
 import fi.refineid.android.core.verifiedQualifiedResult
 import fi.refineid.android.diagnostics.AppTrace
@@ -301,8 +302,7 @@ internal class CcidUsbSession(
     }
 
     /** PIN 1 attempts the card allows now; null when the card did not say or the count is not known. */
-    fun pin1AttemptsLeft(): PinRetries? =
-        (cachePin1Preflight() as? NativePin1PreflightResult.Success)?.preflight?.attemptsLeft()
+    fun pin1Counter(): Pin1Counter? = (cachePin1Preflight() as? NativePin1PreflightResult.Success)?.preflight?.counter()
 
     /**
      * The PIN 1 preflight. A contact card is asked afresh without a VERIFY.

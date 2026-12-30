@@ -34,14 +34,14 @@ class NativePin1StateTest {
 
     @Test
     fun aCardStillHoldingItsLastVerifyGivesLeaveToHoldThePin() {
-        assertNotNull(Pin1Retention.of(CARD, NativePin1State.Verified.attemptsLeft(NativePinReferenceScheme.CITIZEN)))
+        assertNotNull(Pin1Retention.of(CARD, NativePin1State.Verified.counter(NativePinReferenceScheme.CITIZEN)))
         assertNull(
             Pin1Retention.of(
                 CARD,
-                NativePin1State.Remaining(PinRetries(ONE_ATTEMPT_SPENT)).attemptsLeft(NativePinReferenceScheme.CITIZEN),
+                NativePin1State.Remaining(PinRetries(ONE_ATTEMPT_SPENT)).counter(NativePinReferenceScheme.CITIZEN),
             ),
         )
-        assertNull(Pin1Retention.of(CARD, NativePin1State.NoInformation.attemptsLeft(NativePinReferenceScheme.CITIZEN)))
+        assertNull(Pin1Retention.of(CARD, NativePin1State.NoInformation.counter(NativePinReferenceScheme.CITIZEN)))
     }
 
     private companion object {
