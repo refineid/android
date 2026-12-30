@@ -1,7 +1,7 @@
 // Copyright 2026 Petri Koistinen
 // SPDX-License-Identifier: Apache-2.0
 
-@file:Suppress("LongMethod", "MagicNumber", "MaxLineLength", "UnusedParameter")
+@file:Suppress("LongMethod", "MaxLineLength", "UnusedParameter")
 
 package fi.refineid.android.ui
 
@@ -959,10 +959,10 @@ private fun HomeScreen(
                     .verticalScroll(rememberScrollState())
                     .padding(contentPadding)
                     .padding(
-                        horizontal = SCREEN_HORIZONTAL_PADDING,
-                        vertical = SCREEN_VERTICAL_PADDING,
+                        horizontal = AppLayout.contentPadding,
+                        vertical = AppLayout.sectionPadding,
                     ),
-            verticalArrangement = Arrangement.spacedBy(SCREEN_ITEM_SPACING),
+            verticalArrangement = Arrangement.spacedBy(AppLayout.largePadding),
         ) {
             Section(stringResource(R.string.section_document)) {
                 NavigationGroup {
@@ -980,16 +980,16 @@ private fun HomeScreen(
                                 Modifier
                                     .fillMaxWidth()
                                     .clickable(onClick = onOpenCardManagement)
-                                    .padding(horizontal = 16.dp, vertical = 14.dp)
+                                    .padding(horizontal = AppLayout.contentPadding, vertical = AppLayout.rowPadding)
                                     .testTag(UiAutomationIds.PIN2_CHANGE_REQUIRED_NOTICE),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(16.dp),
+                            horizontalArrangement = Arrangement.spacedBy(AppLayout.contentPadding),
                         ) {
                             Icon(
                                 imageVector = Icons.Outlined.Warning,
                                 contentDescription = null,
                                 tint = warning.content,
-                                modifier = Modifier.size(24.dp),
+                                modifier = Modifier.size(AppLayout.iconSize),
                             )
                             Text(
                                 text = stringResource(R.string.pin2_change_required_before_signing),
@@ -1129,7 +1129,7 @@ private fun DiagnosticsFooter(onOpenDiagnostics: () -> Unit) {
                 Modifier
                     .fillMaxWidth()
                     .navigationBarsPadding()
-                    .padding(vertical = 12.dp, horizontal = 16.dp),
+                    .padding(vertical = AppLayout.rowGap, horizontal = AppLayout.contentPadding),
             horizontalArrangement = Arrangement.Center,
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -1137,9 +1137,9 @@ private fun DiagnosticsFooter(onOpenDiagnostics: () -> Unit) {
                 painter = painterResource(R.drawable.ic_android),
                 contentDescription = null,
                 tint = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.size(18.dp),
+                modifier = Modifier.size(AppLayout.smallIconSize),
             )
-            Spacer(modifier = Modifier.width(8.dp))
+            Spacer(modifier = Modifier.width(AppLayout.itemGap))
             val diagnosticsLabel = stringResource(R.string.diagnostics)
             Text(
                 text = "$diagnosticsLabel - ${BuildConfig.VERSION_NAME} (${BuildConfig.BUILD_NUMBER})",
@@ -1340,7 +1340,7 @@ private fun SingleIdentityRow(
                 imageVector = Icons.AutoMirrored.Outlined.KeyboardArrowRight,
                 contentDescription = null,
                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.size(20.dp),
+                modifier = Modifier.size(AppLayout.actionIconSize),
             )
         }
     }
@@ -1400,7 +1400,7 @@ private fun ReadCardNfcDialog(
         text = {
             Column(
                 modifier = Modifier.fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(16.dp),
+                verticalArrangement = Arrangement.spacedBy(AppLayout.contentPadding),
             ) {
                 NfcPromptProgress(waitingForTap = true, enteringCredentials = !opening)
                 if (opening) return@Column
@@ -1468,13 +1468,13 @@ private fun NfcCardTapDialog(
                 Modifier
                     .fillMaxWidth()
                     .testTag(UiAutomationIds.NFC_CARD_TAP_DIALOG),
-            shape = RoundedCornerShape(16.dp),
+            shape = RoundedCornerShape(AppLayout.cardRadius),
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
         ) {
             Column(
-                modifier = Modifier.padding(24.dp),
+                modifier = Modifier.padding(AppLayout.largePadding),
                 horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(16.dp),
+                verticalArrangement = Arrangement.spacedBy(AppLayout.contentPadding),
             ) {
                 Text(
                     text = stringResource(R.string.hold_card_against_back),
@@ -1546,7 +1546,7 @@ private fun ReaderCanDialog(
         text = {
             Column(
                 modifier = Modifier.fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(16.dp),
+                verticalArrangement = Arrangement.spacedBy(AppLayout.contentPadding),
             ) {
                 NfcPromptProgress(waitingForTap = true, enteringCredentials = !isChecking)
                 if (isChecking) return@Column
@@ -1681,20 +1681,20 @@ private fun NfcCard(
                 .testTag(UiAutomationIds.NFC_CARD),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
         elevation = CardDefaults.cardElevation(defaultElevation = CARD_ELEVATION),
-        shape = RoundedCornerShape(CARD_CORNER_RADIUS),
+        shape = RoundedCornerShape(AppLayout.cardRadius),
     ) {
         Column(
-            modifier = Modifier.padding(CARD_PADDING),
-            verticalArrangement = Arrangement.spacedBy(CARD_ITEM_SPACING),
+            modifier = Modifier.padding(AppLayout.contentPadding),
+            verticalArrangement = Arrangement.spacedBy(AppLayout.rowGap),
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(READER_STATUS_ITEM_SPACING),
+                horizontalArrangement = Arrangement.spacedBy(AppLayout.rowGap),
             ) {
                 Box(
                     modifier =
                         Modifier
-                            .size(READER_STATUS_INDICATOR_SIZE)
+                            .size(AppLayout.indicatorSize)
                             .background(statusColor, CircleShape),
                 )
                 Column {
@@ -1769,7 +1769,7 @@ private fun NfcPrimedRow(onForgetPrimedCard: () -> Unit) {
     Row(
         modifier = Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(READER_STATUS_ITEM_SPACING),
+        horizontalArrangement = Arrangement.spacedBy(AppLayout.rowGap),
     ) {
         Text(
             text = stringResource(R.string.card_primed),
@@ -1933,20 +1933,20 @@ private fun ReaderCard(
                 .testTag(UiAutomationIds.READER_CARD),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
         elevation = CardDefaults.cardElevation(defaultElevation = CARD_ELEVATION),
-        shape = RoundedCornerShape(CARD_CORNER_RADIUS),
+        shape = RoundedCornerShape(AppLayout.cardRadius),
     ) {
         Column(
-            modifier = Modifier.padding(CARD_PADDING),
-            verticalArrangement = Arrangement.spacedBy(CARD_ITEM_SPACING),
+            modifier = Modifier.padding(AppLayout.contentPadding),
+            verticalArrangement = Arrangement.spacedBy(AppLayout.rowGap),
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(READER_STATUS_ITEM_SPACING),
+                horizontalArrangement = Arrangement.spacedBy(AppLayout.rowGap),
             ) {
                 Box(
                     modifier =
                         Modifier
-                            .size(READER_STATUS_INDICATOR_SIZE)
+                            .size(AppLayout.indicatorSize)
                             .background(statusColor, CircleShape),
                 )
                 Column {
@@ -2066,12 +2066,4 @@ private fun ReaderCanEntry(
 
 private const val WEIGHT_FILL = 1F
 
-private val SCREEN_HORIZONTAL_PADDING = 16.dp
-private val SCREEN_VERTICAL_PADDING = 20.dp
-private val SCREEN_ITEM_SPACING = 24.dp
-private val CARD_PADDING = 16.dp
-private val CARD_ITEM_SPACING = 12.dp
-private val CARD_CORNER_RADIUS = 16.dp
 private val CARD_ELEVATION = 0.dp
-private val READER_STATUS_ITEM_SPACING = 12.dp
-private val READER_STATUS_INDICATOR_SIZE = 12.dp

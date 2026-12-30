@@ -1,7 +1,7 @@
 // Copyright 2026 Petri Koistinen
 // SPDX-License-Identifier: Apache-2.0
 
-@file:Suppress("TooGenericExceptionCaught", "MagicNumber", "MaxLineLength", "TooManyFunctions")
+@file:Suppress("TooGenericExceptionCaught", "MaxLineLength", "TooManyFunctions")
 
 package fi.refineid.android.rapp
 
@@ -575,7 +575,7 @@ internal class RappPairingModel(
                             phase = current.copy(secondsRemaining = sec)
                         }
                     }
-                    delay(1000L)
+                    delay(MILLISECONDS_PER_SECOND)
                 }
                 offerExpired()
             }

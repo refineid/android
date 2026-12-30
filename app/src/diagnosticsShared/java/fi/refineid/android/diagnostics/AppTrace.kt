@@ -984,7 +984,7 @@ internal object AppTrace {
             "ccid:descriptor-accepted level=" + level +
                 " max-message=" + maximumMessageLength
         if (features != 0) {
-            line += " features=" + (features.toLong() and 0xFFFFFFFFL).toString(HEX_RADIX)
+            line += " features=" + features.toUInt().toString(HEX_RADIX)
         }
         if (interfaceNumber >= 0) {
             line += " iface=" + interfaceNumber

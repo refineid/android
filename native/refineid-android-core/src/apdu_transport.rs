@@ -267,6 +267,12 @@ mod tests {
         SingleExchangeOutcome,
     };
 
+    const SYNTHETIC_PIN: &[u8] = b"1234";
+    const VERIFY_WIRE: &[u8] = &[0x00, 0x20, 0x00, 0x01, 0x04, b'1', b'2', b'3', b'4'];
+    const CHUNK_LE: u8 = 2;
+    const FIRST_CHUNK: &[u8] = &[0xAA, 0xBB];
+    const LAST_CHUNK: &[u8] = &[0xCC, 0xDD];
+
     const SYNTHETIC_INSTRUCTION_VERIFY: u8 = 0x20;
     const SYNTHETIC_P2_VERIFY: u8 = 0x01;
     const SYNTHETIC_FIRST_LE: u8 = 0x10;
@@ -328,16 +334,15 @@ mod tests {
     }
 
     fn verify_credential() -> Result<CredentialCommand, CredentialBodyError> {
-        let synthetic_pin = *b"1234";
         let mut block = UnvalidatedCredentialBlock::zeroed();
-        block.buffer()[..synthetic_pin.len()].copy_from_slice(&synthetic_pin);
-        block.set_filled(synthetic_pin.len());
+        block.buffer()[..SYNTHETIC_PIN.len()].copy_from_slice(SYNTHETIC_PIN);
+        block.set_filled(SYNTHETIC_PIN.len());
         let body = CredentialBody::from_block(block)?;
         Ok(CredentialCommand::assemble(
             CommandHeader {
                 class: ApduClass::Plain,
                 instruction: SYNTHETIC_INSTRUCTION_VERIFY,
-                p1: 0x00,
+                p1: 0,
                 p2: SYNTHETIC_P2_VERIFY,
             },
             body,
@@ -352,7 +357,7 @@ mod tests {
             .expect("corrected");
         let get_response = GetResponse {
             class: ApduClass::Plain,
-            le: 0x02,
+            le: CHUNK_LE,
         }
         .into_apdu();
 
@@ -365,29 +370,23 @@ mod tests {
             ExpectedExchange {
                 path: ExchangePath::Public,
                 wire: corrected.as_bytes().to_vec(),
-                outcome: SingleExchangeOutcome::Response(vec![
-                    0xAA,
-                    0xBB,
-                    SW1_BYTES_AVAILABLE,
-                    0x02,
-                ]),
+                outcome: SingleExchangeOutcome::Response(
+                    [FIRST_CHUNK, &[SW1_BYTES_AVAILABLE, CHUNK_LE]].concat(),
+                ),
             },
             ExpectedExchange {
                 path: ExchangePath::Public,
                 wire: get_response.as_bytes().to_vec(),
-                outcome: SingleExchangeOutcome::Response(vec![
-                    0xCC,
-                    0xDD,
-                    ISO_SUCCESS_FIRST,
-                    ISO_SUCCESS_SECOND,
-                ]),
+                outcome: SingleExchangeOutcome::Response(
+                    [LAST_CHUNK, &[ISO_SUCCESS_FIRST, ISO_SUCCESS_SECOND]].concat(),
+                ),
             },
         ]);
         let mut transport = ApduCardTransport::new(exchange);
 
         let outcome = transport.transmit(&command).expect("transmit");
         let response = outcome.into_response().expect("response");
-        assert_eq!(response.body, vec![0xAA, 0xBB, 0xCC, 0xDD]);
+        assert_eq!(response.body, [FIRST_CHUNK, LAST_CHUNK].concat());
         assert!(response.is_ok());
         assert!(transport.into_exchange().steps.is_empty());
     }
@@ -395,17 +394,17 @@ mod tests {
     #[test]
     fn credential_exchange_never_retries_wrong_le() {
         let command = verify_credential().expect("credential");
-        let expected_wire = vec![0x00, 0x20, 0x00, 0x01, 0x04, b'1', b'2', b'3', b'4'];
+        let expected_wire = VERIFY_WIRE.to_vec();
         let exchange = ScriptedExchange::new(vec![ExpectedExchange {
             path: ExchangePath::Credential,
             wire: expected_wire,
-            outcome: SingleExchangeOutcome::Response(vec![SW1_WRONG_LE, 0x00]),
+            outcome: SingleExchangeOutcome::Response(vec![SW1_WRONG_LE, 0]),
         }]);
         let mut transport = ApduCardTransport::new(exchange);
 
         let outcome = transport.transmit_credential(command).expect("credential");
         let response = outcome.into_response().expect("response");
-        assert_eq!((response.sw1, response.sw2), (SW1_WRONG_LE, 0x00));
+        assert_eq!((response.sw1, response.sw2), (SW1_WRONG_LE, 0));
         assert!(transport.into_exchange().steps.is_empty());
     }
 
@@ -414,19 +413,19 @@ mod tests {
         let command = read_command(SYNTHETIC_FIRST_LE);
         let get_response = GetResponse {
             class: ApduClass::Plain,
-            le: 0x02,
+            le: CHUNK_LE,
         }
         .into_apdu();
         let exchange = ScriptedExchange::new(vec![
             ExpectedExchange {
                 path: ExchangePath::Public,
                 wire: command.as_bytes().to_vec(),
-                outcome: SingleExchangeOutcome::Response(vec![SW1_BYTES_AVAILABLE, 0x02]),
+                outcome: SingleExchangeOutcome::Response(vec![SW1_BYTES_AVAILABLE, CHUNK_LE]),
             },
             ExpectedExchange {
                 path: ExchangePath::Public,
                 wire: get_response.as_bytes().to_vec(),
-                outcome: SingleExchangeOutcome::Response(vec![SW1_BYTES_AVAILABLE, 0x02]),
+                outcome: SingleExchangeOutcome::Response(vec![SW1_BYTES_AVAILABLE, CHUNK_LE]),
             },
         ]);
         let mut transport = ApduCardTransport::new(exchange);

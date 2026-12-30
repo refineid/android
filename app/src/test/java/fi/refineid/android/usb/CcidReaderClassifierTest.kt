@@ -101,7 +101,7 @@ class CcidReaderClassifierTest {
     fun usbReaderInfoReflectsSelectionAndActivation() {
         val reader =
             UsbReaderInfo(
-                deviceId = 42,
+                deviceId = SYNTHETIC_DEVICE_ID,
                 name = "Identiv SCR3500",
                 isSelected = true,
                 cardPresence = CardPresence.PRESENT,
@@ -138,3 +138,5 @@ class CcidReaderClassifierTest {
         const val MASS_STORAGE_INTERFACE_CLASS = 0x08
     }
 }
+
+private const val SYNTHETIC_DEVICE_ID = 42

@@ -224,11 +224,11 @@ private fun TimestampAuthoritySettingsCard(
                 .testTag(UiAutomationIds.TIMESTAMP_SETTINGS_CARD),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
         elevation = CardDefaults.cardElevation(defaultElevation = SETTINGS_CARD_ELEVATION),
-        shape = RoundedCornerShape(SETTINGS_CARD_CORNER_RADIUS),
+        shape = RoundedCornerShape(AppLayout.largeRadius),
     ) {
         Column(
-            modifier = Modifier.padding(SETTINGS_CARD_PADDING),
-            verticalArrangement = Arrangement.spacedBy(SETTINGS_ITEM_SPACING),
+            modifier = Modifier.padding(AppLayout.sectionPadding),
+            verticalArrangement = Arrangement.spacedBy(AppLayout.rowPadding),
         ) {
             Text(
                 text = stringResource(R.string.timestamp_authorities),
@@ -321,7 +321,7 @@ private fun TimestampAuthorityFields(
     onMoveDown: () -> Unit,
     onDelete: () -> Unit,
 ) {
-    Column(verticalArrangement = Arrangement.spacedBy(SETTINGS_FIELD_SPACING)) {
+    Column(verticalArrangement = Arrangement.spacedBy(AppLayout.fieldGap)) {
         TextField(
             state = editor.address,
             modifier =
@@ -601,8 +601,4 @@ private const val CARRIAGE_RETURN = '\r'
 private const val LINE_FEED = '\n'
 private const val NULL_CHARACTER = '\u0000'
 private const val CLEARED_CHARACTER = '\u0000'
-private val SETTINGS_CARD_PADDING = 20.dp
-private val SETTINGS_ITEM_SPACING = 14.dp
-private val SETTINGS_FIELD_SPACING = 10.dp
-private val SETTINGS_CARD_CORNER_RADIUS = 22.dp
 private val SETTINGS_CARD_ELEVATION = 2.dp

@@ -8,4 +8,4 @@
 //! crate builds as `rlib` and `staticlib` for the Apple binding.
 //!
 //! Re-exporting the crate keeps the scaffolding symbols in the linked output.
-pub use refineid_rapp::*;
+pub use refineid_rapp;

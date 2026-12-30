@@ -215,7 +215,7 @@ internal fun BrowserToolbar(
     Column(modifier = modifier.fillMaxWidth()) {
         Surface(
             color = MaterialTheme.colorScheme.surface,
-            shadowElevation = TOOLBAR_ELEVATION,
+            shadowElevation = AppLayout.toolbarElevation,
         ) {
             Column {
                 Row(
@@ -226,7 +226,7 @@ internal fun BrowserToolbar(
                                 WindowInsets.safeDrawing.only(
                                     WindowInsetsSides.Top + WindowInsetsSides.Horizontal,
                                 ),
-                            ).padding(horizontal = TOOLBAR_HORIZONTAL_PADDING, vertical = TOOLBAR_VERTICAL_PADDING),
+                            ).padding(horizontal = AppLayout.compactGap, vertical = AppLayout.compactGap),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(TOOLBAR_ITEM_SPACING),
                 ) {
@@ -327,8 +327,8 @@ private fun BrowserAddressBar(
     modifier: Modifier = Modifier,
 ) {
     Surface(
-        modifier = modifier.height(ADDRESS_BAR_HEIGHT),
-        shape = RoundedCornerShape(ADDRESS_BAR_CORNER_RADIUS),
+        modifier = modifier.height(AppLayout.addressBarHeight),
+        shape = RoundedCornerShape(AppLayout.largeRadius),
         color = MaterialTheme.colorScheme.surfaceVariant,
         // The field's own edge: it must read as the place to type, not as a label.
         border = BorderStroke(ADDRESS_BAR_BORDER_WIDTH, MaterialTheme.colorScheme.outline),
@@ -358,7 +358,7 @@ private fun BrowserAddressBar(
                     modifier =
                         Modifier
                             .fillMaxSize()
-                            .padding(start = ADDRESS_BAR_START_PADDING),
+                            .padding(start = AppLayout.rowGap),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     if (secure) {
@@ -366,14 +366,14 @@ private fun BrowserAddressBar(
                             Icons.Filled.Lock,
                             contentDescription = stringResource(R.string.browser_secure),
                             tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(SECURITY_ICON_SIZE),
+                            modifier = Modifier.size(AppLayout.securityIconSize),
                         )
                     }
                     Box(
                         modifier =
                             Modifier
                                 .weight(ADDRESS_TEXT_WEIGHT)
-                                .padding(horizontal = ADDRESS_TEXT_PADDING),
+                                .padding(horizontal = AppLayout.itemGap),
                     ) {
                         innerTextField()
                     }
@@ -382,13 +382,13 @@ private fun BrowserAddressBar(
                         enabled = reloadEnabled,
                         modifier =
                             Modifier
-                                .size(ADDRESS_BAR_HEIGHT)
+                                .size(AppLayout.addressBarHeight)
                                 .testTag(UiAutomationIds.BROWSER_RELOAD_ACTION),
                     ) {
                         Icon(
                             Icons.Filled.Refresh,
                             contentDescription = stringResource(R.string.browser_reload),
-                            modifier = Modifier.size(RELOAD_ICON_SIZE),
+                            modifier = Modifier.size(AppLayout.smallIconSize),
                         )
                     }
                 }
@@ -406,9 +406,9 @@ private fun BrowserSuggestions(
     Surface(
         modifier = Modifier.fillMaxWidth(),
         color = MaterialTheme.colorScheme.surface,
-        shadowElevation = TOOLBAR_ELEVATION,
+        shadowElevation = AppLayout.toolbarElevation,
     ) {
-        Column(modifier = Modifier.padding(vertical = SUGGESTION_LIST_PADDING)) {
+        Column(modifier = Modifier.padding(vertical = AppLayout.itemGap)) {
             suggestions.forEach { address ->
                 Text(
                     text = BrowserSessionHistory.readable(address),
@@ -418,7 +418,7 @@ private fun BrowserSuggestions(
                         Modifier
                             .fillMaxWidth()
                             .clickable(role = Role.Button) { onPick(address) }
-                            .padding(horizontal = SUGGESTION_HORIZONTAL_PADDING, vertical = SUGGESTION_VERTICAL_PADDING)
+                            .padding(horizontal = AppLayout.sectionPadding, vertical = AppLayout.rowGap)
                             .testTag(UiAutomationIds.BROWSER_SUGGESTION),
                 )
             }
@@ -534,17 +534,5 @@ private const val PLAIN_TEXT = "text/plain"
 private const val ADDRESS_FIELD_WEIGHT = 1F
 private const val ADDRESS_TEXT_WEIGHT = 1F
 private val PROGRESS_HEIGHT = 2.dp
-private val TOOLBAR_HORIZONTAL_PADDING = 4.dp
-private val TOOLBAR_VERTICAL_PADDING = 4.dp
 private val TOOLBAR_ITEM_SPACING = 2.dp
-private val TOOLBAR_ELEVATION = 3.dp
-private val ADDRESS_BAR_HEIGHT = 44.dp
-private val ADDRESS_BAR_CORNER_RADIUS = 22.dp
-private val ADDRESS_BAR_START_PADDING = 12.dp
 private val ADDRESS_BAR_BORDER_WIDTH = 1.dp
-private val ADDRESS_TEXT_PADDING = 8.dp
-private val SECURITY_ICON_SIZE = 14.dp
-private val RELOAD_ICON_SIZE = 18.dp
-private val SUGGESTION_LIST_PADDING = 8.dp
-private val SUGGESTION_HORIZONTAL_PADDING = 20.dp
-private val SUGGESTION_VERTICAL_PADDING = 12.dp

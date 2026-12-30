@@ -634,8 +634,8 @@ internal fun BrowserCardUnlockDialog(
             color = MaterialTheme.colorScheme.surface,
         ) {
             Column(
-                modifier = Modifier.padding(UNLOCK_DIALOG_PADDING),
-                verticalArrangement = Arrangement.spacedBy(UNLOCK_DIALOG_SPACING),
+                modifier = Modifier.padding(AppLayout.largePadding),
+                verticalArrangement = Arrangement.spacedBy(AppLayout.rowPadding),
             ) {
                 Text(
                     text = stringResource(R.string.sign_in),
@@ -675,7 +675,7 @@ internal fun BrowserCardUnlockDialog(
                 }
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(UNLOCK_DIALOG_SPACING),
+                    horizontalArrangement = Arrangement.spacedBy(AppLayout.rowPadding),
                 ) {
                     Button(
                         onClick = onCancel,
@@ -743,8 +743,8 @@ private fun BrowserPinDialog(request: BrowserPinRequest) {
             color = MaterialTheme.colorScheme.surface,
         ) {
             Column(
-                modifier = Modifier.padding(PIN_DIALOG_PADDING),
-                verticalArrangement = Arrangement.spacedBy(PIN_DIALOG_ITEM_SPACING),
+                modifier = Modifier.padding(AppLayout.largePadding),
+                verticalArrangement = Arrangement.spacedBy(AppLayout.contentPadding),
             ) {
                 Text(
                     text = stringResource(R.string.pin1),
@@ -795,8 +795,8 @@ private fun BrowserCertConsentDialog(
             color = MaterialTheme.colorScheme.surface,
         ) {
             Column(
-                modifier = Modifier.padding(PIN_DIALOG_PADDING),
-                verticalArrangement = Arrangement.spacedBy(PIN_DIALOG_ITEM_SPACING),
+                modifier = Modifier.padding(AppLayout.largePadding),
+                verticalArrangement = Arrangement.spacedBy(AppLayout.contentPadding),
             ) {
                 Text(
                     text = stringResource(R.string.browser_client_cert_title),
@@ -809,7 +809,7 @@ private fun BrowserCertConsentDialog(
                 )
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(UNLOCK_DIALOG_SPACING),
+                    horizontalArrangement = Arrangement.spacedBy(AppLayout.rowPadding),
                 ) {
                     Button(
                         onClick = onDismiss,
@@ -1154,11 +1154,7 @@ private const val LOOPBACK_SCHEME = "http"
 private const val LOOPBACK_HOST = "localhost"
 private const val BACKSLASH = '\\'
 private const val SCHEME_SEPARATOR = "://"
-private val UNLOCK_DIALOG_PADDING = 24.dp
-private val UNLOCK_DIALOG_SPACING = 14.dp
 private const val UNLOCK_BUTTON_WEIGHT = 1f
-private val PIN_DIALOG_PADDING = 24.dp
-private val PIN_DIALOG_ITEM_SPACING = 16.dp
 private const val BROWSER_PAGE_WEIGHT = 1F
 private const val NO_KEY_TYPES = 0
 private const val NO_ISSUER_HINTS = 0

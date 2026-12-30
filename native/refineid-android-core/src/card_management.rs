@@ -342,7 +342,9 @@ fn read_lengths<T: CardTransport>(
 
 /// The wire pair of one credential's accepted lengths: minimum and maximum,
 /// or zero and zero when the card accepts no length for it.
-fn encode_credential_lengths(lengths: CredentialLengths) -> [u8; 2] {
+const RANGE_ENDPOINTS: usize = 2;
+
+fn encode_credential_lengths(lengths: CredentialLengths) -> [u8; RANGE_ENDPOINTS] {
     lengths.accepted().map_or([0, 0], |range| {
         [
             u8::try_from(range.min()).unwrap_or(0),
@@ -478,9 +480,7 @@ pub(crate) fn encode_manage_outcome_reply(
         }
         Ok(ManageOutcome::Locked) => vec![MANAGEMENT_TAG_LOCKED, 0, 0, 0],
         Ok(ManageOutcome::Other(sw)) => {
-            let raw = sw.as_u16();
-            let sw1 = (raw >> 8) as u8;
-            let sw2 = (raw & 0xFF) as u8;
+            let [sw1, sw2] = sw.as_u16().to_be_bytes();
             vec![MANAGEMENT_TAG_OTHER, 0, sw1, sw2]
         }
         Err(CardManagementFailure::CardUnavailable) => vec![MANAGEMENT_TAG_CARD_UNAVAILABLE],
@@ -656,7 +656,19 @@ pub(crate) fn encode_activation_reply(
 mod tests {
     use std::collections::VecDeque;
 
-    use super::*;
+    use super::{
+        ACTIVATION_NEEDS_BOTH, ACTIVATION_NEEDS_NONE, ACTIVATION_SCHEME_PRESET,
+        ACTIVATION_SCHEME_PUK, ACTIVATION_SCHEME_UNKNOWN, ActivationReport, ActivationScheme,
+        AuthError, CardManagementFailure, CardPinLengths, CardTransport, CredentialHealthAnswer,
+        CredentialHealthReport, HEALTH_REPLY_LENGTH, InitialProbe, MANAGEMENT_TAG_SUCCEEDED,
+        MANAGEMENT_TAG_WRONG_CREDENTIAL, ManageOutcome, PIN_OP_CHANGE_PIN1, PIN_OP_CHANGE_PIN2,
+        PIN_OP_UNBLOCK_PIN1, PIN_OP_UNBLOCK_PIN2, PIN_STATE_REMAINING, PIN2_CHANGE_NOT_REQUIRED,
+        PIN2_CHANGE_REQUIRED, PIN2_CHANGE_UNKNOWN, Pin2, PinLengthsRead, PinManageOp,
+        PinReferenceScheme, PinStatus, RegistrationStatus, SCHEME_CITIZEN, SCHEME_ESTONIAN,
+        TransportOutcome, UnvalidatedSecret, activate_card, encode_activation_reply,
+        encode_credential_health_reply, encode_manage_outcome_reply, manage_pin, map_auth_error,
+        probe_health_on_channel, validate_activation_scheme_wire,
+    };
     use refineid_apdu::iso7816::{SelectByAidNoFci, SelectEfNoFci, SelectFile};
     use refineid_apdu::{CommandApdu, CredentialCommand, PinRetries, ResponseApdu, StatusWord};
     use refineid_auth::credentials::{
@@ -664,6 +676,10 @@ mod tests {
         PUK_MIN_LENGTH,
     };
     use refineid_auth::{CardActivationNeeds, FlooredCredential, check_retry_floor};
+
+    const USER_PIN_COUNT: usize = 2;
+    const ACTIVATION_STEPS: usize = USER_PIN_COUNT + USER_PIN_COUNT; // container and probe per PIN
+    const REFUSAL_ATTEMPTS: usize = 2;
 
     const SYNTHETIC_PIN1: &[u8] = b"1357";
     const SYNTHETIC_NEW_PIN1: &[u8] = b"2468";
@@ -707,7 +723,7 @@ mod tests {
 
     /// The body of a PIN container read for a PIN never changed since
     /// manufacture: the changed flag carrying the unchanged value.
-    const UNCHANGED_PIN_CONTAINER: [u8; 4] = [
+    const UNCHANGED_PIN_CONTAINER: &[u8] = &[
         PIN_CHANGED_TAG_HIGH,
         PIN_CHANGED_TAG_LOW,
         PIN_CHANGED_LEN,
@@ -715,14 +731,15 @@ mod tests {
     ];
     /// The body of a PIN container read for a PIN already changed since
     /// manufacture: the changed flag carrying the changed value.
-    const CHANGED_PIN_CONTAINER: [u8; 4] = [
+    const CHANGED_PIN_CONTAINER: &[u8] = &[
         PIN_CHANGED_TAG_HIGH,
         PIN_CHANGED_TAG_LOW,
         PIN_CHANGED_LEN,
         PIN_CHANGED_FLAG_CHANGED,
     ];
     /// Two PIN container queries for the core activation gate (PIN 1 and PIN 2).
-    const CITIZEN_ACTIVATION_GATE_OK: [StatusWord; 2] = [StatusWord::Success, StatusWord::Success];
+    const CITIZEN_ACTIVATION_GATE_OK: [StatusWord; USER_PIN_COUNT] =
+        [StatusWord::Success, StatusWord::Success];
 
     /// Whether `wire` is a PIN container query: GET DATA with the
     /// container query parameters.
@@ -865,12 +882,12 @@ mod tests {
     }
 
     /// Counter answers the floor refuses a change at.
-    fn refused_statuses() -> [StatusWord; 2] {
+    fn refused_statuses() -> [StatusWord; REFUSAL_ATTEMPTS] {
         [remaining(LAST_RETRY), StatusWord::AuthenticationFailed]
     }
 
     /// Counter answers at which the card answers a change for itself.
-    fn blocked_statuses() -> [StatusWord; 2] {
+    fn blocked_statuses() -> [StatusWord; REFUSAL_ATTEMPTS] {
         [remaining(NO_RETRIES), StatusWord::AuthenticationBlocked]
     }
 
@@ -985,11 +1002,12 @@ mod tests {
 
     /// Answers that resolve the citizen numbering, with the target PIN
     /// served or blocked; the target PIN's counter does not gate the PUK.
-    fn citizen_resolutions() -> [Vec<StatusWord>; 2] {
+    fn citizen_resolutions() -> impl Iterator<Item = Vec<StatusWord>> {
         [
             vec![remaining(SERVED_RETRIES)],
             vec![CITIZEN_TARGET_BLOCKED],
         ]
+        .into_iter()
     }
 
     /// Answers that resolve the organizational numbering: the citizen
@@ -1008,12 +1026,13 @@ mod tests {
     /// PUK counter answers the floor serves under either numbering: at
     /// the floor, and at no tries left or blocked, where the card
     /// decides.
-    fn served_puk_counters() -> [StatusWord; 3] {
+    fn served_puk_counters() -> impl Iterator<Item = StatusWord> {
         [
             remaining(SERVED_RETRIES),
             remaining(NO_RETRIES),
             StatusWord::AuthenticationBlocked,
         ]
+        .into_iter()
     }
 
     /// Every transcript, up to and including the PUK counter read, that
@@ -1024,9 +1043,7 @@ mod tests {
     /// or answering without a counter.
     fn refused_puk_transcripts() -> Vec<Vec<StatusWord>> {
         let mut transcripts = Vec::new();
-        let resolutions = citizen_resolutions()
-            .into_iter()
-            .chain([organizational_resolution()]);
+        let resolutions = citizen_resolutions().chain([organizational_resolution()]);
         for resolution in resolutions {
             for counter in refused_puk_counters() {
                 let mut transcript = lengths_read(&resolution);
@@ -1070,7 +1087,7 @@ mod tests {
     }
 
     /// Both unblock operations with a valid new PIN for the target.
-    fn unblocks() -> [(PinManageOp, &'static [u8]); 2] {
+    fn unblocks() -> [(PinManageOp, &'static [u8]); USER_PIN_COUNT] {
         [
             (PinManageOp::UnblockPin1, SYNTHETIC_NEW_PIN1),
             (PinManageOp::UnblockPin2, SYNTHETIC_NEW_PIN2),
@@ -1154,7 +1171,8 @@ mod tests {
     /// PIN 2 the PIN container read, which leaves the changed flag
     /// unreadable, and the status probe, every PIN blocked. The numbering
     /// comes from the length read, so no probe resolves it again.
-    const PUK_ACTIVATION_PREAMBLE: [StatusWord; 4] = [StatusWord::AuthenticationBlocked; 4];
+    const PUK_ACTIVATION_PREAMBLE: [StatusWord; ACTIVATION_STEPS] =
+        [StatusWord::AuthenticationBlocked; ACTIVATION_STEPS];
 
     fn activate_by_puk(
         transport: &mut ScriptedTransport,
@@ -1209,7 +1227,7 @@ mod tests {
     fn preset_activation_preamble(
         pin1_probe: StatusWord,
         pin2_probe: StatusWord,
-    ) -> [StatusWord; 4] {
+    ) -> [StatusWord; ACTIVATION_STEPS] {
         [
             StatusWord::Success,
             pin1_probe,
@@ -1266,7 +1284,7 @@ mod tests {
         let report = activate_by_preset(&mut transport).expect("same insertion");
         assert_eq!(report.pin1, Some(ManageOutcome::Ok));
         assert_eq!(report.pin2, Some(ManageOutcome::Ok));
-        assert_eq!(transport.credential_calls, 2);
+        assert_eq!(transport.credential_calls, USER_PIN_COUNT);
     }
 
     #[test]
@@ -1294,7 +1312,7 @@ mod tests {
             activate_by_preset(&mut transport),
             Err(CardManagementFailure::TransportError)
         );
-        assert_eq!(transport.credential_calls, 2);
+        assert_eq!(transport.credential_calls, USER_PIN_COUNT);
     }
 
     #[test]
@@ -1368,7 +1386,7 @@ mod tests {
     const BEFORE_CUTOVER_EPOCH_SECONDS: i64 = CUTOVER_EPOCH_SECONDS - 1;
 
     /// Validity starts on both sides of the cutover, and none read.
-    const VALIDITY_STARTS: [Option<i64>; 3] = [
+    const VALIDITY_STARTS: &[Option<i64>] = &[
         Some(BEFORE_CUTOVER_EPOCH_SECONDS),
         Some(CUTOVER_EPOCH_SECONDS),
         None,
@@ -1376,7 +1394,7 @@ mod tests {
 
     #[test]
     fn organization_numbering_takes_the_activation_code_whatever_the_date() {
-        for validity_start in VALIDITY_STARTS {
+        for &validity_start in VALIDITY_STARTS {
             let mut transport = ScriptedTransport::new(&organizational_resolution());
 
             let probe = InitialProbe::read(&mut transport).expect("profile");
@@ -1402,7 +1420,7 @@ mod tests {
             Some(ActivationScheme::PresetActivationPin),
             None,
         ];
-        for (validity_start, expected) in VALIDITY_STARTS.into_iter().zip(expected) {
+        for (validity_start, expected) in VALIDITY_STARTS.iter().copied().zip(expected) {
             let mut transport = ScriptedTransport::new(&[remaining(SERVED_RETRIES)]);
 
             let probe = InitialProbe::read(&mut transport).expect("profile");
@@ -1552,7 +1570,8 @@ mod tests {
 
     #[test]
     fn encodes_credential_health_success() {
-        let retries = PinRetries::from_nibble(3).expect("3 fits nibble");
+        const PRISTINE: u8 = 3;
+        let retries = PinRetries::from_nibble(PRISTINE).expect("valid count");
         let report = CredentialHealthReport {
             pin1_status: PinStatus::Remaining(retries),
             pin2_status: PinStatus::Remaining(retries),
@@ -1571,13 +1590,22 @@ mod tests {
             lengths: None,
         }));
         assert_eq!(encoded.len(), HEALTH_REPLY_LENGTH);
-        assert_eq!(encoded[0], MANAGEMENT_TAG_SUCCEEDED);
-        assert_eq!(encoded[1], PIN_STATE_REMAINING);
-        assert_eq!(encoded[2], 3);
-        assert_eq!(encoded[7], SCHEME_CITIZEN);
-        assert_eq!(encoded[8], ACTIVATION_SCHEME_PRESET);
-        assert_eq!(encoded[9], ACTIVATION_NEEDS_BOTH);
-        assert_eq!(encoded[10], PIN2_CHANGE_NOT_REQUIRED);
+        assert!(matches!(
+            encoded.as_slice(),
+            [
+                MANAGEMENT_TAG_SUCCEEDED,
+                PIN_STATE_REMAINING,
+                PRISTINE,
+                _,
+                _,
+                _,
+                _,
+                SCHEME_CITIZEN,
+                ACTIVATION_SCHEME_PRESET,
+                ACTIVATION_NEEDS_BOTH,
+                PIN2_CHANGE_NOT_REQUIRED
+            ]
+        ));
 
         let encoded = encode_credential_health_reply(Ok(CredentialHealthAnswer {
             pin2_change_unknown: false,
@@ -1608,17 +1636,19 @@ mod tests {
         }));
         assert_eq!(estonian_encoded.len(), HEALTH_REPLY_LENGTH);
         assert_eq!(estonian_encoded[0], MANAGEMENT_TAG_SUCCEEDED);
-        assert_eq!(estonian_encoded[7], SCHEME_ESTONIAN);
-        assert_eq!(estonian_encoded[8], ACTIVATION_SCHEME_UNKNOWN);
-        assert_eq!(estonian_encoded[9], ACTIVATION_NEEDS_NONE);
-        assert_eq!(estonian_encoded[10], PIN2_CHANGE_REQUIRED);
+        assert!(estonian_encoded.ends_with(&[
+            SCHEME_ESTONIAN,
+            ACTIVATION_SCHEME_UNKNOWN,
+            ACTIVATION_NEEDS_NONE,
+            PIN2_CHANGE_REQUIRED
+        ]));
         estonian_report.pin2_requires_change_before_signing = false;
         let unknown = encode_credential_health_reply(Ok(CredentialHealthAnswer {
             report: estonian_report,
             lengths: None,
             pin2_change_unknown: true,
         }));
-        assert_eq!(unknown[10], PIN2_CHANGE_UNKNOWN);
+        assert_eq!(unknown.last(), Some(&PIN2_CHANGE_UNKNOWN));
         assert_eq!(
             map_auth_error::<&str>(AuthError::UnsupportedSlot {
                 scheme: PinReferenceScheme::Estonian,
@@ -1664,12 +1694,16 @@ mod tests {
 
     #[test]
     fn encodes_manage_outcome_wrong_pin() {
-        let retries = PinRetries::from_nibble(2).expect("2 fits nibble");
+        const AFTER_FAILURE: u8 = 2;
+        let retries = PinRetries::from_nibble(AFTER_FAILURE).expect("valid count");
         let encoded = encode_manage_outcome_reply(Ok(ManageOutcome::WrongCredential {
             retries_left: retries,
         }));
         assert_eq!(encoded[0], MANAGEMENT_TAG_WRONG_CREDENTIAL);
-        assert_eq!(encoded[1], 2);
+        assert_eq!(
+            encoded,
+            [MANAGEMENT_TAG_WRONG_CREDENTIAL, retries.get(), 0, 0]
+        );
     }
 
     #[test]
@@ -1682,8 +1716,17 @@ mod tests {
         let encoded = encode_activation_reply(Ok(report));
         assert_eq!(encoded[0], MANAGEMENT_TAG_SUCCEEDED);
         assert_eq!(encoded[1], ACTIVATION_SCHEME_PRESET);
-        assert_eq!(encoded[2], MANAGEMENT_TAG_SUCCEEDED);
-        assert_eq!(encoded[4], MANAGEMENT_TAG_SUCCEEDED);
+        assert!(matches!(
+            encoded.as_slice(),
+            [
+                _,
+                _,
+                MANAGEMENT_TAG_SUCCEEDED,
+                _,
+                MANAGEMENT_TAG_SUCCEEDED,
+                ..
+            ]
+        ));
     }
 
     #[test]

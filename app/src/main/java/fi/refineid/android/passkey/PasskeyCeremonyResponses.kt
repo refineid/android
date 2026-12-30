@@ -107,6 +107,8 @@ internal object PasskeyCeremonyResponses {
                     return null
                 }
                 coseKey.algorithm.encodeSignature(rawSignature)
+            } catch (_: IllegalArgumentException) {
+                return null
             } finally {
                 rawSignature.fill(0)
             }

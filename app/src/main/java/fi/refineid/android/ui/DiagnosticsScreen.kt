@@ -1,7 +1,7 @@
 // Copyright 2026 Petri Koistinen
 // SPDX-License-Identifier: Apache-2.0
 
-@file:Suppress("LongMethod", "MagicNumber")
+@file:Suppress("LongMethod")
 
 package fi.refineid.android.ui
 
@@ -71,7 +71,7 @@ internal fun DiagnosticsScreen(
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            horizontalArrangement = Arrangement.spacedBy(AppLayout.fieldGap),
         ) {
             Button(
                 onClick = {
@@ -85,15 +85,15 @@ internal fun DiagnosticsScreen(
                 Icon(
                     imageVector = CopyIcon,
                     contentDescription = null,
-                    modifier = Modifier.size(18.dp),
+                    modifier = Modifier.size(AppLayout.smallIconSize),
                 )
-                Spacer(modifier = Modifier.width(8.dp))
+                Spacer(modifier = Modifier.width(AppLayout.itemGap))
                 Text(stringResource(R.string.copy_report))
             }
 
             OutlinedButton(
                 onClick = onRefresh,
-                modifier = Modifier.size(48.dp),
+                modifier = Modifier.size(AppLayout.largeIconSize),
                 contentPadding =
                     androidx.compose.foundation.layout
                         .PaddingValues(0.dp),
@@ -101,7 +101,7 @@ internal fun DiagnosticsScreen(
                 Icon(
                     imageVector = Icons.Outlined.Refresh,
                     contentDescription = stringResource(R.string.refresh),
-                    modifier = Modifier.size(20.dp),
+                    modifier = Modifier.size(AppLayout.actionIconSize),
                 )
             }
         }
@@ -160,9 +160,9 @@ internal fun DiagnosticsScreen(
             Icon(
                 imageVector = Icons.Outlined.Delete,
                 contentDescription = null,
-                modifier = Modifier.size(18.dp),
+                modifier = Modifier.size(AppLayout.smallIconSize),
             )
-            Spacer(modifier = Modifier.width(8.dp))
+            Spacer(modifier = Modifier.width(AppLayout.itemGap))
             Text(stringResource(R.string.clear_logs))
         }
     }
@@ -258,10 +258,10 @@ private val CopyIcon: ImageVector by lazy {
     ImageVector
         .Builder(
             name = "Copy",
-            defaultWidth = 24.dp,
-            defaultHeight = 24.dp,
-            viewportWidth = 24f,
-            viewportHeight = 24f,
+            defaultWidth = AppLayout.iconSize,
+            defaultHeight = AppLayout.iconSize,
+            viewportWidth = AppLayout.ICON_VIEWPORT,
+            viewportHeight = AppLayout.ICON_VIEWPORT,
         ).addPath(
             pathData =
                 PathParser()

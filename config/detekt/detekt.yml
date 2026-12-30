@@ -32,13 +32,6 @@ exceptions:
       - 'Throwable'
 
 style:
-  MagicNumber:
-    excludes: []
-    ignorePropertyDeclaration: true
-    ignoreLocalVariableDeclaration: true
-    ignoreCompanionObjectPropertyDeclaration: true
-    ignoreAnnotation: true
-    ignoreEnums: true
   ReturnCount:
     max: 10
     excludeGuardClauses: true

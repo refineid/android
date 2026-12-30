@@ -2584,10 +2584,17 @@ internal class RappPhoneProxyDispatcher(
     ): RappCardAnswer {
         try {
             val rawSignature = result.signature.copyBytes()
-            val coordinateBytes = RappEcdsaWireSignature.coordinateBytes(result.signature.algorithm.keyProfile)
+            val curve = RappEcdsaWireSignature.curve(result.signature.algorithm.keyProfile)
             val wireSignature =
-                if (coordinateBytes != null) {
-                    RappEcdsaWireSignature.toRaw(rawSignature, coordinateBytes)
+                if (curve != null) {
+                    try {
+                        RappEcdsaWireSignature.toRaw(rawSignature, curve)
+                    } finally {
+                        rawSignature.fill(0)
+                    } ?: run {
+                        pin1Custody.invalidate(custody.lease)
+                        return RappCardAnswer.Ends(RappCardFailure.CARD_ERROR)
+                    }
                 } else {
                     rawSignature
                 }
@@ -2844,7 +2851,8 @@ internal class RappPhoneProxyDispatcher(
                 when (result) {
                     is QualifiedSignResult.Success -> {
                         return try {
-                            RappBatchSignatureRun.Step.Signed(wireSignature(result))
+                            wireSignature(result)?.let { RappBatchSignatureRun.Step.Signed(it) }
+                                ?: RappBatchSignatureRun.Step.Failed(RappCardFailure.CARD_ERROR)
                         } finally {
                             result.signature.close()
                         }
@@ -2970,11 +2978,15 @@ internal class RappPhoneProxyDispatcher(
     }
 
     /** The section 9.2 wire form of a qualified signature: raw `r || s` for ECDSA. */
-    private fun wireSignature(result: QualifiedSignResult.Success): ByteArray {
+    private fun wireSignature(result: QualifiedSignResult.Success): ByteArray? {
         val rawSig = result.signature.copyBytes()
-        val coordinateBytes = RappEcdsaWireSignature.coordinateBytes(result.signature.algorithm.keyProfile)
-        return if (coordinateBytes != null) {
-            RappEcdsaWireSignature.toRaw(rawSig, coordinateBytes)
+        val curve = RappEcdsaWireSignature.curve(result.signature.algorithm.keyProfile)
+        return if (curve != null) {
+            try {
+                RappEcdsaWireSignature.toRaw(rawSig, curve)
+            } finally {
+                rawSig.fill(0)
+            }
         } else {
             rawSig
         }

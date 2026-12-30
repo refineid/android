@@ -1,7 +1,7 @@
 // Copyright 2026 Petri Koistinen
 // SPDX-License-Identifier: Apache-2.0
 
-@file:Suppress("MagicNumber", "EmptyFunctionBlock", "MaxLineLength")
+@file:Suppress("EmptyFunctionBlock", "MaxLineLength")
 @file:OptIn(ExperimentalStdlibApi::class)
 
 package fi.refineid.android.rapp

@@ -27,6 +27,13 @@ class PushScopeTest(unittest.TestCase):
         self.assertTrue(py_scripts)
         self.assertTrue(shell)
 
+    def test_policy_changes_run_the_full_gate(self):
+        for path in ["config/detekt/numbers.yml", "config/detekt/detekt.yml",
+                     "tools/check-numbers.py", "tools/push-scope.py",
+                     "tools/verify-commit.sh", "tools/verify-push.sh"]:
+            with self.subTest(path=path):
+                self.assertEqual(MOD.classify([path])[0], "full")
+
     def test_dss_script_triggers_dss_gate(self):
         lane, crates, dss, py_scripts, shell = MOD.classify(["tools/dss-gate.sh"])
         self.assertEqual(lane, "meta")

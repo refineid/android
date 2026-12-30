@@ -67,7 +67,7 @@ const PKI_STATUS_GRANTED: u8 = 0;
 const OCSP_NONCE_OID: const_oid::ObjectIdentifier =
     const_oid::ObjectIdentifier::new_unwrap("1.3.6.1.5.5.7.48.1.2");
 const REQUEST_EXTENSIONS: u8 = 0xA2;
-const LONG_FORM: u8 = 0x80;
+const HTTP_NOT_FOUND: u16 = 404;
 
 const TEXT: &[u8] = b"terms agreed under the Android DSS gate";
 const LOCALE: &str = "en_US";
@@ -272,30 +272,16 @@ impl Pki {
 }
 
 fn content(der: &[u8]) -> Option<&[u8]> {
-    let (header, length) = header(der)?;
-    der.get(header..header.checked_add(length)?)
-}
-
-fn header(der: &[u8]) -> Option<(usize, usize)> {
-    let first = *der.get(1)?;
-    if first < LONG_FORM {
-        return Some((2, usize::from(first)));
-    }
-    let count = usize::from(first & !LONG_FORM);
-    let bytes = der.get(2..2_usize.checked_add(count)?)?;
-    let length = bytes.iter().try_fold(0_usize, |length, byte| {
-        length.checked_mul(256)?.checked_add(usize::from(*byte))
-    })?;
-    Some((2_usize.checked_add(count)?, length))
+    Some(refineid_ber::BerTlvAny::parse_exact(der).ok()?.value())
 }
 
 fn children(mut value: &[u8]) -> Option<Vec<&[u8]>> {
     let mut found = Vec::new();
     while !value.is_empty() {
-        let (header, length) = header(value)?;
-        let end = header.checked_add(length)?;
-        found.push(value.get(..end)?);
-        value = value.get(end..)?;
+        let child = refineid_ber::BerTlvAny::parse(value).ok()?;
+        let (encoded, rest) = value.split_at_checked(child.size())?;
+        found.push(encoded);
+        value = rest;
     }
     Some(found)
 }
@@ -333,7 +319,9 @@ impl HttpClient for SyntheticAndroidHttpClient {
         match url.as_str() {
             ISSUER_URL => Ok(self.0.issuing.clone()),
             ROOT_CRL_URL => Ok(self.0.root_crl()),
-            _ => Err(HttpFailure::Status { code: 404 }),
+            _ => Err(HttpFailure::Status {
+                code: HTTP_NOT_FOUND,
+            }),
         }
     }
 
@@ -347,7 +335,9 @@ impl HttpClient for SyntheticAndroidHttpClient {
     ) -> Result<Vec<u8>, HttpFailure> {
         match url.as_str() {
             OCSP_URL => self.0.ocsp(&body),
-            _ => Err(HttpFailure::Status { code: 404 }),
+            _ => Err(HttpFailure::Status {
+                code: HTTP_NOT_FOUND,
+            }),
         }
     }
 
@@ -361,7 +351,9 @@ impl HttpClient for SyntheticAndroidHttpClient {
     ) -> Result<Vec<u8>, HttpFailure> {
         match url.as_str() {
             TSA_URL => self.0.timestamp(&body),
-            _ => Err(HttpFailure::Status { code: 404 }),
+            _ => Err(HttpFailure::Status {
+                code: HTTP_NOT_FOUND,
+            }),
         }
     }
 }

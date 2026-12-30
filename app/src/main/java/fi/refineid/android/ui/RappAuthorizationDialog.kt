@@ -1,7 +1,7 @@
 // Copyright 2026 Petri Koistinen
 // SPDX-License-Identifier: Apache-2.0
 
-@file:Suppress("MagicNumber", "MaxLineLength")
+@file:Suppress("MaxLineLength")
 
 package fi.refineid.android.ui
 
@@ -86,12 +86,12 @@ internal fun RappAuthorizationDialog(request: RappAuthRequest) {
     ) {
         Card(
             modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(16.dp),
+            shape = RoundedCornerShape(AppLayout.cardRadius),
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
         ) {
             Column(
-                modifier = Modifier.padding(24.dp),
-                verticalArrangement = Arrangement.spacedBy(16.dp),
+                modifier = Modifier.padding(AppLayout.largePadding),
+                verticalArrangement = Arrangement.spacedBy(AppLayout.contentPadding),
             ) {
                 Text(
                     text = stringResource(text.title),
@@ -130,7 +130,7 @@ internal fun RappAuthorizationDialog(request: RappAuthRequest) {
                             pin.clearText()
                             request.onDenied()
                         },
-                        modifier = Modifier.padding(end = 8.dp),
+                        modifier = Modifier.padding(end = AppLayout.itemGap),
                     ) {
                         Text(stringResource(R.string.cancel))
                     }
@@ -229,9 +229,9 @@ private fun RappDocumentNames(names: List<String>) {
         modifier =
             Modifier
                 .fillMaxWidth()
-                .heightIn(max = 200.dp)
+                .heightIn(max = AppLayout.requestMaximumHeight)
                 .verticalScroll(rememberScrollState()),
-        verticalArrangement = Arrangement.spacedBy(4.dp),
+        verticalArrangement = Arrangement.spacedBy(AppLayout.compactGap),
     ) {
         names.forEach { name ->
             Text(
@@ -292,13 +292,13 @@ internal fun RappCardTapDialog(
     ) {
         Card(
             modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(16.dp),
+            shape = RoundedCornerShape(AppLayout.cardRadius),
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
         ) {
             Column(
-                modifier = Modifier.padding(24.dp),
+                modifier = Modifier.padding(AppLayout.largePadding),
                 horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(16.dp),
+                verticalArrangement = Arrangement.spacedBy(AppLayout.contentPadding),
             ) {
                 Text(
                     text = stringResource(message),
@@ -332,7 +332,7 @@ internal fun RappCardTapDialog(
 
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+                    horizontalArrangement = Arrangement.spacedBy(AppLayout.itemGap, Alignment.End),
                 ) {
                     OutlinedButton(
                         onClick = { prompt.onCancel() },

@@ -6,7 +6,6 @@
     "FunctionName",
     "LongMethod",
     "LongParameterList",
-    "MagicNumber",
     "MaxLineLength",
     "TooManyFunctions",
     "UnusedParameter",
@@ -531,7 +530,7 @@ internal fun CardManagementScreen(
             Modifier
                 .fillMaxWidth()
                 .imePadding(),
-        verticalArrangement = Arrangement.spacedBy(16.dp),
+        verticalArrangement = Arrangement.spacedBy(AppLayout.contentPadding),
     ) {
         // NFC Connection section if card is not ready
         if (!isCardReady && onConnectNfc != null) {
@@ -541,8 +540,8 @@ internal fun CardManagementScreen(
                         modifier =
                             Modifier
                                 .fillMaxWidth()
-                                .padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                                .padding(AppLayout.contentPadding),
+                        verticalArrangement = Arrangement.spacedBy(AppLayout.rowGap),
                     ) {
                         val accessNumberKnown =
                             nfcSnapshot?.isPrimed == true || fi.refineid.android.core.CanSessionStore.hasCan
@@ -862,12 +861,12 @@ private fun GuidanceBanner(
     Card(
         modifier = modifier.fillMaxWidth(),
         colors = CardDefaults.cardColors(containerColor = containerColor),
-        shape = RoundedCornerShape(10.dp),
+        shape = RoundedCornerShape(AppLayout.fieldRadius),
     ) {
         Row(
-            modifier = Modifier.padding(14.dp),
+            modifier = Modifier.padding(AppLayout.rowPadding),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            horizontalArrangement = Arrangement.spacedBy(AppLayout.fieldGap),
         ) {
             Icon(
                 imageVector = icon,
@@ -890,7 +889,7 @@ private fun TaskSelector(
 ) {
     Column(
         modifier = Modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(AppLayout.itemGap),
     ) {
         listOf(
             Triple(ManagementTask.CHANGE_PIN1, R.string.change_pin1, "managementTask.changePin1"),
@@ -920,7 +919,7 @@ private fun TaskButton(
             onClick = onClick,
             modifier = modifier,
             colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary),
-            shape = RoundedCornerShape(10.dp),
+            shape = RoundedCornerShape(AppLayout.fieldRadius),
         ) {
             Text(text = text, style = MaterialTheme.typography.labelLarge)
         }
@@ -928,7 +927,7 @@ private fun TaskButton(
         OutlinedButton(
             onClick = onClick,
             modifier = modifier,
-            shape = RoundedCornerShape(10.dp),
+            shape = RoundedCornerShape(AppLayout.fieldRadius),
         ) {
             Text(text = text, style = MaterialTheme.typography.labelLarge)
         }
@@ -947,12 +946,12 @@ private fun OutcomeBanner(
     Card(
         modifier = Modifier.fillMaxWidth(),
         colors = CardDefaults.cardColors(containerColor = containerColor),
-        shape = RoundedCornerShape(10.dp),
+        shape = RoundedCornerShape(AppLayout.fieldRadius),
     ) {
         Row(
-            modifier = Modifier.padding(14.dp),
+            modifier = Modifier.padding(AppLayout.rowPadding),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            horizontalArrangement = Arrangement.spacedBy(AppLayout.fieldGap),
         ) {
             Icon(
                 imageVector = if (isError) Icons.Outlined.Warning else Icons.Outlined.CheckCircle,
@@ -984,8 +983,8 @@ private fun ChangePinForm(
             modifier =
                 Modifier
                     .fillMaxWidth()
-                    .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+                    .padding(AppLayout.contentPadding),
+            verticalArrangement = Arrangement.spacedBy(AppLayout.rowGap),
         ) {
             val isPin2 = task == ManagementTask.CHANGE_PIN2
             val currentLabel =
@@ -1057,7 +1056,7 @@ private fun ChangePinForm(
                         .testTag("managementSubmit"),
             ) {
                 if (isOperating) {
-                    CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
+                    CircularProgressIndicator(modifier = Modifier.size(AppLayout.progressSize), strokeWidth = 2.dp)
                 } else {
                     Text(buttonLabel)
                 }
@@ -1085,8 +1084,8 @@ private fun ResetPinForm(
             modifier =
                 Modifier
                     .fillMaxWidth()
-                    .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+                    .padding(AppLayout.contentPadding),
+            verticalArrangement = Arrangement.spacedBy(AppLayout.rowGap),
         ) {
             val isPin2 = task == ManagementTask.RESET_PIN2
             val newLabel =
@@ -1152,7 +1151,7 @@ private fun ResetPinForm(
                         .testTag("managementSubmit"),
             ) {
                 if (isOperating) {
-                    CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
+                    CircularProgressIndicator(modifier = Modifier.size(AppLayout.progressSize), strokeWidth = 2.dp)
                 } else {
                     Text(buttonLabel)
                 }
@@ -1180,7 +1179,7 @@ private fun CardActivationForm(
 
     Column(
         modifier = Modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(16.dp),
+        verticalArrangement = Arrangement.spacedBy(AppLayout.contentPadding),
     ) {
         if (!needsPin1 && needsPin2) {
             Text(
@@ -1201,8 +1200,8 @@ private fun CardActivationForm(
                 modifier =
                     Modifier
                         .fillMaxWidth()
-                        .padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
+                        .padding(AppLayout.contentPadding),
+                verticalArrangement = Arrangement.spacedBy(AppLayout.rowGap),
             ) {
                 ManagedPasswordField(
                     state = activationCodeState,
@@ -1226,8 +1225,8 @@ private fun CardActivationForm(
                         modifier =
                             Modifier
                                 .fillMaxWidth()
-                                .padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                                .padding(AppLayout.contentPadding),
+                        verticalArrangement = Arrangement.spacedBy(AppLayout.rowGap),
                     ) {
                         ManagedPasswordField(
                             state = newPin1State,
@@ -1269,8 +1268,8 @@ private fun CardActivationForm(
                         modifier =
                             Modifier
                                 .fillMaxWidth()
-                                .padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                                .padding(AppLayout.contentPadding),
+                        verticalArrangement = Arrangement.spacedBy(AppLayout.rowGap),
                     ) {
                         ManagedPasswordField(
                             state = newPin2State,
@@ -1305,7 +1304,7 @@ private fun CardActivationForm(
                     .testTag(UiAutomationIds.ACTIVATION_SUBMIT_ACTION),
         ) {
             if (isOperating) {
-                CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
+                CircularProgressIndicator(modifier = Modifier.size(AppLayout.progressSize), strokeWidth = 2.dp)
             } else {
                 Text(stringResource(R.string.activate_card))
             }
@@ -1338,7 +1337,7 @@ private fun ManagedPasswordField(
     isError: Boolean = false,
     errorMessage: String? = null,
 ) {
-    Column(modifier = modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+    Column(modifier = modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(AppLayout.compactGap)) {
         SecretField(
             state = state,
             testTag = testTag,
@@ -1354,14 +1353,14 @@ private fun ManagedPasswordField(
                 text = errorMessage,
                 color = MaterialTheme.colorScheme.error,
                 style = MaterialTheme.typography.bodySmall,
-                modifier = Modifier.padding(start = 16.dp),
+                modifier = Modifier.padding(start = AppLayout.contentPadding),
             )
         } else if (supportingText != null) {
             Text(
                 text = supportingText,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 style = MaterialTheme.typography.bodySmall,
-                modifier = Modifier.padding(start = 16.dp),
+                modifier = Modifier.padding(start = AppLayout.contentPadding),
             )
         }
     }

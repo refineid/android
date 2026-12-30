@@ -9,11 +9,11 @@ import fi.refineid.android.diagnostics.AppTrace
 internal enum class NfcProfile(
     val wire: Int,
 ) {
-    UNKNOWN(0),
-    PASSPORT(1),
-    IDENTITY_CARD(2),
-    CITIZEN_CAN(3),
-    ORGANIZATION_PIN1(4),
+    UNKNOWN(ENTRY_MANUAL),
+    PASSPORT(ENTRY_PASSPORT_CAN),
+    IDENTITY_CARD(ENTRY_IDENTITY_CARD),
+    CITIZEN_CAN(ENTRY_CITIZEN_CAN),
+    ORGANIZATION_PIN1(ENTRY_ORGANIZATION_PIN1),
 }
 
 /** Typed outcome of one credential-free contactless EF.CardAccess probe. */
@@ -472,3 +472,10 @@ internal object NativeCardAccessReply {
     private const val MINIMUM_ENTRY_COUNT = 1
     private const val UNSIGNED_BYTE_MASK = 0xFF
 }
+
+// JNI wire discriminants match the native Android core, independent of enum order.
+private const val ENTRY_MANUAL: Int = 0
+private const val ENTRY_PASSPORT_CAN: Int = 1
+private const val ENTRY_IDENTITY_CARD: Int = 2
+private const val ENTRY_CITIZEN_CAN: Int = 3
+private const val ENTRY_ORGANIZATION_PIN1: Int = 4

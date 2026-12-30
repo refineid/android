@@ -10,18 +10,13 @@ class NativeCcidSessionTest {
     @Test
     fun decodesReadyReplyWithExchangeLevelMessageLengthAndFeatures() {
         val reply =
-            byteArrayOf(
-                TAG_READY,
-                EXCHANGE_LEVEL_SHORT_AND_EXTENDED_APDU,
-                0x00,
-                0x00,
-                0x01,
-                0x0F,
-                0x00,
-                0x04,
-                0x00,
-                0xBA.toByte(),
-            )
+            java.nio.ByteBuffer
+                .allocate(Byte.SIZE_BYTES + Byte.SIZE_BYTES + Int.SIZE_BYTES + Int.SIZE_BYTES)
+                .put(TAG_READY)
+                .put(EXCHANGE_LEVEL_SHORT_AND_EXTENDED_APDU)
+                .putInt(EXPECTED_MAX_MESSAGE_LENGTH)
+                .putInt(EXPECTED_FEATURES)
+                .array()
 
         assertEquals(
             NativeCcidConnectResult.Ready(

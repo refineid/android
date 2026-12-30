@@ -18,7 +18,7 @@ class CredentialHealthTraceTest {
         AppTrace.clearTraceLog()
         AppTrace.credentialHealth(
             CredentialHealth(
-                pin1State = NativePin1State.Remaining(attempts = 3),
+                pin1State = NativePin1State.Remaining(attempts = INITIAL_RETRIES),
                 pin2State = NativePin2State.Verified,
                 pukState = NativePin1State.NoInformation,
                 scheme = NativePinReferenceScheme.CITIZEN,
@@ -33,3 +33,5 @@ class CredentialHealthTraceTest {
         assertTrue(line.contains("activation-scheme=PRESET_PIN"))
     }
 }
+
+private const val INITIAL_RETRIES = 3

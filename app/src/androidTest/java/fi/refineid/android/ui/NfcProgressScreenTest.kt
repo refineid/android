@@ -66,7 +66,7 @@ internal class NfcProgressScreenTest {
         counter(0).assertIsDisplayed()
         composeRule.runOnIdle {
             checkNotNull(nfc.begin { true }).accept(1, 2)
-            checkNotNull(usb.begin { true }).accept(1, 4)
+            checkNotNull(usb.begin { true }).accept(1, TOTAL_READ_STEPS)
         }
         counter(HALF).assertIsDisplayed()
         counter(QUARTER).assertDoesNotExist()
@@ -104,7 +104,7 @@ internal class NfcProgressScreenTest {
                             NfcReaderSnapshot(
                                 status = status.value,
                                 cardKind = NfcCardKind.ORGANIZATION,
-                                pin1AttemptsLeft = 3,
+                                pin1AttemptsLeft = INITIAL_RETRIES,
                                 awaitingCard = status.value == NfcReaderStatus.WAITING_FOR_CARD && !cancelled.value,
                             ),
                         rappInbox = inbox,
@@ -384,3 +384,7 @@ internal class NfcProgressScreenTest {
         const val QUARTER = 25
     }
 }
+
+private const val TOTAL_READ_STEPS = 4
+
+private const val INITIAL_RETRIES = 3

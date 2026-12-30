@@ -60,7 +60,6 @@ import fi.refineid.android.rapp.RappDisplayText
 import fi.refineid.android.rapp.RappPairingCode
 import fi.refineid.android.rapp.RappPairingModel
 
-private val OFFERING_CODE_FONT_SIZE = 36.sp
 private val OFFERING_CODE_LETTER_SPACING = 2.sp
 
 @Suppress("FunctionName", "ktlint:standard:function-naming")
@@ -291,16 +290,16 @@ private fun OfferingPhaseView(code: String) {
             modifier =
                 Modifier
                     .fillMaxWidth()
-                    .padding(20.dp),
+                    .padding(AppLayout.sectionPadding),
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(14.dp),
+            verticalArrangement = Arrangement.spacedBy(AppLayout.rowPadding),
         ) {
             Text(
                 text = RappPairingCode.formatted(code),
                 style = MaterialTheme.typography.headlineLarge,
                 fontFamily = FontFamily.Monospace,
                 fontWeight = FontWeight.Bold,
-                fontSize = OFFERING_CODE_FONT_SIZE,
+                fontSize = AppLayout.offerCodeSize,
                 letterSpacing = OFFERING_CODE_LETTER_SPACING,
                 color = MaterialTheme.colorScheme.primary,
                 modifier = Modifier.testTag("offeringCodeText"),
@@ -322,9 +321,9 @@ private fun ConnectingPhaseView(message: String) {
             modifier =
                 Modifier
                     .fillMaxWidth()
-                    .padding(32.dp),
+                    .padding(AppLayout.offerPadding),
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(16.dp),
+            verticalArrangement = Arrangement.spacedBy(AppLayout.contentPadding),
         ) {
             CircularProgressIndicator()
             Text(
@@ -355,15 +354,15 @@ internal fun FailedPhaseView(
             modifier =
                 Modifier
                     .fillMaxWidth()
-                    .padding(24.dp),
+                    .padding(AppLayout.largePadding),
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(16.dp),
+            verticalArrangement = Arrangement.spacedBy(AppLayout.contentPadding),
         ) {
             Icon(
                 imageVector = Icons.Outlined.Clear,
                 contentDescription = "Failed",
                 tint = MaterialTheme.colorScheme.error,
-                modifier = Modifier.size(48.dp),
+                modifier = Modifier.size(AppLayout.largeIconSize),
             )
             Text(
                 text = stringResource(R.string.pairing_failed),

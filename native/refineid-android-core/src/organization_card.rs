@@ -819,12 +819,12 @@ mod tests {
     const SYNTHETIC_CERT_SERIAL: u8 = 1;
 
     /// `id-PACE-ECDH-GM-AES-CBC-CMAC-256` (BSI TR-03110-3 section A.1.1.1).
-    const ID_PACE_ECDH_GM_AES_CBC_CMAC_256: [u8; 10] =
-        [0x04, 0x00, 0x7F, 0x00, 0x07, 0x02, 0x02, 0x04, 0x02, 0x04];
+    const ID_PACE_ECDH_GM_AES_CBC_CMAC_256: &[u8] =
+        &[0x04, 0x00, 0x7F, 0x00, 0x07, 0x02, 0x02, 0x04, 0x02, 0x04];
     /// `id-PACE-ECDH-IM-AES-CBC-CMAC-256`, which the organization card also
     /// lists (BSI TR-03110-3 section A.1.1.1).
-    const ID_PACE_ECDH_IM_AES_CBC_CMAC_256: [u8; 10] =
-        [0x04, 0x00, 0x7F, 0x00, 0x07, 0x02, 0x02, 0x04, 0x04, 0x04];
+    const ID_PACE_ECDH_IM_AES_CBC_CMAC_256: &[u8] =
+        &[0x04, 0x00, 0x7F, 0x00, 0x07, 0x02, 0x02, 0x04, 0x04, 0x04];
     const ORG_PIN1_REF: u8 = PinReferenceScheme::Organizational.reference(PinSlot::Pin1);
     const ORG_PUK_REF: u8 = PinReferenceScheme::Organizational.puk_reference();
 
@@ -866,20 +866,20 @@ mod tests {
     const LE_MAX_READ: usize = 256;
     const DATA_INDEX: usize = 5;
     /// The MF's file identifier, `3F00` (ISO/IEC 7816-4 section 7.1.1).
-    const MF_IDENTIFIER: [u8; 2] = [0x3F, 0x00];
+    const MF_IDENTIFIER: [u8; size_of::<u16>()] = [0x3F, 0x00];
     const P1_SELECT_BY_NAME: u8 = 0x04;
     const SW_CONDITIONS_NOT_SATISFIED: StatusWord = StatusWord::Other(0x6985);
     const SW_DEACTIVATED: StatusWord = StatusWord::Other(0x6283);
     const SW_FILE_NOT_FOUND: StatusWord = StatusWord::FileNotFound;
     /// EF.4334 and EF.4336, the on-card root and issuing CA (FINEID S4-1 section 8.1.16).
-    const EF_ROOT_CA: [u8; 2] = [0x43, 0x34];
-    const EF_ISSUING_CA: [u8; 2] = [0x43, 0x36];
+    const EF_ROOT_CA: [u8; size_of::<u16>()] = [0x43, 0x34];
+    const EF_ISSUING_CA: [u8; size_of::<u16>()] = [0x43, 0x36];
     /// The CA reads' SELECTs that carry a file identifier, before the MF by name.
     const SELECTS_BY_IDENTIFIER: usize = 4;
     const SW_NOT_SATISFIED_NO_COUNT: StatusWord = StatusWord::Other(0x6300);
     const SW_REFERENCE_NOT_FOUND: StatusWord = StatusWord::ReferenceDataNotFound;
     /// Password-reference object of `MSE:Set AT`, tag and length.
-    const MSE_PASSWORD_HEADER: [u8; 2] = [0x83, 0x01];
+    const MSE_PASSWORD_HEADER: [u8; size_of::<u16>()] = [0x83, 0x01];
     /// More scripted successes than any one operation consumes.
     const ENOUGH_ANSWERS: usize = 8;
     /// An ordinary digest filler for the signature fixtures.
@@ -888,15 +888,21 @@ mod tests {
     const SHA256_DIGEST_LENGTH: usize = 32;
     const SHA384_DIGEST_LENGTH: usize = 48;
 
+    const PRISTINE: u8 = 5;
+    const AFTER_ONE: u8 = PRISTINE - 1;
+    const AFTER_TWO: u8 = AFTER_ONE - 1;
+    const AFTER_THREE: u8 = AFTER_TWO - 1;
+    const TOO_SHORT_PIN: &[u8] = b"12";
+
     fn retries(count: u8) -> StatusWord {
         StatusWord::PinIncorrect {
             retries: PinRetries::from_nibble(count).expect("counter value"),
         }
     }
 
-    fn pace_info(oid: [u8; 10], domain: PaceDomain) -> Vec<u8> {
+    fn pace_info(oid: &[u8], domain: PaceDomain) -> Vec<u8> {
         let mut fields = BerEncoder::default();
-        fields.push_tlv(TAG_OID, &oid).expect("the OID encodes");
+        fields.push_tlv(TAG_OID, oid).expect("the OID encodes");
         fields
             .push_tlv(TAG_INTEGER, &[PACE_VERSION])
             .expect("the version encodes");
@@ -998,8 +1004,8 @@ mod tests {
         }
 
         /// Mirrors real Idemia Cosmo X hardware, which answers `9000` to
-        /// `MSE:Set AT` for `0x02` (CAN) as well as organizational `0x03` and
-        /// `0x12`.
+        /// `MSE:Set AT` for CAN as well as organizational PIN and
+        /// PUK.
         fn cosmo_x(file: Vec<u8>, inner: C) -> Self {
             Self {
                 can_status: StatusWord::Success,
@@ -1251,7 +1257,7 @@ mod tests {
         assert_eq!(
             cosmo_x.classification_mse_refs,
             vec![ORG_PIN1_REF, ORG_PUK_REF],
-            "Cosmo X classifies as Organization without probing CAN (0x02)"
+            "Cosmo X classifies as Organization without probing CAN"
         );
         let mut citizen = PlainFront::new(citizen_file(), Script::default());
         assert_eq!(
@@ -1379,7 +1385,7 @@ mod tests {
             assert_eq!(card.sent(INS_GENERAL_AUTHENTICATE), 0);
         }
         // A non-6A88 PUK refusal (e.g. invalidated or deactivated) does not
-        // fall through to CAN even if the card answers 9000 to 0x02.
+        // fall through to CAN even if the card accepts the CAN reference.
         for puk_refusal in [StatusWord::ReferenceDataInvalidated, SW_DEACTIVATED] {
             let mut card = PlainFront {
                 file: organization_file(),
@@ -1554,11 +1560,11 @@ mod tests {
 
     #[test]
     fn a_counter_read_is_mse_alone_and_spends_nothing() {
-        let mut card = scripted(Script::mse(&[retries(3)]));
+        let mut card = scripted(Script::mse(&[retries(AFTER_TWO)]));
         assert_eq!(
             read_organization_counter(&mut card, OrganizationCredential::Pin1),
             Ok(PinStatus::Remaining(
-                PinRetries::from_nibble(3).expect("counter value")
+                PinRetries::from_nibble(AFTER_TWO).expect("counter value")
             ))
         );
         assert_eq!(card.sent(INS_MSE), 1);
@@ -1568,7 +1574,7 @@ mod tests {
 
     #[test]
     fn the_counter_reads_the_mse_answers() {
-        let five = PinRetries::from_nibble(5).expect("counter value");
+        let five = PinRetries::from_nibble(PRISTINE).expect("counter value");
         for (word, expected) in [
             (StatusWord::Success, PinStatus::Remaining(five)),
             (retries(0), PinStatus::Locked),
@@ -1585,12 +1591,16 @@ mod tests {
 
     #[test]
     fn health_reads_all_three_counters_with_no_secret() {
-        let mut card = scripted(Script::mse(&[StatusWord::Success, retries(0), retries(4)]));
+        let mut card = scripted(Script::mse(&[
+            StatusWord::Success,
+            retries(0),
+            retries(AFTER_ONE),
+        ]));
         let answer = organization_credential_health(&mut card).expect("the card answers");
         assert_eq!(answer.report.pin2_status, PinStatus::Locked);
         assert_eq!(
             answer.report.puk_status,
-            PinStatus::Remaining(PinRetries::from_nibble(4).expect("counter value"))
+            PinStatus::Remaining(PinRetries::from_nibble(AFTER_ONE).expect("counter value"))
         );
         assert!(answer.lengths.is_some());
         assert_eq!(card.sent(INS_GENERAL_AUTHENTICATE), 0);
@@ -1649,13 +1659,16 @@ mod tests {
 
     #[test]
     fn the_handshake_goes_out_at_five_four_and_three_tries_left() {
-        for word in [StatusWord::Success, retries(4), retries(3)] {
+        for word in [StatusWord::Success, retries(AFTER_ONE), retries(AFTER_TWO)] {
             let (outcome, card) = verify_with(
-                Script::mse(&[StatusWord::Success, word]).then_general_authenticate(&[retries(2)]),
+                Script::mse(&[StatusWord::Success, word])
+                    .then_general_authenticate(&[retries(AFTER_THREE)]),
             );
             assert_eq!(
                 outcome,
-                Err(AuthenticationSignFailure::WrongPin { retries_left: 2 })
+                Err(AuthenticationSignFailure::WrongPin {
+                    retries_left: AFTER_THREE
+                })
             );
             assert_eq!(card.sent(INS_GENERAL_AUTHENTICATE), 1);
         }
@@ -1671,21 +1684,27 @@ mod tests {
     #[test]
     fn a_refusal_without_a_count_reads_the_count_back() {
         let (outcome, card) = verify_with(
-            Script::mse(&[StatusWord::Success, StatusWord::Success, retries(4)])
+            Script::mse(&[StatusWord::Success, StatusWord::Success, retries(AFTER_ONE)])
                 .then_general_authenticate(&[SW_NOT_SATISFIED_NO_COUNT]),
         );
         assert_eq!(
             outcome,
-            Err(AuthenticationSignFailure::WrongPin { retries_left: 4 })
+            Err(AuthenticationSignFailure::WrongPin {
+                retries_left: AFTER_ONE
+            })
         );
-        assert_eq!(card.sent(INS_MSE), 3);
+        const EXPECTED_MSE_CALLS: usize = 3;
+        assert_eq!(card.sent(INS_MSE), EXPECTED_MSE_CALLS);
         assert_eq!(card.sent(INS_GENERAL_AUTHENTICATE), 1);
     }
 
     #[test]
     fn a_wrong_puk_reports_the_pucks_own_count() {
         let (outcome, _) = organization_reset_pin(
-            scripted(Script::mse(&[StatusWord::Success]).then_general_authenticate(&[retries(4)])),
+            scripted(
+                Script::mse(&[StatusWord::Success])
+                    .then_general_authenticate(&[retries(AFTER_ONE)]),
+            ),
             ManagedPin::Pin1,
             SYNTHETIC_PUK.to_vec(),
             SYNTHETIC_NEW_PIN1.to_vec(),
@@ -1693,7 +1712,7 @@ mod tests {
         assert_eq!(
             outcome,
             Ok(ManageOutcome::WrongCredential {
-                retries_left: PinRetries::from_nibble(4).expect("counter value")
+                retries_left: PinRetries::from_nibble(AFTER_ONE).expect("counter value")
             })
         );
     }
@@ -1712,7 +1731,8 @@ mod tests {
 
     #[test]
     fn a_malformed_entry_reaches_no_card() {
-        let (outcome, card) = organization_verify_pin1(scripted(Script::default()), b"12".to_vec());
+        let (outcome, card) =
+            organization_verify_pin1(scripted(Script::default()), TOO_SHORT_PIN.to_vec());
         assert_eq!(outcome, Err(AuthenticationSignFailure::InvalidPin));
         assert!(card.plain.is_empty());
     }
@@ -1735,7 +1755,7 @@ mod tests {
                 SYNTHETIC_PIN1,
                 Vec::new(),
             )
-            .answering_mse_with(retries(3)),
+            .answering_mse_with(retries(AFTER_TWO)),
         );
         let pin = Pin1::reconstruct(refineid_auth::UnvalidatedSecret::from_owned_bytes(
             SYNTHETIC_PIN1.to_vec(),
@@ -1746,7 +1766,7 @@ mod tests {
             .expect("the channel opens");
         assert_eq!(
             channel.pin1_counter(),
-            PinStatus::Remaining(PinRetries::from_nibble(3).expect("counter value"))
+            PinStatus::Remaining(PinRetries::from_nibble(AFTER_TWO).expect("counter value"))
         );
     }
 
@@ -1981,11 +2001,11 @@ mod tests {
 
     #[test]
     fn a_wrong_current_pin2_in_the_change_reports_the_count() {
-        let (outcome, _) = change_pin2_with(change_answered(retries(3)));
+        let (outcome, _) = change_pin2_with(change_answered(retries(AFTER_TWO)));
         assert_eq!(
             outcome,
             Ok(ManageOutcome::WrongCredential {
-                retries_left: PinRetries::from_nibble(3).expect("counter value")
+                retries_left: PinRetries::from_nibble(AFTER_TWO).expect("counter value")
             })
         );
     }
@@ -2001,7 +2021,7 @@ mod tests {
         let (outcome, card) = organization_change_pin2(
             scripted(
                 Script::mse(&[StatusWord::Success, StatusWord::Success])
-                    .then_general_authenticate(&[retries(4)]),
+                    .then_general_authenticate(&[retries(AFTER_ONE)]),
             ),
             SYNTHETIC_PIN2.to_vec(),
             SYNTHETIC_NEW_PIN2.to_vec(),
@@ -2009,7 +2029,7 @@ mod tests {
         assert_eq!(
             outcome,
             Ok(ManageOutcome::WrongCredential {
-                retries_left: PinRetries::from_nibble(4).expect("counter value")
+                retries_left: PinRetries::from_nibble(AFTER_ONE).expect("counter value")
             })
         );
         assert_eq!(card.sent(INS_GENERAL_AUTHENTICATE), 1);
@@ -2042,7 +2062,7 @@ mod tests {
         let (outcome, card) = organization_change_pin2(
             scripted(Script::default()),
             SYNTHETIC_PIN2.to_vec(),
-            b"12".to_vec(),
+            TOO_SHORT_PIN.to_vec(),
         );
         assert_eq!(outcome, Err(CardManagementFailure::InvalidCredential));
         assert!(card.plain.is_empty());

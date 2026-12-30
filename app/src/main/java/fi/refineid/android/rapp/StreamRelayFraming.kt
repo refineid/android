@@ -42,7 +42,7 @@ internal object StreamRelayFraming {
         if (lengthPrefix.size != LENGTH_PREFIX_BYTE_COUNT) return null
         val buffer = ByteBuffer.wrap(lengthPrefix)
         buffer.order(ByteOrder.BIG_ENDIAN)
-        val len = buffer.short.toInt() and 0xFFFF
+        val len = buffer.short.toUShort().toInt()
         return if (len >= 1) len else null
     }
 }

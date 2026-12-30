@@ -1,7 +1,7 @@
 // Copyright 2026 Petri Koistinen
 // SPDX-License-Identifier: Apache-2.0
 
-@file:Suppress("MagicNumber", "MaxLineLength")
+@file:Suppress("MaxLineLength")
 
 package fi.refineid.android.rapp
 
@@ -32,7 +32,7 @@ class StreamRelayListenerTimeoutTest {
         val connectedLatch1 = CountDownLatch(1)
         val connectedLatch2 = CountDownLatch(1)
 
-        val timeoutMs = 200L
+        val timeoutMs = PEER_TIMEOUT_MS
         val listener =
             StreamRelayListener(
                 context = DummyContext(),
@@ -57,12 +57,12 @@ class StreamRelayListenerTimeoutTest {
 
             // 1. Client connects but sends nothing (stalling unauthenticated peer)
             val socket1 = Socket(InetAddress.getLoopbackAddress(), port!!)
-            assertTrue("First peer connected", connectedLatch1.await(5, TimeUnit.SECONDS))
+            assertTrue("First peer connected", connectedLatch1.await(CONNECTION_WINDOW_SECONDS, TimeUnit.SECONDS))
 
             // 2. Wait for the handshake timeout to fire, close the socket, and report Disconnected
             assertTrue(
                 "Disconnected event must fire on handshake timeout",
-                disconnectedLatch.await(5, TimeUnit.SECONDS),
+                disconnectedLatch.await(CONNECTION_WINDOW_SECONDS, TimeUnit.SECONDS),
             )
 
             // Verify socket1 reached EOF after listener closed it
@@ -72,7 +72,10 @@ class StreamRelayListenerTimeoutTest {
 
             // 3. Verify listening is restored: a second peer connects to the SAME listener and is accepted
             val socket2 = Socket(InetAddress.getLoopbackAddress(), port)
-            assertTrue("Second peer connected and accepted", connectedLatch2.await(5, TimeUnit.SECONDS))
+            assertTrue(
+                "Second peer connected and accepted",
+                connectedLatch2.await(CONNECTION_WINDOW_SECONDS, TimeUnit.SECONDS),
+            )
             socket2.close()
         } finally {
             listener.close()
@@ -80,3 +83,7 @@ class StreamRelayListenerTimeoutTest {
         }
     }
 }
+
+private const val PEER_TIMEOUT_MS = 200L
+
+private const val CONNECTION_WINDOW_SECONDS = 5L

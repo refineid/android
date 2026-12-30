@@ -21,7 +21,7 @@ class NfcCardRecognitionTest {
                 observation = NfcObservation(IsoDepTechnology.A, NfcProfile.PASSPORT, paceEntries = 1),
                 cardKind = NfcCardKind.PERSONAL,
                 holderName = "private",
-                pin1AttemptsLeft = 3,
+                pin1AttemptsLeft = INITIAL_RETRIES,
             )
         assertEquals("REFINEID_NFC RECOGNIZED PERSONAL A PASSPORT 1", recognized.diagnosticLine())
         val refused = recognized.copy(status = NfcReaderStatus.WRONG_CAN)
@@ -132,3 +132,5 @@ class NfcCardRecognitionTest {
         const val SYNTHETIC_ENTRY_COUNT = 2
     }
 }
+
+private const val INITIAL_RETRIES = 3

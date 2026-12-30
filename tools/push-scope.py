@@ -98,6 +98,14 @@ def classify(paths: list[str] | None) -> tuple[str, list[str], bool, bool, bool]
             needs_shell = True
         if path.startswith(("Scripts/", "tools/", "git/hook/")):
             needs_py_scripts = True
+        if path.startswith("config/detekt/") or path in {
+            "tools/check-numbers.py", "tools/push-scope.py",
+            "tools/verify-commit.sh", "tools/verify-push.sh",
+        }:
+            needs_full = True
+            needs_py_scripts = True
+            continue
+
         if path == "core":
             crates.update(ALL_CRATES)
             needs_full = True
