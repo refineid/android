@@ -4,6 +4,7 @@
     <string name="section_document">Document</string>
     <string name="read_document">Read document</string>
     <string name="read_organisation_card">Read organisation card</string>
+    <string name="read_passport">Read passport</string>
     <string name="read_identity_card">Read identity card</string>
     <string name="no_card_in_reader">No card in reader</string>
     <string name="usb_reader">USB reader</string>

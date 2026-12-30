@@ -5,6 +5,15 @@ package fi.refineid.android.core
 
 import fi.refineid.android.diagnostics.AppTrace
 
+/** Public profile hint. Never selects a credential or authorizes an operation. */
+internal enum class NfcProfile(
+    val wire: Int,
+) {
+    UNKNOWN(0),
+    PASSPORT(1),
+    IDENTITY_CARD(2),
+}
+
 /** Typed outcome of one credential-free contactless EF.CardAccess probe. */
 internal data class NativeCardAccessSummary(
     /** What opens the card; null for a card that lists neither family's suites. */
@@ -32,6 +41,19 @@ internal sealed interface NativeCardAccessResult {
 
 /** Native boundary for credential-free contactless card recognition. */
 internal object NativeContactlessCore {
+    fun profile(history: ByteArray?): NfcProfile {
+        if (history == null || !NativeCore.isLoaded) return NfcProfile.UNKNOWN
+        return try {
+            val value = contactlessProfileNative(history)
+            NfcProfile.entries.firstOrNull { it.wire == value } ?: NfcProfile.UNKNOWN
+        } catch (_: LinkageError) {
+            NfcProfile.UNKNOWN
+        }
+    }
+
+    @JvmStatic
+    private external fun contactlessProfileNative(history: ByteArray): Int
+
     fun probeCardAccess(exchange: NativeBlockExchange?): NativeCardAccessResult {
         val startedAt = AppTrace.nativeCardAccessProbeStarted()
         val result =

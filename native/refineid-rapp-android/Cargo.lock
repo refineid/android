@@ -551,7 +551,7 @@ dependencies = [
 
 [[package]]
 name = "refineid-rapp-android"
-version = "26.12.29"
+version = "26.12.30"
 dependencies = [
  "refineid-rapp",
  "uniffi",

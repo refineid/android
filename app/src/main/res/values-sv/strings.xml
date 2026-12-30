@@ -3,6 +3,7 @@
     <string name="section_document">Dokument</string>
     <string name="read_document">Läs dokument</string>
     <string name="read_organisation_card">Läs organisationskort</string>
+    <string name="read_passport">Läs pass</string>
     <string name="read_identity_card">Läs identitetskort</string>
     <string name="no_card_in_reader">Inget kort i läsaren</string>
     <string name="usb_reader">USB-läsare</string>

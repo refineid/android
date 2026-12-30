@@ -3,6 +3,7 @@
     <string name="section_document">Dokument</string>
     <string name="read_document">Loe dokumenti</string>
     <string name="read_organisation_card">Loe organisatsioonikaarti</string>
+    <string name="read_passport">Loe passi</string>
     <string name="read_identity_card">Loe ID-kaarti</string>
     <string name="no_card_in_reader">Kaarti pole lugejas</string>
     <string name="usb_reader">USB-lugeja</string>

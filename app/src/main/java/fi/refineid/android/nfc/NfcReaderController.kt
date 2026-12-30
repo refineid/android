@@ -11,6 +11,8 @@ import android.content.IntentFilter
 import android.nfc.NfcAdapter
 import android.nfc.Tag
 import android.nfc.tech.IsoDep
+import android.nfc.tech.NfcA
+import android.nfc.tech.NfcB
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -34,6 +36,7 @@ import fi.refineid.android.core.NativePin1PreflightResult
 import fi.refineid.android.core.NativePinReferenceScheme
 import fi.refineid.android.core.NativeQualifiedCertificate
 import fi.refineid.android.core.NfcCardKind
+import fi.refineid.android.core.NfcProfile
 import fi.refineid.android.core.PersonCardDetails
 import fi.refineid.android.core.Pin1Submission
 import fi.refineid.android.core.Pin1Verification
@@ -631,6 +634,7 @@ internal class NfcReaderController(
     private fun organizationRecognized(
         isoDep: IsoDep,
         generation: Int,
+        observation: NfcObservation? = null,
     ) {
         if (generation != probeGeneration) return
         recognizedKind = NfcCardKind.ORGANIZATION
@@ -670,7 +674,7 @@ internal class NfcReaderController(
         val typed = typedOrganizationPin1.take()
         if (typed == null || pinCache.isRejected(typed)) {
             typed?.close()
-            publishAsync(generation, NfcReaderStatus.CARD_RECOGNIZED)
+            publishAsync(generation, NfcReaderStatus.CARD_RECOGNIZED, observation = observation, observedTag = isoDep)
             return
         }
         // The holder typed PIN 1 before this tap; it opens the card now.
@@ -1251,14 +1255,34 @@ internal class NfcReaderController(
                     exchange = NfcNativeBlockExchange(IsoDepCardChannel(isoDep)),
                 )
             }
+        if (generation != probeGeneration || latestIsoDep !== isoDep) {
+            dropConnection(isoDep)
+            return
+        }
         cardProblem = result.cardProblem()
         if (result is NativeCardAccessResult.Success) {
+            val technologies = isoDep.tag.techList
+            val technology =
+                when {
+                    NfcA::class.java.name in technologies -> IsoDepTechnology.A
+                    NfcB::class.java.name in technologies -> IsoDepTechnology.B
+                    else -> IsoDepTechnology.UNKNOWN
+                }
+            val profile =
+                if (technology == IsoDepTechnology.A && result.summary.cardKind == NfcCardKind.PERSONAL) {
+                    NativeContactlessCore.profile(isoDep.historicalBytes)
+                } else {
+                    NfcProfile.UNKNOWN
+                }
+            val observation = NfcObservation(technology, profile, result.summary.paceEntryCount)
             recognizedKind = result.summary.cardKind
             if (result.summary.cardKind == NfcCardKind.ORGANIZATION) {
-                organizationRecognized(isoDep, generation)
+                organizationRecognized(isoDep, generation, observation)
                 return
             }
             typedOrganizationPin1.drop()
+            publishAsync(generation, result.toReaderStatus(), observation = observation, observedTag = isoDep)
+            return
         } else {
             try {
                 isoDep.close()
@@ -1277,7 +1301,7 @@ internal class NfcReaderController(
                 signalLostCard()
             }
         }
-        if (result !is NativeCardAccessResult.Success) recognizedKind = null
+        recognizedKind = null
         publishAsync(generation, result.toReaderStatus())
     }
 
@@ -1945,15 +1969,18 @@ internal class NfcReaderController(
         cardDetails: PersonCardDetails? = null,
         awaitingCard: Boolean = false,
         pin2ChangeRequired: Boolean? = null,
+        observation: NfcObservation? = null,
+        observedTag: IsoDep? = null,
     ) {
         mainHandler.post {
-            if (generation == probeGeneration) {
+            if (generation == probeGeneration && (observedTag == null || latestIsoDep === observedTag)) {
                 if (pin2ChangeRequired != null) {
                     pin2RequiresChangeBeforeSigning = pin2ChangeRequired
                 }
                 publish(
                     NfcReaderSnapshot(
                         status = status,
+                        observation = observation,
                         isPrimed = primedCardStored,
                         isPrimedOpening = isPrimedOpening,
                         holderName = holderName ?: rememberedHolderName,

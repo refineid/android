@@ -8,10 +8,28 @@ import fi.refineid.android.core.NativeCardAccessResult
 import fi.refineid.android.core.NativeCardAccessSummary
 import fi.refineid.android.core.NativeCertificateReadFailure
 import fi.refineid.android.core.NfcCardKind
+import fi.refineid.android.core.NfcProfile
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
 class NfcCardRecognitionTest {
+    @Test
+    fun diagnosticsExposeOnlyCurrentPublicRecognition() {
+        val recognized =
+            NfcReaderSnapshot(
+                status = NfcReaderStatus.CARD_RECOGNIZED,
+                observation = NfcObservation(IsoDepTechnology.A, NfcProfile.PASSPORT, paceEntries = 1),
+                cardKind = NfcCardKind.PERSONAL,
+                holderName = "private",
+                pin1AttemptsLeft = 3,
+            )
+        assertEquals("REFINEID_NFC RECOGNIZED PERSONAL A PASSPORT 1", recognized.diagnosticLine())
+        val refused = recognized.copy(status = NfcReaderStatus.WRONG_CAN)
+        assertEquals("REFINEID_NFC UNAVAILABLE_FOR_USE", refused.diagnosticLine())
+        val removed = recognized.copy(status = NfcReaderStatus.WAITING_FOR_CARD)
+        assertEquals("REFINEID_NFC WAITING", removed.diagnosticLine())
+    }
+
     @Test
     fun bothKindsOfCardAreRecognized() {
         assertEquals(NfcReaderStatus.CARD_RECOGNIZED, summary(NfcCardKind.PERSONAL).toReaderStatus())

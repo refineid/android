@@ -20,6 +20,7 @@ import fi.refineid.android.diagnostics.BuildDiagnostics
 import fi.refineid.android.diagnostics.DevErrorOverlay
 import fi.refineid.android.nfc.NfcReaderController
 import fi.refineid.android.nfc.NfcReaderSnapshot
+import fi.refineid.android.nfc.diagnosticLine
 import fi.refineid.android.ui.MainScreen
 import fi.refineid.android.ui.NfcProgressHost
 import fi.refineid.android.ui.RefineIdTheme
@@ -37,6 +38,20 @@ import kotlinx.coroutines.cancel
 class MainActivity : ComponentActivity() {
     private val activityScope = CoroutineScope(Dispatchers.Main + SupervisorJob())
     private var readerSnapshot by mutableStateOf(UsbReaderSnapshot())
+
+    override fun dump(
+        prefix: String,
+        fd: java.io.FileDescriptor?,
+        writer: java.io.PrintWriter,
+        args: Array<out String>?,
+    ) {
+        if (args?.contains("refineid-nfc") == true) {
+            if (BuildConfig.DEBUG && hasWindowFocus()) writer.println(nfcSnapshot.diagnosticLine())
+            return
+        }
+        super.dump(prefix, fd, writer, args)
+    }
+
     private var nfcSnapshot by mutableStateOf(NfcReaderSnapshot())
     private lateinit var readerController: UsbReaderController
     private lateinit var nfcReaderController: NfcReaderController
