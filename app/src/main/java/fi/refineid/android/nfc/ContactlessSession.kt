@@ -29,6 +29,7 @@ import fi.refineid.android.core.NativeContactlessSession
 import fi.refineid.android.core.NativePin2PreflightFailure
 import fi.refineid.android.core.NativePin2PreflightResult
 import fi.refineid.android.core.NativeQualifiedCertificate
+import fi.refineid.android.core.Pin1Counter
 import fi.refineid.android.core.Pin1Submission
 import fi.refineid.android.core.Pin2Submission
 import fi.refineid.android.core.QualifiedSignFailure
@@ -36,6 +37,7 @@ import fi.refineid.android.core.QualifiedSignResult
 import fi.refineid.android.core.QualifiedSigningAlgorithm
 import fi.refineid.android.core.QualifiedSigningInputMode
 import fi.refineid.android.core.attemptsLeft
+import fi.refineid.android.core.counter
 import fi.refineid.android.core.verifiedAuthenticationResult
 import fi.refineid.android.core.verifiedQualifiedResult
 import fi.refineid.android.core.verifyPin1OnHeldChannel
@@ -101,7 +103,7 @@ internal class ContactlessSession(
      * the card did not say, when the session is closed, or when another PIN
      * command has left on this channel since, so the count is not known.
      */
-    override fun pin1AttemptsLeft(): Int? = pin1Preflight()?.state?.attemptsLeft()
+    override fun pin1Counter(): Pin1Counter? = pin1Preflight()?.counter()
 
     override fun pin1Preflight(): fi.refineid.android.core.NativePin1Preflight? {
         checkOwnerThread()

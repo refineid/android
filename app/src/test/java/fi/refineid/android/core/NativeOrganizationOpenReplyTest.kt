@@ -18,7 +18,7 @@ class NativeOrganizationOpenReplyTest {
             )
         assertEquals(
             NativeOrganizationOpenResult.Refused(
-                Pin1Verification(Pin1VerificationResult.WRONG_PIN, SYNTHETIC_RETRIES.toInt()),
+                Pin1Verification(Pin1VerificationResult.WRONG_PIN, PinRetries(SYNTHETIC_RETRIES.toInt())),
             ),
             result,
         )
@@ -82,11 +82,11 @@ class NativeOrganizationOpenReplyTest {
 
     @Test
     fun pin1IsNotOfferedAtTheLastTryOrBlocked() {
-        assertTrue(organizationPin1Refused(BLOCKED_TRIES))
-        assertTrue(organizationPin1Refused(LAST_TRY))
-        assertFalse(organizationPin1Refused(TWO_TRIES))
-        assertFalse(organizationPin1Refused(LOWEST_SERVED_TRIES))
-        assertFalse(organizationPin1Refused(FINEID_PIN_TRY_LIMIT))
+        assertTrue(organizationPin1Refused(PinRetries(BLOCKED_TRIES)))
+        assertTrue(organizationPin1Refused(PinRetries(LAST_TRY)))
+        assertFalse(organizationPin1Refused(PinRetries(TWO_TRIES)))
+        assertFalse(organizationPin1Refused(PinRetries(LOWEST_SERVED_TRIES)))
+        assertFalse(organizationPin1Refused(PinRetries(FINEID_PIN_TRY_LIMIT)))
         assertFalse(organizationPin1Refused(null))
     }
 

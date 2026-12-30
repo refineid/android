@@ -93,6 +93,7 @@
     <string name="proceed">Jätka</string>
     <string name="spent_attempts_notice" tools:ignore="PluralsCandidate">%1$s: jäänud %2$d/%3$d katset.</string>
     <string name="refuse_low_attempts_pin">RefineID ei kasuta koodi viimasel katsel. Uue koodi saab siin määrata PUK-koodiga.</string>
+    <string name="refuse_low_attempts_activation">RefineID ei kasuta viimast aktiveerimiskatset.</string>
     <string name="refuse_low_attempts_puk">RefineID ei kasuta viimast PUK-katset.</string>
     <string name="rapp_retry_floor">RefineID ei kasuta PIN-koodi viimasel katsel. PUK-koodiga saab määrata uue PIN-koodi.</string>
     <string name="pin2_change_required_before_signing">Muuda allkirja-PIN&#160;2, et saaksid dokumente allkirjastada.</string>

@@ -31,7 +31,7 @@ internal interface AuthenticationCardService {
     fun requestAuthenticationCertificate(onResult: (NativeAuthenticationCertificate?) -> Unit)
 
     /** PIN 1 attempts the card allows, read without a VERIFY; null when no card answers or it does not say. */
-    fun requestPin1AttemptsLeft(onResult: (Int?) -> Unit) = onResult(null)
+    fun requestPin1Counter(onResult: (Pin1Counter?) -> Unit) = onResult(null)
 
     /** Scheme and state of the same preflight, for scheme-specific retention. */
     fun requestPin1Preflight(onResult: (NativePin1Preflight?) -> Unit) = onResult(null)

@@ -12,9 +12,12 @@ import fi.refineid.android.core.FINEID_PIN_TRY_LIMIT
 import fi.refineid.android.core.NativeAuthenticationCertificate
 import fi.refineid.android.core.NativeAuthenticationSignature
 import fi.refineid.android.core.NativeCardKeyProfile
+import fi.refineid.android.core.NativePinReferenceScheme
+import fi.refineid.android.core.Pin1Counter
 import fi.refineid.android.core.Pin1Submission
 import fi.refineid.android.core.Pin1Verification
 import fi.refineid.android.core.Pin1VerificationResult
+import fi.refineid.android.core.PinRetries
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -209,6 +212,24 @@ class BrowserPinCoordinatorTest {
     }
 
     @Test
+    fun threeAttemptsPermitReuseOnlyOnAnEstonianCard() {
+        for (profile in NativePinReferenceScheme.entries) {
+            val cache = AuthenticationPinCache()
+            val card = ScriptedCardService(CERTIFICATE_A, ESTONIAN_TRIES, profile)
+            val entered = ArrayDeque(listOf(SYNTHETIC_PIN1, SYNTHETIC_PIN1))
+            val coordinator = scriptedCoordinator(card, cache, entered)
+            try {
+                coordinator.sign(AuthenticationSigningAlgorithm.RSA_PKCS1_SHA256, SYNTHETIC_MESSAGE.copyOf()).close()
+                assertEquals(profile == NativePinReferenceScheme.ESTONIAN, cache.hasPin)
+                coordinator.sign(AuthenticationSigningAlgorithm.RSA_PKCS1_SHA256, SYNTHETIC_MESSAGE.copyOf()).close()
+                assertEquals(profile == NativePinReferenceScheme.ESTONIAN, entered.isNotEmpty())
+            } finally {
+                coordinator.close()
+            }
+        }
+    }
+
+    @Test
     fun aPinAcceptedBelowAPristineCounterServesOnlyItsSignature() {
         val cache = AuthenticationPinCache()
         val card = ScriptedCardService(CERTIFICATE_A, ONE_ATTEMPT_SPENT)
@@ -240,6 +261,7 @@ class BrowserPinCoordinatorTest {
     private class ScriptedCardService(
         var certificate: String,
         private val attempts: Int,
+        private val scheme: NativePinReferenceScheme = NativePinReferenceScheme.CITIZEN,
     ) : AuthenticationCardService {
         override var hasLiveCard = true
         private val presented = mutableListOf<Pair<String, String>>()
@@ -263,7 +285,8 @@ class BrowserPinCoordinatorTest {
             onResult(NativeAuthenticationCertificate(NativeCardKeyProfile.RSA_2048, certificate.encodeToByteArray()))
         }
 
-        override fun requestPin1AttemptsLeft(onResult: (Int?) -> Unit) = onResult(attempts)
+        override fun requestPin1Counter(onResult: (Pin1Counter?) -> Unit) =
+            onResult(Pin1Counter(scheme, PinRetries(attempts)))
 
         override fun signAuthenticationMessage(
             algorithm: AuthenticationSigningAlgorithm,
@@ -337,6 +360,7 @@ class BrowserPinCoordinatorTest {
     }
 
     private companion object {
+        const val ESTONIAN_TRIES = 3
         const val SYNTHETIC_PIN1 = "1357"
         const val OTHER_SYNTHETIC_PIN1 = "2468"
         const val ONE_ATTEMPT_SPENT = FINEID_PIN_TRY_LIMIT - 1

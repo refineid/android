@@ -7,8 +7,8 @@ import fi.refineid.android.R
 import fi.refineid.android.core.CardManagementScheme
 import fi.refineid.android.core.CredentialHealth
 import fi.refineid.android.core.ManageOutcome
-import fi.refineid.android.core.NativePin1State
-import fi.refineid.android.core.NativePin2State
+import fi.refineid.android.core.attemptsLeft
+import fi.refineid.android.core.pukAttempts
 
 internal enum class ManagementTask {
     CHANGE_PIN1,
@@ -18,15 +18,28 @@ internal enum class ManagementTask {
     ACTIVATE_CARD,
 }
 
-/**
- * The activation scheme a card's answer permits executing, or `null` when the
- * card has not answered or its activation scheme is unknown.
+/** FINEID S4-1 sections 4.6.1 and 4.6.2. The activation code spends
+ * either a PUK attempt or one attempt on each PIN being changed.
+ * Core checks the live counters before presenting the activation code.
  */
-internal fun executableActivationScheme(health: CredentialHealth?): CardManagementScheme? =
-    when (val scheme = health?.activationScheme) {
-        CardManagementScheme.PUK, CardManagementScheme.PRESET_PIN -> scheme
-        CardManagementScheme.UNKNOWN, null -> null
+internal fun CredentialHealth.activationOnLastAttempt(): Boolean =
+    when (activationScheme) {
+        CardManagementScheme.PUK -> {
+            pukAttempts()?.lastAttempt == true
+        }
+
+        CardManagementScheme.PRESET_PIN -> {
+            (activationNeeds.pin1 && pin1State.attemptsLeft(scheme)?.lastAttempt == true) ||
+                (activationNeeds.pin2 && pin2State.attemptsLeft(scheme)?.lastAttempt == true)
+        }
+
+        CardManagementScheme.UNKNOWN -> {
+            false
+        }
     }
+
+internal fun executableActivationScheme(health: CredentialHealth?): CardManagementScheme? =
+    health?.activationScheme?.takeUnless { it == CardManagementScheme.UNKNOWN || health.activationOnLastAttempt() }
 
 /**
  * The notice a PIN change the card answered but did not take shows: a blocked
@@ -61,13 +74,11 @@ internal fun taskAfterAnswer(
             ManagementTask.ACTIVATE_CARD
         }
 
-        health.pin1State is NativePin1State.Locked ||
-            health.pin1State == NativePin1State.Remaining(0) -> {
+        health.pin1State.attemptsLeft(health.scheme)?.blocked == true -> {
             ManagementTask.RESET_PIN1
         }
 
-        health.pin2State is NativePin2State.Locked ||
-            health.pin2State == NativePin2State.Remaining(0) -> {
+        health.pin2State.attemptsLeft(health.scheme)?.blocked == true -> {
             ManagementTask.RESET_PIN2
         }
 

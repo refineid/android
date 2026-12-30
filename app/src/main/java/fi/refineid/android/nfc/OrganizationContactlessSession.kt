@@ -25,6 +25,7 @@ import fi.refineid.android.core.NativePin2PreflightResult
 import fi.refineid.android.core.NativePin2State
 import fi.refineid.android.core.NativeQualifiedCertificate
 import fi.refineid.android.core.NativeQualifiedSignResult
+import fi.refineid.android.core.Pin1Counter
 import fi.refineid.android.core.Pin1Submission
 import fi.refineid.android.core.Pin1Verification
 import fi.refineid.android.core.Pin1VerificationResult
@@ -34,6 +35,7 @@ import fi.refineid.android.core.QualifiedSignResult
 import fi.refineid.android.core.QualifiedSigningAlgorithm
 import fi.refineid.android.core.QualifiedSigningInputMode
 import fi.refineid.android.core.attemptsLeft
+import fi.refineid.android.core.counter
 import fi.refineid.android.core.organizationPin1Refused
 import fi.refineid.android.core.verifiedAuthenticationResult
 import fi.refineid.android.core.verifiedQualifiedResult
@@ -78,11 +80,11 @@ internal class OrganizationContactlessSession(
     }
 
     /** The counter `MSE:Set AT` reports now, read fresh on every call. */
-    override fun pin1AttemptsLeft(): Int? {
+    override fun pin1Counter(): Pin1Counter? {
         checkOwnerThread()
         if (isClosed || !reconnect()) return null
         val result = NativeOrganizationCard.probePin1(exchange())
-        return (result as? NativePin1PreflightResult.Success)?.preflight?.state?.attemptsLeft()
+        return (result as? NativePin1PreflightResult.Success)?.preflight?.counter()
     }
 
     override fun copyAuthenticationCertificate(): NativeAuthenticationCertificate {
@@ -227,7 +229,7 @@ internal class OrganizationContactlessSession(
         val result = NativeOrganizationCard.probeHealth(exchange())
         if (authenticationCertificate == null && result is CardManagementResult.Success) {
             val health = result.value
-            val pin1Offered = !organizationPin1Refused(health.pin1State.attemptsLeft())
+            val pin1Offered = !organizationPin1Refused(health.pin1State.attemptsLeft(health.scheme))
             if (pin1Offered && health.pin2State !is NativePin2State.Locked) onUnlocked()
         }
         return result

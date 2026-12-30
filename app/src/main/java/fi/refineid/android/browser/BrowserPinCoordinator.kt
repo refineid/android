@@ -11,6 +11,7 @@ import fi.refineid.android.core.AuthenticationSignFailure
 import fi.refineid.android.core.AuthenticationSignResult
 import fi.refineid.android.core.AuthenticationSigningAlgorithm
 import fi.refineid.android.core.NativeAuthenticationSignature
+import fi.refineid.android.core.Pin1Counter
 import fi.refineid.android.core.Pin1Retention
 import fi.refineid.android.core.Pin1Submission
 import fi.refineid.android.core.authenticationFailure
@@ -147,7 +148,7 @@ internal class BrowserPinCoordinator(
     /** The card serving a signature and the PIN 1 attempts it allowed before the PIN went to it. */
     private class CardState(
         val card: AuthenticationCardIdentity?,
-        val attemptsLeft: Int?,
+        val attemptsLeft: Pin1Counter?,
     ) {
         val retention: Pin1Retention? get() = Pin1Retention.of(card, attemptsLeft)
 
@@ -160,7 +161,7 @@ internal class BrowserPinCoordinator(
         runBlocking {
             CardState(
                 AuthenticationCardReads.identity(cardService),
-                AuthenticationCardReads.pin1AttemptsLeft(cardService),
+                AuthenticationCardReads.pin1Counter(cardService),
             )
         }
 

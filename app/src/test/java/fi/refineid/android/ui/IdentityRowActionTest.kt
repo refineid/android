@@ -6,6 +6,7 @@ package fi.refineid.android.ui
 import fi.refineid.android.core.FINEID_PIN_TRY_LIMIT
 import fi.refineid.android.core.NfcCardKind
 import fi.refineid.android.core.NfcProfile
+import fi.refineid.android.core.PinRetries
 import fi.refineid.android.nfc.IsoDepTechnology
 import fi.refineid.android.nfc.NfcObservation
 import fi.refineid.android.nfc.NfcReaderSnapshot
@@ -29,7 +30,11 @@ class IdentityRowActionTest {
         assertFalse(citizen.copy(awaitingCard = true).offersEntryOnTap())
         assertFalse(citizen.copy(status = NfcReaderStatus.ACTIVATION_REQUIRED).offersEntryOnTap())
         assertFalse(citizen.copy(cardKind = null).offersEntryOnTap())
-        val mismatch = citizen.copy(cardKind = NfcCardKind.ORGANIZATION, pin1AttemptsLeft = FINEID_PIN_TRY_LIMIT)
+        val mismatch =
+            citizen.copy(
+                cardKind = NfcCardKind.ORGANIZATION,
+                pin1AttemptsLeft = PinRetries(FINEID_PIN_TRY_LIMIT),
+            )
         assertFalse(mismatch.offersEntryOnTap())
         val org =
             citizen.copy(

@@ -63,6 +63,13 @@ internal data class CredentialHealth(
     val pin2ChangeKnown: Boolean = scheme != NativePinReferenceScheme.ESTONIAN || pin2RequiresChangeBeforeSigning,
 )
 
+/** A verified PUK without a counter gives no evidence of attempts remaining. */
+internal fun CredentialHealth.pukAttempts(): PinRetries? =
+    when (pukState) {
+        NativePin1State.Verified -> null
+        else -> pukState.attemptsLeft(scheme)
+    }
+
 /**
  * The digit counts the card accepts for PIN 1, PIN 2 and the PUK, as the
  * native core reads them where PINs are set: the card's EF.AOD, then the
@@ -95,7 +102,7 @@ internal sealed interface ManageOutcome {
     data object Succeeded : ManageOutcome
 
     data class WrongCredential(
-        val attemptsRemaining: Int,
+        val attemptsRemaining: PinRetries,
     ) : ManageOutcome
 
     data object Locked : ManageOutcome
@@ -219,9 +226,7 @@ internal object NativeCardManagementWire {
     const val HEALTH_REPLY_WITH_LENGTHS_LENGTH = 17
 
     const val OUTCOME_RETRIES_OFFSET = 1
-    const val OUTCOME_MIN_RETRIES_LENGTH = 2
     const val OUTCOME_SW1_OFFSET = 2
-    const val OUTCOME_MIN_SW1_LENGTH = 3
     const val OUTCOME_SW2_OFFSET = 3
     const val OUTCOME_REPLY_LENGTH = 4
 
@@ -609,20 +614,23 @@ internal object NativeCardManagement {
                             CardManagementResult.Failure(CardManagementFailure.BRIDGE_ERROR)
                         } else {
                             val p1State =
-                                parsePin1State(
-                                    reply[NativeCardManagementWire.HEALTH_PIN1_STATE_OFFSET].toInt(),
-                                    reply[NativeCardManagementWire.HEALTH_PIN1_RETRIES_OFFSET].toInt(),
-                                )
+                                PinReading
+                                    .health(
+                                        reply[NativeCardManagementWire.HEALTH_PIN1_STATE_OFFSET].toInt(),
+                                        reply[NativeCardManagementWire.HEALTH_PIN1_RETRIES_OFFSET].toUByte().toInt(),
+                                    )?.pin1() ?: return bridgeFailure()
                             val p2State =
-                                parsePin2State(
-                                    reply[NativeCardManagementWire.HEALTH_PIN2_STATE_OFFSET].toInt(),
-                                    reply[NativeCardManagementWire.HEALTH_PIN2_RETRIES_OFFSET].toInt(),
-                                )
+                                PinReading
+                                    .health(
+                                        reply[NativeCardManagementWire.HEALTH_PIN2_STATE_OFFSET].toInt(),
+                                        reply[NativeCardManagementWire.HEALTH_PIN2_RETRIES_OFFSET].toUByte().toInt(),
+                                    )?.pin2() ?: return bridgeFailure()
                             val pukState =
-                                parsePin1State(
-                                    reply[NativeCardManagementWire.HEALTH_PUK_STATE_OFFSET].toInt(),
-                                    reply[NativeCardManagementWire.HEALTH_PUK_RETRIES_OFFSET].toInt(),
-                                )
+                                PinReading
+                                    .health(
+                                        reply[NativeCardManagementWire.HEALTH_PUK_STATE_OFFSET].toInt(),
+                                        reply[NativeCardManagementWire.HEALTH_PUK_RETRIES_OFFSET].toUByte().toInt(),
+                                    )?.pin1() ?: return bridgeFailure()
                             val scheme =
                                 when (reply[NativeCardManagementWire.HEALTH_SCHEME_OFFSET].toInt()) {
                                     NativeCardManagementWire.SCHEME_CITIZEN -> {
@@ -717,114 +725,74 @@ internal object NativeCardManagement {
         )
     }
 
+    private fun bridgeFailure() = CardManagementResult.Failure(CardManagementFailure.BRIDGE_ERROR)
+
     internal fun decodeManageOutcome(reply: ByteArray): CardManagementResult<ManageOutcome> =
         try {
-            if (reply.isEmpty()) {
-                CardManagementResult.Failure(CardManagementFailure.BRIDGE_ERROR)
-            } else {
-                when (val tag = reply[NativeCardManagementWire.TAG_OFFSET].toInt()) {
-                    NativeCardManagementWire.MANAGEMENT_TAG_SUCCEEDED -> {
-                        CardManagementResult.Success(ManageOutcome.Succeeded)
-                    }
-
-                    NativeCardManagementWire.MANAGEMENT_TAG_WRONG_CREDENTIAL -> {
-                        val attempts =
-                            if (reply.size >= NativeCardManagementWire.OUTCOME_MIN_RETRIES_LENGTH) {
-                                reply[NativeCardManagementWire.OUTCOME_RETRIES_OFFSET].toInt() and
-                                    NativeCardManagementWire.OCTET_MASK
-                            } else {
-                                NativeCardManagementWire.ZERO_INT
-                            }
-                        CardManagementResult.Success(ManageOutcome.WrongCredential(attempts))
-                    }
-
-                    NativeCardManagementWire.MANAGEMENT_TAG_LOCKED -> {
-                        CardManagementResult.Success(ManageOutcome.Locked)
-                    }
-
-                    NativeCardManagementWire.MANAGEMENT_TAG_OTHER -> {
-                        val sw1 =
-                            if (reply.size >= NativeCardManagementWire.OUTCOME_MIN_SW1_LENGTH) {
-                                reply[NativeCardManagementWire.OUTCOME_SW1_OFFSET].toInt() and
-                                    NativeCardManagementWire.OCTET_MASK
-                            } else {
-                                NativeCardManagementWire.ZERO_INT
-                            }
-                        val sw2 =
-                            if (reply.size >= NativeCardManagementWire.OUTCOME_REPLY_LENGTH) {
-                                reply[NativeCardManagementWire.OUTCOME_SW2_OFFSET].toInt() and
-                                    NativeCardManagementWire.OCTET_MASK
-                            } else {
-                                NativeCardManagementWire.ZERO_INT
-                            }
-                        CardManagementResult.Success(ManageOutcome.Other(sw1, sw2))
-                    }
-
-                    else -> {
-                        CardManagementResult.Failure(mapFailureTag(tag))
-                    }
-                }
-            }
+            if (reply.size == 1) return CardManagementResult.Failure(mapFailureTag(reply.single().toInt()))
+            if (reply.size != NativeCardManagementWire.OUTCOME_REPLY_LENGTH) return bridgeFailure()
+            val tag = reply[NativeCardManagementWire.TAG_OFFSET].toInt()
+            val retries = reply[NativeCardManagementWire.OUTCOME_RETRIES_OFFSET].toInt()
+            val sw1 = reply[NativeCardManagementWire.OUTCOME_SW1_OFFSET].toUByte().toInt()
+            val sw2 = reply[NativeCardManagementWire.OUTCOME_SW2_OFFSET].toUByte().toInt()
+            val outcome = parseOutcomeTag(tag, retries, sw1, sw2) ?: return bridgeFailure()
+            CardManagementResult.Success(outcome)
         } finally {
-            reply.fill(NativeCardManagementWire.ZERO_BYTE)
+            reply.fill(0)
         }
 
     internal fun decodeActivationReport(reply: ByteArray): CardManagementResult<ActivationReport> =
         try {
-            if (reply.isEmpty()) {
-                CardManagementResult.Failure(CardManagementFailure.BRIDGE_ERROR)
-            } else {
-                when (val tag = reply[NativeCardManagementWire.TAG_OFFSET].toInt()) {
-                    NativeCardManagementWire.MANAGEMENT_TAG_SUCCEEDED -> {
-                        if (reply.size != NativeCardManagementWire.ACTIVATION_REPLY_LENGTH) {
-                            CardManagementResult.Failure(CardManagementFailure.BRIDGE_ERROR)
-                        } else {
-                            val scheme =
-                                decodeActivationScheme(
-                                    reply[NativeCardManagementWire.ACTIVATION_SCHEME_OFFSET].toInt(),
-                                )
-                            val p1Outcome =
-                                parseOutcomeTag(
-                                    reply[NativeCardManagementWire.ACTIVATION_PIN1_TAG_OFFSET].toInt(),
-                                    reply[NativeCardManagementWire.ACTIVATION_PIN1_RETRIES_OFFSET].toInt() and
-                                        NativeCardManagementWire.OCTET_MASK,
-                                )
-                            val p2Outcome =
-                                parseOutcomeTag(
-                                    reply[NativeCardManagementWire.ACTIVATION_PIN2_TAG_OFFSET].toInt(),
-                                    reply[NativeCardManagementWire.ACTIVATION_PIN2_RETRIES_OFFSET].toInt() and
-                                        NativeCardManagementWire.OCTET_MASK,
-                                )
-                            CardManagementResult.Success(
-                                ActivationReport(
-                                    scheme = scheme,
-                                    pin1Outcome = p1Outcome,
-                                    pin2Outcome = p2Outcome,
-                                ),
-                            )
-                        }
-                    }
-
-                    else -> {
-                        CardManagementResult.Failure(mapFailureTag(tag))
-                    }
-                }
+            if (reply.size == 1) return CardManagementResult.Failure(mapFailureTag(reply.single().toInt()))
+            if (reply.size != NativeCardManagementWire.ACTIVATION_REPLY_LENGTH ||
+                reply[NativeCardManagementWire.TAG_OFFSET].toInt() != NativeCardManagementWire.MANAGEMENT_TAG_SUCCEEDED
+            ) {
+                return bridgeFailure()
             }
+            val scheme = decodeActivationScheme(reply[NativeCardManagementWire.ACTIVATION_SCHEME_OFFSET].toInt())
+            if (scheme == CardManagementScheme.UNKNOWN) return bridgeFailure()
+
+            // Core's outcome_to_pair encodes an unrequested PIN as two zero bytes.
+            fun outcome(
+                tagOffset: Int,
+                retriesOffset: Int,
+            ): CardManagementResult<ManageOutcome?> {
+                val tag = reply[tagOffset].toInt()
+                val retries = reply[retriesOffset].toInt()
+                if (tag == 0 && retries == 0) return CardManagementResult.Success(null)
+                return CardManagementResult.Success(parseOutcomeTag(tag, retries) ?: return bridgeFailure())
+            }
+            val pin1 =
+                outcome(
+                    NativeCardManagementWire.ACTIVATION_PIN1_TAG_OFFSET,
+                    NativeCardManagementWire.ACTIVATION_PIN1_RETRIES_OFFSET,
+                )
+            val pin2 =
+                outcome(
+                    NativeCardManagementWire.ACTIVATION_PIN2_TAG_OFFSET,
+                    NativeCardManagementWire.ACTIVATION_PIN2_RETRIES_OFFSET,
+                )
+            if (pin1 !is CardManagementResult.Success || pin2 !is CardManagementResult.Success) return bridgeFailure()
+            CardManagementResult.Success(ActivationReport(scheme, pin1.value, pin2.value))
         } finally {
-            reply.fill(NativeCardManagementWire.ZERO_BYTE)
+            reply.fill(0)
         }
 
     private fun parseOutcomeTag(
         tag: Int,
         retries: Int,
-    ): ManageOutcome? =
-        when (tag) {
+        sw1: Int = 0,
+        sw2: Int = 0,
+    ): ManageOutcome? {
+        if (tag != NativeCardManagementWire.MANAGEMENT_TAG_WRONG_CREDENTIAL && retries != 0) return null
+        if (tag != NativeCardManagementWire.MANAGEMENT_TAG_OTHER && (sw1 != 0 || sw2 != 0)) return null
+        return when (tag) {
             NativeCardManagementWire.MANAGEMENT_TAG_SUCCEEDED -> {
                 ManageOutcome.Succeeded
             }
 
             NativeCardManagementWire.MANAGEMENT_TAG_WRONG_CREDENTIAL -> {
-                ManageOutcome.WrongCredential(retries)
+                PinRetries.fromCounter(retries)?.let { ManageOutcome.WrongCredential(it) }
             }
 
             NativeCardManagementWire.MANAGEMENT_TAG_LOCKED -> {
@@ -832,68 +800,14 @@ internal object NativeCardManagement {
             }
 
             NativeCardManagementWire.MANAGEMENT_TAG_OTHER -> {
-                ManageOutcome.Other(
-                    NativeCardManagementWire.ZERO_INT,
-                    NativeCardManagementWire.ZERO_INT,
-                )
+                ManageOutcome.Other(sw1, sw2)
             }
 
             else -> {
                 null
             }
         }
-
-    private fun parsePin1State(
-        stateByte: Int,
-        retryByte: Int,
-    ): NativePin1State =
-        when (stateByte) {
-            NativeCardManagementWire.PIN_STATE_VERIFIED -> {
-                NativePin1State.Verified
-            }
-
-            NativeCardManagementWire.PIN_STATE_REMAINING -> {
-                NativePin1State.Remaining(retryByte and NativeCardManagementWire.OCTET_MASK)
-            }
-
-            NativeCardManagementWire.PIN_STATE_LOCKED -> {
-                NativePin1State.Locked
-            }
-
-            NativeCardManagementWire.PIN_STATE_NO_INFO -> {
-                NativePin1State.NoInformation
-            }
-
-            else -> {
-                NativePin1State.Unrecognized
-            }
-        }
-
-    private fun parsePin2State(
-        stateByte: Int,
-        retryByte: Int,
-    ): NativePin2State =
-        when (stateByte) {
-            NativeCardManagementWire.PIN_STATE_VERIFIED -> {
-                NativePin2State.Verified
-            }
-
-            NativeCardManagementWire.PIN_STATE_REMAINING -> {
-                NativePin2State.Remaining(retryByte and NativeCardManagementWire.OCTET_MASK)
-            }
-
-            NativeCardManagementWire.PIN_STATE_LOCKED -> {
-                NativePin2State.Locked
-            }
-
-            NativeCardManagementWire.PIN_STATE_NO_INFO -> {
-                NativePin2State.NoInformation
-            }
-
-            else -> {
-                NativePin2State.Unrecognized
-            }
-        }
+    }
 
     private fun mapFailureTag(tag: Int): CardManagementFailure =
         when (tag) {

@@ -4,6 +4,7 @@
 package fi.refineid.android.rapp
 
 import fi.refineid.android.core.AuthenticationSignFailure
+import fi.refineid.android.core.PinRetries
 import fi.refineid.android.core.QualifiedSignFailure
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -16,13 +17,13 @@ import org.junit.Test
  */
 class RappCardAnswerTest {
     private companion object {
-        const val FLOOR = RappCardAnswer.MINIMUM_REMAINING_ATTEMPTS
+        val FLOOR = PinRetries(2)
 
         /** The last attempt the card allows, below the floor. */
-        const val LAST_ATTEMPT = 1
+        val LAST_ATTEMPT = PinRetries(1)
 
         /** A blocked PIN's count. */
-        const val BLOCKED = 0
+        val BLOCKED = PinRetries(0)
     }
 
     private fun ends(answer: RappCardAnswer): RappCardFailure = (answer as RappCardAnswer.Ends).failure

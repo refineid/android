@@ -19,6 +19,7 @@ import fi.refineid.android.core.CanSessionStore
 import fi.refineid.android.core.CanSubmission
 import fi.refineid.android.core.NfcCardKind
 import fi.refineid.android.core.PIN1_MINIMUM_LENGTH
+import fi.refineid.android.core.PinRetries
 import fi.refineid.android.core.TravelObserver
 import fi.refineid.android.nfc.NfcIdentityProgress
 import fi.refineid.android.nfc.NfcReaderSnapshot
@@ -104,7 +105,7 @@ internal class NfcProgressScreenTest {
                             NfcReaderSnapshot(
                                 status = status.value,
                                 cardKind = NfcCardKind.ORGANIZATION,
-                                pin1AttemptsLeft = INITIAL_RETRIES,
+                                pin1AttemptsLeft = PinRetries(INITIAL_RETRIES),
                                 awaitingCard = status.value == NfcReaderStatus.WAITING_FOR_CARD && !cancelled.value,
                             ),
                         rappInbox = inbox,

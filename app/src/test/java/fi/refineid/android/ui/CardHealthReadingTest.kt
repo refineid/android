@@ -15,6 +15,7 @@ import fi.refineid.android.core.ManageOutcome
 import fi.refineid.android.core.NativePin1State
 import fi.refineid.android.core.NativePin2State
 import fi.refineid.android.core.NativePinReferenceScheme
+import fi.refineid.android.core.PinRetries
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -100,9 +101,9 @@ class CardHealthReadingTest {
 
     private fun awaitingActivation(scheme: NativePinReferenceScheme) =
         CredentialHealth(
-            pin1State = NativePin1State.Remaining(FINEID_PIN_TRY_LIMIT),
-            pin2State = NativePin2State.Remaining(FINEID_PIN_TRY_LIMIT),
-            pukState = NativePin1State.Remaining(FINEID_PIN_TRY_LIMIT),
+            pin1State = NativePin1State.Remaining(PinRetries(FINEID_PIN_TRY_LIMIT)),
+            pin2State = NativePin2State.Remaining(PinRetries(FINEID_PIN_TRY_LIMIT)),
+            pukState = NativePin1State.Remaining(PinRetries(FINEID_PIN_TRY_LIMIT)),
             scheme = scheme,
             activationScheme = CardManagementScheme.PUK,
             activationNeeds = CardActivationNeeds(pin1 = true, pin2 = true),

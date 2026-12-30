@@ -31,6 +31,7 @@ import fi.refineid.android.core.NativePin1Preflight
 import fi.refineid.android.core.NativePin1PreflightResult
 import fi.refineid.android.core.NativePinReferenceScheme
 import fi.refineid.android.core.PersonCardDetails
+import fi.refineid.android.core.Pin1Counter
 import fi.refineid.android.core.Pin1Submission
 import fi.refineid.android.core.Pin1VerificationResult
 import fi.refineid.android.core.QualifiedCardService
@@ -793,11 +794,11 @@ internal class UsbReaderController(
         }
     }
 
-    override fun requestPin1AttemptsLeft(onResult: (Int?) -> Unit) {
+    override fun requestPin1Counter(onResult: (Pin1Counter?) -> Unit) {
         val generation = probeGeneration
         readOnOwnerThread(ioExecutor, mainHandler, {
             servesReads(generation)
-        }, { activeSession }, {}, onResult) { it?.pin1AttemptsLeft() }
+        }, { activeSession }, {}, onResult) { it?.pin1Counter() }
     }
 
     /** Whether the ready card session of [generation] is still the one being served. */

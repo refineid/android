@@ -687,6 +687,23 @@ abstract class GenerateBinding : Exec() {
     abstract val outputDirectory: DirectoryProperty
 }
 
+val generatePinRetryPolicy =
+    tasks.register<GenerateBinding>("generatePinRetryPolicy") {
+        group = "build"
+        description = "Derive retry limits from the same Core revision as the card reader."
+        workingDir(rustCrateDirectory)
+        inputs.file(rustCrateDirectory.file("Cargo.toml"))
+        inputs.file(rustCrateDirectory.file("Cargo.lock"))
+        inputs.file(rustCrateDirectory.file("examples/pin_retry_policy.rs"))
+        inputs.dir(coreSubmoduleCrates)
+        environment("CARGO_TARGET_DIR", cargoTargetDir.get())
+        val bindingDirectory = outputDirectory
+        commandLine("cargo", "run", "--locked", "--example", "pin_retry_policy", "--")
+        argumentProviders.add(
+            CommandLineArgumentProvider { listOf(bindingDirectory.get().asFile.absolutePath) },
+        )
+    }
+
 fun registerBindingGeneration(
     taskName: String,
     crateDirectory: Directory,
@@ -744,6 +761,10 @@ val generateDocSignBinding =
 
 androidComponents {
     onVariants { variant ->
+        variant.sources.kotlin?.addGeneratedSourceDirectory(
+            generatePinRetryPolicy,
+            GenerateBinding::outputDirectory,
+        )
         variant.sources.kotlin?.addGeneratedSourceDirectory(
             generateRappBinding,
             GenerateBinding::outputDirectory,

@@ -31,7 +31,7 @@ internal class PasskeyPinCustody(
         runBlocking {
             val generation = cache.generation
             val card = AuthenticationCardReads.identity(service) ?: return@runBlocking null
-            val attempts = AuthenticationCardReads.pin1AttemptsLeft(service)
+            val attempts = AuthenticationCardReads.pin1Counter(service)
             val retention = Pin1Retention.of(card, attempts) ?: return@runBlocking null
             if (generation == cache.generation) Approval(retention, generation) { service.hasLiveCard } else null
         }

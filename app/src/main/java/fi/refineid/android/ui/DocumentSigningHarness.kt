@@ -25,6 +25,7 @@ import fi.refineid.android.R
 import fi.refineid.android.core.CanSessionStore
 import fi.refineid.android.core.CanSubmission
 import fi.refineid.android.core.Pin2Submission
+import fi.refineid.android.core.PinRetries
 import fi.refineid.android.core.QualifiedCardService
 import fi.refineid.android.diagnostics.AppTrace
 import fi.refineid.android.docsign.CardDigestSigner
@@ -743,7 +744,7 @@ internal class DocumentSigningHarnessSession(
         var wrongPin = false
             private set
 
-        override fun pin2(attemptsLeft: Int?): Pin2Submission? {
+        override fun pin2(attemptsLeft: PinRetries?): Pin2Submission? {
             if (given) {
                 wrongPin = true
                 return null

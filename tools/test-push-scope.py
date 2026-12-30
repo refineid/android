@@ -86,6 +86,12 @@ class PushScopeTest(unittest.TestCase):
         self.assertEqual(lane, "full")
         self.assertTrue(dss)
 
+    def test_retry_policy_requires_kotlin_checks(self):
+        for file in ("examples/pin_retry_policy.rs", "src/pin_status.rs", "src/card_management.rs"):
+            with self.subTest(file=file):
+                lane, *_ = MOD.classify([f"native/refineid-android-core/{file}"])
+                self.assertEqual(lane, "full")
+
     def test_portrait_bridge_requires_host_jvm_checks(self):
         for file in ("portrait.rs", "travel.rs"):
             lane, *_ = MOD.classify([f"native/refineid-android-core/src/{file}"])

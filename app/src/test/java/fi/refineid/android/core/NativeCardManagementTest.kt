@@ -323,7 +323,7 @@ internal class NativeCardManagementTest {
         assertEquals(
             CardManagementResult.Success(
                 CredentialHealth(
-                    pin1State = NativePin1State.Remaining(SYNTHETIC_PIN1_RETRIES),
+                    pin1State = NativePin1State.Remaining(PinRetries(SYNTHETIC_PIN1_RETRIES)),
                     pin2State = NativePin2State.Locked,
                     pukState = NativePin1State.Verified,
                     scheme = NativePinReferenceScheme.ORGANIZATIONAL,
@@ -361,9 +361,9 @@ internal class NativeCardManagementTest {
         assertEquals(
             CardManagementResult.Success(
                 CredentialHealth(
-                    pin1State = NativePin1State.Remaining(ESTONIAN_PIN_TRY_LIMIT),
-                    pin2State = NativePin2State.Remaining(ESTONIAN_PIN_TRY_LIMIT),
-                    pukState = NativePin1State.Remaining(ESTONIAN_PIN_TRY_LIMIT),
+                    pin1State = NativePin1State.Remaining(PinRetries(ESTONIAN_PIN_TRY_LIMIT)),
+                    pin2State = NativePin2State.Remaining(PinRetries(ESTONIAN_PIN_TRY_LIMIT)),
+                    pukState = NativePin1State.Remaining(PinRetries(ESTONIAN_PIN_TRY_LIMIT)),
                     scheme = NativePinReferenceScheme.ESTONIAN,
                     activationScheme = CardManagementScheme.UNKNOWN,
                     activationNeeds = CardActivationNeeds(pin1 = false, pin2 = false),
@@ -404,7 +404,7 @@ internal class NativeCardManagementTest {
                 CredentialHealth(
                     pin1State = NativePin1State.NoInformation,
                     pin2State = NativePin2State.Unrecognized,
-                    pukState = NativePin1State.Remaining(SYNTHETIC_PUK_RETRIES),
+                    pukState = NativePin1State.Remaining(PinRetries(SYNTHETIC_PUK_RETRIES)),
                     scheme = NativePinReferenceScheme.CITIZEN,
                     activationScheme = CardManagementScheme.PRESET_PIN,
                     activationNeeds = CardActivationNeeds(pin1 = true, pin2 = true),
@@ -432,6 +432,15 @@ internal class NativeCardManagementTest {
                 ),
                 ByteArray(NativeCardManagementWire.HEALTH_REPLY_LENGTH + SINGLE_EXTRA_BYTE) {
                     NativeCardManagementWire.MANAGEMENT_TAG_SUCCEEDED.toByte()
+                },
+                invalidHealthReply().apply {
+                    this[NativeCardManagementWire.HEALTH_PIN1_RETRIES_OFFSET] = NO_RETRY_OCTET
+                },
+                invalidHealthReply().apply {
+                    this[NativeCardManagementWire.HEALTH_PIN2_RETRIES_OFFSET] = NO_RETRY_OCTET
+                },
+                invalidHealthReply().apply {
+                    this[NativeCardManagementWire.HEALTH_PUK_RETRIES_OFFSET] = NO_RETRY_OCTET
                 },
                 invalidHealthReply(scheme = INVALID_SCHEME_ZERO),
                 invalidHealthReply(scheme = INVALID_SCHEME_FOUR),
@@ -461,14 +470,53 @@ internal class NativeCardManagementTest {
     }
 
     @Test
+    fun onlyCounterOctetsReachManagementAndActivationReports() {
+        val wrong = NativeCardManagementWire.MANAGEMENT_TAG_WRONG_CREDENTIAL.toByte()
+        val failure = CardManagementResult.Failure(CardManagementFailure.BRIDGE_ERROR)
+        for (invalid in listOf(byteArrayOf(wrong), byteArrayOf(wrong, 1), byteArrayOf(wrong, 1, 0))) {
+            assertEquals(failure, NativeCardManagement.decodeManageOutcome(invalid))
+            assertZeroed(invalid)
+        }
+        // ISO 7816-4 section 5.1.3. Only the low nibble represents a counter.
+        for (counter in 0..UByte.MAX_VALUE.toInt()) {
+            val reply = byteArrayOf(wrong, counter.toByte(), 0, 0)
+            val activation =
+                byteArrayOf(
+                    NativeCardManagementWire.MANAGEMENT_TAG_SUCCEEDED.toByte(),
+                    NativeCardManagementWire.ACTIVATION_SCHEME_PUK.toByte(),
+                    wrong,
+                    counter.toByte(),
+                    0,
+                    0,
+                )
+            val managed = NativeCardManagement.decodeManageOutcome(reply)
+            val activated = NativeCardManagement.decodeActivationReport(activation)
+            if (counter <= COUNTER_NIBBLE) {
+                val expected = ManageOutcome.WrongCredential(PinRetries(counter))
+                assertEquals(CardManagementResult.Success(expected), managed)
+                assertEquals(
+                    CardManagementResult.Success(ActivationReport(CardManagementScheme.PUK, expected, null)),
+                    activated,
+                )
+            } else {
+                assertEquals(failure, managed)
+                assertEquals(failure, activated)
+            }
+            assertZeroed(reply, activation)
+        }
+    }
+
+    @Test
     fun decodesManageOutcomesActivationReportsAndClearsReplyBuffers() {
         val wrongPinReply =
             byteArrayOf(
                 NativeCardManagementWire.MANAGEMENT_TAG_WRONG_CREDENTIAL.toByte(),
                 SYNTHETIC_PIN1_RETRIES.toByte(),
+                0,
+                0,
             )
         assertEquals(
-            CardManagementResult.Success(ManageOutcome.WrongCredential(SYNTHETIC_PIN1_RETRIES)),
+            CardManagementResult.Success(ManageOutcome.WrongCredential(PinRetries(SYNTHETIC_PIN1_RETRIES))),
             NativeCardManagement.decodeManageOutcome(wrongPinReply),
         )
         assertZeroed(wrongPinReply)
@@ -601,6 +649,7 @@ internal class NativeCardManagementTest {
         const val SYNTHETIC_SW1 = 0x69
         const val SYNTHETIC_SW2 = 0x82
         const val NO_RETRY_OCTET: Byte = -1
+        const val COUNTER_NIBBLE = 0x0F
         const val SINGLE_EXTRA_BYTE = 1
         const val SINGLE_INVOCATION = 1
         const val BACKEND_FAILURE_REPLY_TAG: Byte = 6

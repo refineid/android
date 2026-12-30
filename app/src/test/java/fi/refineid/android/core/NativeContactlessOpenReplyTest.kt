@@ -18,7 +18,7 @@ class NativeContactlessOpenReplyTest {
         assertEquals(
             NativePin1Preflight(
                 referenceScheme = NativePinReferenceScheme.CITIZEN,
-                state = NativePin1State.Remaining(SYNTHETIC_RETRY_COUNT.toInt()),
+                state = NativePin1State.Remaining(PinRetries(SYNTHETIC_RETRY_COUNT.toInt())),
                 retryFloorPermits = true,
             ),
             result.preflight,
