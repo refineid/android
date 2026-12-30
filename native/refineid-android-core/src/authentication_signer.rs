@@ -15,7 +15,7 @@
 //! preflight resolves the numbering and finds a session already verified; the
 //! VERIFY then reads the counter once more and floors on that reading itself.
 
-use refineid_apdu::{CardTransport, StatusWord, TransportOutcome};
+use refineid_apdu::{CardTransport, PinRetries, StatusWord, TransportOutcome};
 use refineid_auth::{
     AuthError, HeldPin1Use, Pin1, PinOps, PinSlot, UnvalidatedSecret, VerifyOutcome,
     pin1_status_permits_reusable_cache,
@@ -120,7 +120,7 @@ pub(crate) enum AuthenticationSignFailure {
     /// The card rejected the submitted PIN1 without exhausting it.
     WrongPin {
         /// Attempts the card reports remaining, at least one.
-        retries_left: u8,
+        retries_left: PinRetries,
     },
     /// VERIFY returned a status outside the reviewed outcome vocabulary.
     VerificationRejected,
@@ -293,9 +293,7 @@ fn sign_checked<T: CardTransport>(
             return Err(AuthenticationSignFailure::PinLocked);
         }
         VerifyOutcome::WrongPin { retries_left } => {
-            return Err(AuthenticationSignFailure::WrongPin {
-                retries_left: retries_left.get(),
-            });
+            return Err(AuthenticationSignFailure::WrongPin { retries_left });
         }
         VerifyOutcome::Locked => return Err(AuthenticationSignFailure::PinLocked),
         VerifyOutcome::Other(_) => {
@@ -322,9 +320,9 @@ pub(crate) fn verify_authentication_pin<T: CardTransport>(
         VerifyOutcome::WrongPin { retries_left } if retries_left.is_exhausted() => {
             Err(AuthenticationSignFailure::PinLocked)
         }
-        VerifyOutcome::WrongPin { retries_left } => Err(AuthenticationSignFailure::WrongPin {
-            retries_left: retries_left.get(),
-        }),
+        VerifyOutcome::WrongPin { retries_left } => {
+            Err(AuthenticationSignFailure::WrongPin { retries_left })
+        }
         VerifyOutcome::Locked => Err(AuthenticationSignFailure::PinLocked),
         VerifyOutcome::Other(_) => Err(AuthenticationSignFailure::VerificationRejected),
     }
@@ -730,7 +728,7 @@ mod tests {
         assert_eq!(
             verify_authentication_pin(&mut transport, SYNTHETIC_PIN.to_vec()),
             Err(AuthenticationSignFailure::WrongPin {
-                retries_left: LOW_RETRIES
+                retries_left: retries(LOW_RETRIES)
             }),
         );
         assert_eq!(transport.credential_calls, 1);
@@ -896,9 +894,7 @@ mod tests {
 
         assert!(matches!(
             result,
-            Err(AuthenticationSignFailure::WrongPin {
-                retries_left: LOW_RETRIES
-            })
+            Err(AuthenticationSignFailure::WrongPin { retries_left }) if retries_left == retries(LOW_RETRIES)
         ));
         assert_eq!(transport.public_calls, PROBES_BEFORE_PIN);
         assert_eq!(transport.credential_calls, 1);

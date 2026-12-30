@@ -1476,10 +1476,11 @@ mod tests {
         transport.container_body = CHANGED_PIN_CONTAINER.to_vec();
         let probe = InitialProbe::read(&mut transport).expect("profile");
         let result = probe.confirm(&mut transport, Some(ActivationScheme::PresetActivationPin));
+        let served = PinRetries::from_nibble(SERVED_RETRIES).expect("counter value");
         assert!(
             matches!(result, Ok(RegistrationStatus::Confirmed(preflight))
             if preflight.scheme == PinReferenceScheme::Citizen &&
-                preflight.state == crate::pin_status::PinState::Remaining(SERVED_RETRIES))
+                preflight.state == crate::pin_status::PinState::Remaining(served))
         );
         assert!(transport.responses.is_empty());
         assert_eq!(transport.credential_calls, 0);

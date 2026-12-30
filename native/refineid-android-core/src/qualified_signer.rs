@@ -16,7 +16,7 @@
 //! preflight refuses before the certificate read; the unlock then reads the
 //! counter in the directory PIN2 lives in and floors on that reading itself.
 
-use refineid_apdu::{CardTransport, TransportOutcome};
+use refineid_apdu::{CardTransport, PinRetries, TransportOutcome};
 use refineid_auth::{
     AuthError, Pin2, PinReferenceScheme, PinSlot, UnvalidatedSecret, VerifyOutcome,
 };
@@ -102,7 +102,7 @@ pub(crate) enum QualifiedSignFailure {
     /// The card rejected the submitted PIN2 without exhausting it.
     WrongPin {
         /// Attempts the card reports remaining, at least one.
-        retries_left: u8,
+        retries_left: PinRetries,
     },
     /// VERIFY returned a status outside the reviewed outcome vocabulary.
     VerificationRejected,
@@ -279,9 +279,7 @@ fn map_unlock_error<E>(error: QualifiedUnlockError<E>) -> QualifiedSignFailure {
             QualifiedSignFailure::PinLocked
         }
         QualifiedUnlockError::PinRefused(VerifyOutcome::WrongPin { retries_left }) => {
-            QualifiedSignFailure::WrongPin {
-                retries_left: retries_left.get(),
-            }
+            QualifiedSignFailure::WrongPin { retries_left }
         }
         QualifiedUnlockError::PinRefused(VerifyOutcome::Locked) => QualifiedSignFailure::PinLocked,
         QualifiedUnlockError::PinRefused(VerifyOutcome::Other(_)) => {
@@ -894,9 +892,7 @@ mod tests {
 
         assert!(matches!(
             result,
-            Err(QualifiedSignFailure::WrongPin {
-                retries_left: LOW_RETRIES
-            })
+            Err(QualifiedSignFailure::WrongPin { retries_left }) if retries_left == retries(LOW_RETRIES)
         ));
         assert_eq!(transport.credential_calls, 1);
         assert_eq!(transport.public_calls, PUBLIC_CALLS_BEFORE_PIN2);

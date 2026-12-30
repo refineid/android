@@ -1925,7 +1925,7 @@ fn encode_pin_preflight_reply(result: Result<PinPreflight, PinPreflightFailure>)
         Ok(preflight) => {
             let (state, retries) = match preflight.state {
                 PinState::Verified => (PIN_STATE_VERIFIED, NO_RETRY_COUNT),
-                PinState::Remaining(retries) => (PIN_STATE_REMAINING, retries),
+                PinState::Remaining(retries) => (PIN_STATE_REMAINING, retries.get()),
                 PinState::Locked => (PIN_STATE_LOCKED, NO_RETRY_COUNT),
                 PinState::NoInformation => (PIN_STATE_NO_INFORMATION, NO_RETRY_COUNT),
                 PinState::Unrecognised => (PIN_STATE_UNRECOGNISED, NO_RETRY_COUNT),
@@ -1995,7 +1995,7 @@ fn encode_authentication_signature_reply(
             reply
         }
         Err(AuthenticationSignFailure::WrongPin { retries_left }) => {
-            vec![AUTHENTICATION_SIGNATURE_WRONG_PIN, retries_left]
+            vec![AUTHENTICATION_SIGNATURE_WRONG_PIN, retries_left.get()]
         }
         Err(failure) => vec![match failure {
             AuthenticationSignFailure::InvalidPin => AUTHENTICATION_SIGNATURE_INVALID_PIN,
@@ -2030,7 +2030,7 @@ fn encode_qualified_signature_reply(
             reply
         }
         Err(QualifiedSignFailure::WrongPin { retries_left }) => {
-            vec![QUALIFIED_SIGNATURE_WRONG_PIN, retries_left]
+            vec![QUALIFIED_SIGNATURE_WRONG_PIN, retries_left.get()]
         }
         Err(failure) => vec![match failure {
             QualifiedSignFailure::InvalidPin => QUALIFIED_SIGNATURE_INVALID_PIN,
@@ -2152,6 +2152,10 @@ mod tests {
     const QUALIFIED_REQUEST_ABOVE_RANGE: i32 = QUALIFIED_PREHASHED_ECDSA_P384_SHA384 as i32 + 1;
     const SYNTHETIC_REJECTED_STATUS_WORD: u16 = 0x6a82;
     const SYNTHETIC_CERT_SERIAL: u8 = 1;
+    fn synthetic_retries(count: u8) -> refineid_apdu::PinRetries {
+        refineid_apdu::PinRetries::from_nibble(count).expect("synthetic retry count")
+    }
+
     const SYNTHETIC_PIN_RETRY_COUNT: u8 = 3;
     const PIN_PREFLIGHT_RETRY_COUNT_OFFSET: usize = 3;
 
@@ -2464,7 +2468,7 @@ mod tests {
             cert,
             PinPreflight {
                 scheme: PinReferenceScheme::Citizen,
-                state: PinState::Remaining(SYNTHETIC_PIN_RETRY_COUNT),
+                state: PinState::Remaining(synthetic_retries(SYNTHETIC_PIN_RETRY_COUNT)),
                 retry_floor_permits: true,
             },
         ));
@@ -2520,7 +2524,7 @@ mod tests {
     fn encodes_pin_preflight_without_raw_card_values() {
         let success = encode_pin_preflight_reply(Ok(PinPreflight {
             scheme: PinReferenceScheme::Citizen,
-            state: PinState::Remaining(SYNTHETIC_PIN_RETRY_COUNT),
+            state: PinState::Remaining(synthetic_retries(SYNTHETIC_PIN_RETRY_COUNT)),
             retry_floor_permits: true,
         }));
         assert_eq!(
@@ -2537,7 +2541,7 @@ mod tests {
         assert_ne!(success[PIN_PREFLIGHT_RETRY_COUNT_OFFSET], NO_RETRY_COUNT);
         let organizational = encode_pin_preflight_reply(Ok(PinPreflight {
             scheme: PinReferenceScheme::Organizational,
-            state: PinState::Remaining(SYNTHETIC_PIN_RETRY_COUNT),
+            state: PinState::Remaining(synthetic_retries(SYNTHETIC_PIN_RETRY_COUNT)),
             retry_floor_permits: true,
         }));
         assert_eq!(
@@ -2552,7 +2556,7 @@ mod tests {
         );
         let estonian = encode_pin_preflight_reply(Ok(PinPreflight {
             scheme: PinReferenceScheme::Estonian,
-            state: PinState::Remaining(SYNTHETIC_PIN_RETRY_COUNT),
+            state: PinState::Remaining(synthetic_retries(SYNTHETIC_PIN_RETRY_COUNT)),
             retry_floor_permits: true,
         }));
         assert_eq!(
@@ -2646,13 +2650,13 @@ mod tests {
         const SYNTHETIC_RETRIES_LEFT: u8 = 2;
         assert_eq!(
             encode_authentication_signature_reply(Err(AuthenticationSignFailure::WrongPin {
-                retries_left: SYNTHETIC_RETRIES_LEFT,
+                retries_left: synthetic_retries(SYNTHETIC_RETRIES_LEFT),
             })),
             vec![AUTHENTICATION_SIGNATURE_WRONG_PIN, SYNTHETIC_RETRIES_LEFT]
         );
         assert_eq!(
             encode_qualified_signature_reply(Err(QualifiedSignFailure::WrongPin {
-                retries_left: SYNTHETIC_RETRIES_LEFT,
+                retries_left: synthetic_retries(SYNTHETIC_RETRIES_LEFT),
             })),
             vec![QUALIFIED_SIGNATURE_WRONG_PIN, SYNTHETIC_RETRIES_LEFT]
         );
