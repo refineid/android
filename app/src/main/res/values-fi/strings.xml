@@ -137,7 +137,7 @@ Myöntäjältä saatua koodia voi silti yrittää: kortti päättää eikä kulu
     <string name="card_reading_hold_still">Luetaan korttia. Pidä kortti paikallaan.</string>
     <string name="card_contact_lost">Yhteys korttiin katkesi. Pidä kortti taas puhelinta vasten.</string>
     <string name="card_found_enter_can" tools:ignore="Typos">Kortti löytyi. Syötä sen CAN.</string>
-    <string name="organization_card_found_enter_pin1">Organisaatiokortti löytyi. Syötä perustunnusluku&#160;1.</string>
+    <string name="read">Lue</string>
     <string name="wrong_pin1">Väärä perustunnusluku&#160;1</string>
     <string name="card_problem_no_known_kind">Korttia ei tueta: se ei ole henkilökortti eikä organisaatiokortti.</string>
     <string name="card_problem_access_file_refused">Korttia ei tueta: se ei sallinut pääsytiedostonsa lukemista.</string>

@@ -59,6 +59,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -66,6 +67,8 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -95,6 +98,7 @@ import fi.refineid.android.core.QualifiedCardService
 import fi.refineid.android.diagnostics.AppTrace
 import fi.refineid.android.diagnostics.BuildDiagnostics
 import fi.refineid.android.diagnostics.DiagnosticsCollector
+import fi.refineid.android.nfc.NfcObservation
 import fi.refineid.android.nfc.NfcReaderSnapshot
 import fi.refineid.android.nfc.NfcReaderStatus
 import fi.refineid.android.nfc.SignTapFailure
@@ -147,6 +151,7 @@ internal fun MainScreen(
     nfcSnapshot: NfcReaderSnapshot = NfcReaderSnapshot(),
     onOpenNfcSettings: () -> Unit = {},
     onNfcConnect: (CanSubmission?, Pin1Submission?) -> Unit = { _, _ -> },
+    onObservedOrganization: (NfcObservation, Pin1Submission) -> Unit = { _, pin -> pin.close() },
     onForgetPrimedCard: () -> Unit = {},
     onDismissNfcActivation: (NfcReaderSnapshot) -> Unit = {},
     onCancelAwaitingCard: () -> Unit = {},
@@ -523,8 +528,68 @@ internal fun MainScreen(
             { action, cancelled -> preparation.start(AuthenticationPurpose.SIGN_IN, cancelled, action) }
         }
 
+    val passportReady = travel?.hasNfcPassport == true
+    val servesRemoteAccess =
+        rappRole == RappDeviceRole.CUSTODIAN &&
+            (usbCardReady || (!preferUsb && (nfcSnapshot.isPrimed || passportReady)))
+    val openRemoteAccess = {
+        destination = MainDestination.PAIRING
+        readyRemoteAccess(RemoteAccessAction.OPEN_PAGE) {}
+    }
+    // Consume this presentation once, including when another workflow owns the screen.
+    val idleHome =
+        wantedDestination == MainDestination.HOME && !browserOpen && !hidePassive && !showingPassport &&
+            rappInbox?.currentRequest == null && rappInbox?.currentNotice == null && rappInbox?.travel == null &&
+            effectiveHolderName == null && cardItems.isEmpty() && hasNfc
+    val observation = nfcSnapshot.observation
+    val eligible = idleHome && nfcSnapshot.offersEntryOnTap() && !CanSessionStore.hasCan
+    var offer by remember(observation) { mutableStateOf(eligible) }
+    val openingObserved = observation != null && nfcSnapshot.status == NfcReaderStatus.CONNECTING
+    if (!eligible && !openingObserved && offer) SideEffect { offer = false }
+
     when (wantedDestination) {
         MainDestination.HOME -> {
+            // An explicit read may start with the reader empty. Adopt its first
+            // presentation only, retaining the CAN field while recognition runs.
+            var beforeTap by remember { mutableStateOf(false) }
+            var manual by remember(observation) { mutableStateOf(beforeTap) }
+            if (observation != null && beforeTap) SideEffect { beforeTap = false }
+            if (preferUsb && manual) {
+                SideEffect {
+                    manual = false
+                    beforeTap = false
+                }
+            }
+            val readCard: (CanSubmission) -> Unit = { can ->
+                if (preferUsb) {
+                    can.close()
+                } else if (travel != null) {
+                    travel.readIdentity(can, usb = false, observation = observation)
+                } else {
+                    onNfcConnect(can, null)
+                }
+            }
+            val showManual = manual && !preferUsb && !openingObserved
+            if (showManual || (offer && eligible)) {
+                key(if (manual) null else observation) {
+                    ReadCardNfcDialog(
+                        snapshot = nfcSnapshot,
+                        onDismiss = {
+                            beforeTap = false
+                            manual = false
+                            offer = false
+                        },
+                        onConnect = readCard,
+                        onOpenOrganization = { pin ->
+                            if (observation != null) {
+                                onObservedOrganization(observation, pin)
+                            } else {
+                                onNfcConnect(null, pin)
+                            }
+                        },
+                    )
+                }
+            }
             HomeScreen(
                 signingAvailable = signingAvailable && !signingBlockedByInitialPin2,
                 signingBlockedByInitialPin2 = signingBlockedByInitialPin2,
@@ -533,9 +598,7 @@ internal fun MainScreen(
                 browserAvailable = browserAvailable,
                 holderName = effectiveHolderName,
                 hasNfc = hasNfc,
-                servesRemoteAccess =
-                    rappRole == RappDeviceRole.CUSTODIAN &&
-                        (usbCardReady || (!preferUsb && nfcSnapshot.isPrimed)),
+                servesRemoteAccess = servesRemoteAccess,
                 preferUsb = preferUsb,
                 isActivationRequired = isActivationRequired,
                 cards = cardItems,
@@ -550,25 +613,21 @@ internal fun MainScreen(
                 pinCache = pinCache,
                 nfcStatus = browserNfcStatus,
                 nfcSnapshot = nfcSnapshot,
-                onNfcConnect = onNfcConnect,
-                // A present wired card reads over its open session; the
-                // contactless path primes NFC for the next tap otherwise.
-                onReadCard = { can ->
-                    if (travel != null) {
-                        travel.readIdentity(can, snapshot.cardPresence == CardPresence.PRESENT)
-                    } else if (snapshot.cardPresence == CardPresence.PRESENT) {
-                        onReaderConnect(can)
+                onShowNfcRead = {
+                    travel?.clearPassport()
+                    val currentCan = CanSessionStore.copySubmission()
+                    if (currentCan != null && nfcSnapshot.cardKind != NfcCardKind.ORGANIZATION) {
+                        readCard(currentCan)
                     } else {
-                        onNfcConnect(can, null)
+                        currentCan?.close()
+                        beforeTap = observation == null
+                        manual = true
                     }
                 },
                 timestampAuthorityRepository = timestampAuthorityRepository,
                 onOpenVerify = { verifyPicker.launch(arrayOf("*/*")) },
                 onOpenSign = { destination = MainDestination.SIGN },
-                onOpenRemoteAccess = {
-                    destination = MainDestination.PAIRING
-                    readyRemoteAccess(RemoteAccessAction.OPEN_PAGE) {}
-                },
+                onOpenRemoteAccess = openRemoteAccess,
                 showsRequesterPairingRow = rappRole == RappDeviceRole.REQUESTER,
                 requesterRemoteUseOn =
                     remoteCardModel?.remoteUseEnabled?.collectAsState()?.value ?: false,
@@ -868,8 +927,7 @@ private fun HomeScreen(
     pinCache: AuthenticationPinCache?,
     nfcStatus: NfcReaderStatus?,
     nfcSnapshot: NfcReaderSnapshot,
-    onNfcConnect: (CanSubmission?, Pin1Submission?) -> Unit,
-    onReadCard: (CanSubmission) -> Unit,
+    onShowNfcRead: () -> Unit,
     timestampAuthorityRepository: TimestampAuthorityRepository?,
     onOpenVerify: () -> Unit,
     onOpenSign: () -> Unit,
@@ -1037,9 +1095,8 @@ private fun HomeScreen(
                 preferUsb = preferUsb,
                 isActivationRequired = isActivationRequired,
                 onForget = onForgetIdentity,
-                onReadCard = onReadCard,
+                onShowNfcRead = onShowNfcRead,
                 nfcSnapshot = nfcSnapshot,
-                onOpenOrganization = { pin1 -> onNfcConnect(null, pin1) },
                 onOpenActivation = onOpenCardManagement,
                 pinCache = pinCache,
                 cards = cards,
@@ -1101,9 +1158,8 @@ private fun IdentitySection(
     preferUsb: Boolean,
     isActivationRequired: Boolean = false,
     onForget: (() -> Unit)?,
-    onReadCard: (CanSubmission) -> Unit,
+    onShowNfcRead: () -> Unit,
     nfcSnapshot: NfcReaderSnapshot,
-    onOpenOrganization: (Pin1Submission) -> Unit,
     onOpenActivation: () -> Unit = {},
     pinCache: AuthenticationPinCache? = null,
     cards: List<CardIdentityItem> = emptyList(),
@@ -1111,7 +1167,6 @@ private fun IdentitySection(
     travel: TravelController? = null,
     onRequestUsbCan: (() -> Unit)? = null,
 ) {
-    var showsNfcReadDialog by remember { mutableStateOf(false) }
     val rowAction =
         identityRowAction(
             hasHolder = holderName != null,
@@ -1141,7 +1196,7 @@ private fun IdentitySection(
                     pinCache = null,
                     onForget = document::forgetDocument,
                     onOpenActivation = {},
-                    onShowNfcRead = {},
+                    onShowNfcRead = onShowNfcRead,
                     onRequestUsbCan = null,
                 )
             } else if (cards.size > 1) {
@@ -1177,16 +1232,7 @@ private fun IdentitySection(
                     pinCache = pinCache,
                     onForget = onForget,
                     onOpenActivation = onOpenActivation,
-                    onShowNfcRead = {
-                        travel?.clearPassport()
-                        val currentCan = CanSessionStore.copySubmission()
-                        if (currentCan != null && nfcSnapshot.cardKind != NfcCardKind.ORGANIZATION) {
-                            onReadCard(currentCan)
-                        } else {
-                            currentCan?.close()
-                            showsNfcReadDialog = true
-                        }
-                    },
+                    onShowNfcRead = onShowNfcRead,
                     onRequestUsbCan = onRequestUsbCan,
                 )
             }
@@ -1195,16 +1241,6 @@ private fun IdentitySection(
 
     if (travel?.passportFailed == true) {
         Text(stringResource(R.string.card_read_failed), color = MaterialTheme.colorScheme.error)
-    }
-    if (showsNfcReadDialog) {
-        ReadCardNfcDialog(
-            snapshot = nfcSnapshot,
-            onDismiss = { showsNfcReadDialog = false },
-            onConnect = { can ->
-                onReadCard(can)
-            },
-            onOpenOrganization = onOpenOrganization,
-        )
     }
 }
 
@@ -1319,6 +1355,7 @@ private fun ReadCardNfcDialog(
     onOpenOrganization: (Pin1Submission) -> Unit,
 ) {
     val canState = remember { TextFieldState() }
+    DisposableEffect(canState) { onDispose { canState.clearText() } }
     val canReady = canEntryReady(canState.text)
     val cardKind = snapshot.cardKind
     val organization = cardKind == NfcCardKind.ORGANIZATION
@@ -1372,10 +1409,12 @@ private fun ReadCardNfcDialog(
                 when (cardKind) {
                     null, NfcCardKind.PERSONAL -> {
                         NfcCardProblemText(snapshot)
+                        val focus = remember { FocusRequester() }
+                        LaunchedEffect(focus) { focus.requestFocus() }
                         CanField(
                             state = canState,
                             testTag = UiAutomationIds.NFC_CAN_FIELD,
-                            modifier = Modifier.fillMaxWidth(),
+                            modifier = Modifier.fillMaxWidth().focusRequester(focus),
                             onKeyboardAction = { submit() },
                         )
                     }

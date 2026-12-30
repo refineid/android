@@ -67,6 +67,8 @@ private sealed interface DocumentValidationUiState {
 
     data object Malformed : DocumentValidationUiState
 
+    data object TooLarge : DocumentValidationUiState
+
     data object ReadFailed : DocumentValidationUiState
 
     data object AnchorsUnavailable : DocumentValidationUiState
@@ -140,6 +142,8 @@ private fun verifyChosen(
             is VerifyFailure.Unsupported,
             -> DocumentValidationUiState.Malformed
 
+            is VerifyFailure.TooLarge -> DocumentValidationUiState.TooLarge
+
             is VerifyFailure.FileRead -> DocumentValidationUiState.ReadFailed
 
             is VerifyFailure.AnchorsUnavailable -> DocumentValidationUiState.AnchorsUnavailable
@@ -163,6 +167,10 @@ private fun DocumentValidationStatus(state: DocumentValidationUiState) {
 
         DocumentValidationUiState.Working -> {
             Text(stringResource(R.string.checking))
+        }
+
+        DocumentValidationUiState.TooLarge -> {
+            Text(stringResource(R.string.document_too_large), color = MaterialTheme.colorScheme.error)
         }
 
         DocumentValidationUiState.ReadFailed -> {

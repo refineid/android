@@ -134,6 +134,7 @@ class MainActivity : ComponentActivity() {
                         nfcSnapshot = nfcSnapshot,
                         onOpenNfcSettings = ::openNfcSettings,
                         onNfcConnect = nfcReaderController::connect,
+                        onObservedOrganization = nfcReaderController::openObservedOrganization,
                         onForgetPrimedCard = nfcReaderController::forgetPrimedCard,
                         onDismissNfcActivation = nfcReaderController::dismissActivation,
                         onCancelAwaitingCard = nfcReaderController::cancelAwaitingCard,

@@ -53,7 +53,6 @@ internal fun OrganizationPin1Entry(
         if (refused) {
             Text(text = stringResource(refusalMessage(attemptsLeft)), color = MaterialTheme.colorScheme.error)
         } else {
-            Text(stringResource(R.string.organization_card_found_enter_pin1))
             SecretField(
                 state = pin,
                 testTag = UiAutomationIds.NFC_ORGANIZATION_PIN1_FIELD,
@@ -69,7 +68,7 @@ internal fun OrganizationPin1Entry(
                     pin.clearText()
                     onSubmit(submitted)
                 },
-            ) { Text(stringResource(R.string.read_organisation_card)) }
+            ) { Text(stringResource(R.string.read)) }
         }
     }
 }

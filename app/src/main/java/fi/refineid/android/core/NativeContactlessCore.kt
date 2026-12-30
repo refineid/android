@@ -5,13 +5,15 @@ package fi.refineid.android.core
 
 import fi.refineid.android.diagnostics.AppTrace
 
-/** Public profile hint. Never selects a credential or authorizes an operation. */
+/** Registry prompt for this tap. No operation is authorized by recognition. */
 internal enum class NfcProfile(
     val wire: Int,
 ) {
     UNKNOWN(0),
     PASSPORT(1),
     IDENTITY_CARD(2),
+    CITIZEN_CAN(3),
+    ORGANIZATION_PIN1(4),
 }
 
 /** Typed outcome of one credential-free contactless EF.CardAccess probe. */
@@ -41,18 +43,33 @@ internal sealed interface NativeCardAccessResult {
 
 /** Native boundary for credential-free contactless card recognition. */
 internal object NativeContactlessCore {
-    fun profile(history: ByteArray?): NfcProfile {
-        if (history == null || !NativeCore.isLoaded) return NfcProfile.UNKNOWN
+    fun entry(
+        history: ByteArray?,
+        kind: NfcCardKind?,
+        remaining: Int?,
+    ): NfcProfile {
+        if (kind == null || !NativeCore.isLoaded) return NfcProfile.UNKNOWN
         return try {
-            val value = contactlessProfileNative(history)
+            val value =
+                contactlessEntryNative(
+                    history ?: byteArrayOf(),
+                    NativeCardAccessReply.wire(kind),
+                    remaining ?: NO_COUNTER,
+                )
             NfcProfile.entries.firstOrNull { it.wire == value } ?: NfcProfile.UNKNOWN
         } catch (_: LinkageError) {
             NfcProfile.UNKNOWN
         }
     }
 
+    private const val NO_COUNTER = -1
+
     @JvmStatic
-    private external fun contactlessProfileNative(history: ByteArray): Int
+    private external fun contactlessEntryNative(
+        history: ByteArray,
+        kind: Int,
+        remaining: Int,
+    ): Int
 
     fun probeCardAccess(exchange: NativeBlockExchange?): NativeCardAccessResult {
         val startedAt = AppTrace.nativeCardAccessProbeStarted()
@@ -351,6 +368,12 @@ internal object NativeContactlessCore {
 
 /** Strict decoder for the bounded native card-access vocabulary. */
 internal object NativeCardAccessReply {
+    fun wire(kind: NfcCardKind): Int =
+        when (kind) {
+            NfcCardKind.PERSONAL -> CARD_KIND_PERSONAL
+            NfcCardKind.ORGANIZATION -> CARD_KIND_ORGANIZATION
+        }
+
     fun decode(reply: ByteArray): NativeCardAccessResult =
         try {
             if (reply.isEmpty()) {
