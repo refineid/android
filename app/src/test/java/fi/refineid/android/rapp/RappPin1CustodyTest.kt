@@ -14,6 +14,7 @@ import fi.refineid.android.core.NativePinReferenceScheme
 import fi.refineid.android.core.PIN1_MINIMUM_LENGTH
 import fi.refineid.android.core.Pin1Retention
 import fi.refineid.android.core.Pin1Submission
+import fi.refineid.android.core.PinRetries
 import fi.refineid.android.core.attemptsLeft
 import fi.refineid.android.usb.CardPresence
 import fi.refineid.android.usb.ReaderCardPresenceWatch
@@ -39,13 +40,17 @@ class RappPin1CustodyTest {
         val custody = RappPin1Custody(cache) { REQUESTER }
 
         assertNull("nothing is held before the first authentication", custody.held(CARD_A))
-        acceptEntered(custody, syntheticPin(), NativePin1State.Remaining(FINEID_PIN_TRY_LIMIT))
+        acceptEntered(custody, syntheticPin(), NativePin1State.Remaining(PinRetries(FINEID_PIN_TRY_LIMIT)))
 
         // The card stays in the reader, so its status reads verified.
         repeat(LATER_AUTHENTICATIONS) {
             val held = checkNotNull(custody.held(CARD_A)) { "a held PIN is spent with no prompt" }
             held.use { pin ->
-                val retention = Pin1Retention.of(CARD_A, NativePin1State.Verified.attemptsLeft())
+                val retention =
+                    Pin1Retention.of(
+                        CARD_A,
+                        NativePin1State.Verified.attemptsLeft(NativePinReferenceScheme.CITIZEN),
+                    )
                 assertTrue(custody.admits(CARD_A, heldFor = CARD_A, retention = retention))
                 assertTrue("a held PIN needs no separate VERIFY", custody.holds(pin, CARD_A))
                 assertTrue(custody.hold(pin, checkNotNull(retention), custody.generation))
@@ -58,7 +63,7 @@ class RappPin1CustodyTest {
     fun aPinTheCardRefusedEndsTheHold() {
         val cache = AuthenticationPinCache()
         val custody = RappPin1Custody(cache) { REQUESTER }
-        acceptEntered(custody, syntheticPin(), NativePin1State.Remaining(FINEID_PIN_TRY_LIMIT))
+        acceptEntered(custody, syntheticPin(), NativePin1State.Remaining(PinRetries(FINEID_PIN_TRY_LIMIT)))
 
         syntheticPin().use(custody::refuse)
 
@@ -72,7 +77,7 @@ class RappPin1CustodyTest {
         val custody = RappPin1Custody(cache) { REQUESTER }
         val watch = ReaderCardPresenceWatch()
         watch.presenceEnded(UsbReaderSnapshot(ReaderConnectionStatus.READY, CardPresence.PRESENT))
-        acceptEntered(custody, syntheticPin(), NativePin1State.Remaining(FINEID_PIN_TRY_LIMIT))
+        acceptEntered(custody, syntheticPin(), NativePin1State.Remaining(PinRetries(FINEID_PIN_TRY_LIMIT)))
 
         // The application clears the cache when the watch reports the end.
         if (watch.presenceEnded(UsbReaderSnapshot(ReaderConnectionStatus.READY, CardPresence.NOT_PRESENT))) {
@@ -86,7 +91,7 @@ class RappPin1CustodyTest {
     fun anotherCardGetsNothingAndEndsTheHold() {
         val cache = AuthenticationPinCache()
         val custody = RappPin1Custody(cache) { REQUESTER }
-        acceptEntered(custody, syntheticPin(), NativePin1State.Remaining(FINEID_PIN_TRY_LIMIT))
+        acceptEntered(custody, syntheticPin(), NativePin1State.Remaining(PinRetries(FINEID_PIN_TRY_LIMIT)))
 
         assertNull(custody.held(CARD_B))
         assertNull(custody.held(CARD_A))
@@ -96,9 +101,13 @@ class RappPin1CustodyTest {
     fun aHeldPinGoesNowhereOnceItsCardCounterFalls() {
         val cache = AuthenticationPinCache()
         val custody = RappPin1Custody(cache) { REQUESTER }
-        acceptEntered(custody, syntheticPin(), NativePin1State.Remaining(FINEID_PIN_TRY_LIMIT))
+        acceptEntered(custody, syntheticPin(), NativePin1State.Remaining(PinRetries(FINEID_PIN_TRY_LIMIT)))
 
-        val fallen = Pin1Retention.of(CARD_A, NativePin1State.Remaining(ONE_ATTEMPT_SPENT).attemptsLeft())
+        val fallen =
+            Pin1Retention.of(
+                CARD_A,
+                NativePin1State.Remaining(PinRetries(ONE_ATTEMPT_SPENT)).attemptsLeft(NativePinReferenceScheme.CITIZEN),
+            )
         assertFalse(custody.admits(CARD_A, heldFor = CARD_A, retention = fallen))
         assertNull(custody.held(CARD_A))
     }
@@ -107,7 +116,11 @@ class RappPin1CustodyTest {
     fun aPinEnteredBelowTheTryLimitServesOnlyItsOperation() {
         val cache = AuthenticationPinCache()
         val custody = RappPin1Custody(cache) { REQUESTER }
-        val retention = Pin1Retention.of(CARD_A, NativePin1State.Remaining(ONE_ATTEMPT_SPENT).attemptsLeft())
+        val retention =
+            Pin1Retention.of(
+                CARD_A,
+                NativePin1State.Remaining(PinRetries(ONE_ATTEMPT_SPENT)).attemptsLeft(NativePinReferenceScheme.CITIZEN),
+            )
 
         assertTrue(
             "an entered PIN still goes to its card",
@@ -165,7 +178,7 @@ class RappPin1CustodyTest {
         val custody = RappPin1Custody(cache) { REQUESTER }
         val channel = NativeCardSessionMaterial()
         channel.cachePin1Preflight(openedAt(FINEID_PIN_TRY_LIMIT))
-        acceptEntered(custody, syntheticPin(), NativePin1State.Remaining(FINEID_PIN_TRY_LIMIT))
+        acceptEntered(custody, syntheticPin(), NativePin1State.Remaining(PinRetries(FINEID_PIN_TRY_LIMIT)))
 
         channel.pin1CountUnknown()
 
@@ -181,7 +194,7 @@ class RappPin1CustodyTest {
         val custody = RappPin1Custody(cache) { REQUESTER }
         val channel = NativeCardSessionMaterial()
         channel.cachePin1Preflight(openedAt(FINEID_PIN_TRY_LIMIT))
-        acceptEntered(custody, syntheticPin(), NativePin1State.Remaining(FINEID_PIN_TRY_LIMIT))
+        acceptEntered(custody, syntheticPin(), NativePin1State.Remaining(PinRetries(FINEID_PIN_TRY_LIMIT)))
 
         channel.pin1CountUnknown()
         syntheticPin().use(custody::refuse)
@@ -218,7 +231,7 @@ class RappPin1CustodyTest {
     @Test
     fun aLocalApprovalCannotStartSilentRemoteAuthentication() {
         val cache = AuthenticationPinCache()
-        val retention = checkNotNull(Pin1Retention.of(CARD_A, FINEID_PIN_TRY_LIMIT))
+        val retention = checkNotNull(Pin1Retention.of(CARD_A, PinRetries(FINEID_PIN_TRY_LIMIT)))
         syntheticPin().use { assertTrue(cache.recordVerified(it.copyBytes(), retention)) }
         val custody = RappPin1Custody(cache) { REQUESTER }
         assertNull(custody.held(CARD_A))
@@ -227,7 +240,7 @@ class RappPin1CustodyTest {
 
     @Test
     fun anOldCheckoutCannotSurviveFieldLossReaderChangeOrRevocation() {
-        val retention = checkNotNull(Pin1Retention.of(CARD_A, FINEID_PIN_TRY_LIMIT))
+        val retention = checkNotNull(Pin1Retention.of(CARD_A, PinRetries(FINEID_PIN_TRY_LIMIT)))
         val sources =
             listOf(
                 REQUESTER.copy(insertion = RappCardLifetime.Insertion(REQUESTER.insertion.route)),
@@ -360,7 +373,10 @@ class RappPin1CustodyTest {
         val custody = RappPin1Custody(AuthenticationPinCache()) { REQUESTER }
         val attempt = RappPin1Attempt(custody, REQUESTER) { true }
         val lease = checkNotNull(attempt.lease)
-        val retention = checkNotNull(Pin1Retention.of(CARD_A, FINEID_PIN_TRY_LIMIT)).forRequester(REQUESTER, lease)
+        val retention =
+            checkNotNull(
+                Pin1Retention.of(CARD_A, PinRetries(FINEID_PIN_TRY_LIMIT)),
+            ).forRequester(REQUESTER, lease)
         acceptEntered(custody, syntheticPin(), NativePin1State.Verified)
         assertTrue(custody.generation == lease.generation)
         assertFalse(attempt.live())
@@ -485,13 +501,13 @@ class RappPin1CustodyTest {
             assertFalse(ready)
         }
 
-    private fun attemptsLeft(channel: NativeCardSessionMaterial): Int? =
-        channel.cachedPin1Preflight()?.state?.attemptsLeft()
+    private fun attemptsLeft(channel: NativeCardSessionMaterial): PinRetries? =
+        channel.cachedPin1Preflight()?.attemptsLeft()
 
     private fun openedAt(attempts: Int): NativePin1Preflight =
         NativePin1Preflight(
             referenceScheme = NativePinReferenceScheme.CITIZEN,
-            state = NativePin1State.Remaining(attempts),
+            state = NativePin1State.Remaining(PinRetries(attempts)),
             retryFloorPermits = true,
         )
 
@@ -502,7 +518,7 @@ class RappPin1CustodyTest {
         before: NativePin1State,
     ) {
         pin.use {
-            val retention = Pin1Retention.of(CARD_A, before.attemptsLeft())
+            val retention = Pin1Retention.of(CARD_A, before.attemptsLeft(NativePinReferenceScheme.CITIZEN))
             assertTrue(custody.admits(CARD_A, heldFor = null, retention = retention))
             assertFalse("an entered PIN is verified on the card", custody.holds(it, CARD_A))
             assertTrue(custody.hold(it, checkNotNull(retention), custody.generation))

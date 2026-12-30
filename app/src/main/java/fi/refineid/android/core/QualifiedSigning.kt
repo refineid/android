@@ -42,8 +42,6 @@ internal object NativeQualifiedSignWire {
     const val WRONG_PIN_REPLY_LENGTH = 2
     const val RETRIES_OFFSET = 1
 
-    /** The card's retry counter is the low nibble of SW 63Cx. */
-    const val MAXIMUM_RETRIES = 0x0F
     const val SIGNATURE_REPLY_HEADER_LENGTH = 2
 }
 
@@ -234,7 +232,7 @@ internal sealed interface NativeQualifiedSignResult {
     /** [remainingRetries] is the card's count after a wrong PIN, and null otherwise. */
     data class Failure(
         val kind: NativeQualifiedSignFailure,
-        val remainingRetries: Int? = null,
+        val remainingRetries: PinRetries? = null,
     ) : NativeQualifiedSignResult
 }
 
@@ -266,7 +264,7 @@ internal sealed interface QualifiedSignResult {
     /** [remainingRetries] is the card's count after a wrong PIN, and null otherwise. */
     data class Failure(
         val kind: QualifiedSignFailure,
-        val remainingRetries: Int? = null,
+        val remainingRetries: PinRetries? = null,
     ) : QualifiedSignResult
 }
 
@@ -378,8 +376,8 @@ internal object NativeQualifiedSignReply {
         if (reply.size != NativeQualifiedSignWire.WRONG_PIN_REPLY_LENGTH) {
             return bridgeFailure()
         }
-        val retries = reply[NativeQualifiedSignWire.RETRIES_OFFSET].toUnsignedInt()
-        return if (retries in 1..NativeQualifiedSignWire.MAXIMUM_RETRIES) {
+        val retries = PinRetries.afterWrongPin(reply[NativeQualifiedSignWire.RETRIES_OFFSET].toUnsignedInt())
+        return if (retries != null) {
             NativeQualifiedSignResult.Failure(NativeQualifiedSignFailure.WRONG_PIN, retries)
         } else {
             bridgeFailure()

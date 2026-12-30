@@ -292,7 +292,7 @@ internal class AuthenticationPreparationTest {
             preparation.submit(null, syntheticPin())
             preparation.state.first { it is AuthenticationPreparationState.Credentials && !it.needsCan }
             assertEquals(
-                AuthenticationPreparationState.Credentials(false, true, ONE_ATTEMPT_SPENT),
+                AuthenticationPreparationState.Credentials(false, true, PinRetries(ONE_ATTEMPT_SPENT)),
                 preparation.state.value,
             )
             assertEquals(1, backend.verifications)
@@ -305,7 +305,7 @@ internal class AuthenticationPreparationTest {
         runBlocking {
             val backend = Backend()
             backend.verifyAnswers.add(Pin1VerificationResult.TRANSPORT_ERROR)
-            backend.attemptsAnswers.addAll(listOf(1, 0))
+            backend.attemptsAnswers.addAll(listOf(2, 0))
             val cache = AuthenticationPinCache()
             val preparation = AuthenticationPreparation(this, backend, cache)
             preparation.start(AuthenticationPurpose.SIGN_IN) {}
@@ -319,6 +319,24 @@ internal class AuthenticationPreparationTest {
             syntheticPin().use { assertFalse(cache.isRejected(it)) }
             preparation.retry()
             assertEquals(AuthenticationPreparationState.Credentials(true, true), preparation.state.value)
+        }
+
+    @Test
+    fun lastAttemptRefusesBeforeVerificationAndReleasesThePin() =
+        runBlocking {
+            val backend = Backend().apply { attemptsLeft = 1 }
+            val cache = AuthenticationPinCache()
+            val preparation = AuthenticationPreparation(this, backend, cache)
+            preparation.start(AuthenticationPurpose.SIGN_IN) {}
+            preparation.submit(null, syntheticPin())
+            preparation.state.first { it is AuthenticationPreparationState.Failed }
+            assertEquals(
+                AuthenticationPreparationState.Failed(Pin1VerificationResult.SAFETY_REFUSED, PinRetries(1)),
+                preparation.state.value,
+            )
+            assertEquals(0, backend.verifications)
+            assertEquals(1, backend.invalidations.get())
+            syntheticPin().use { assertFalse(cache.isRejected(it)) }
         }
 
     @Test
@@ -424,7 +442,7 @@ internal class AuthenticationPreparationTest {
                 preparation.state.first { it is AuthenticationPreparationState.Failed }
                     as AuthenticationPreparationState.Failed
             assertEquals(Pin1VerificationResult.WRONG_PIN, failed.result)
-            assertEquals(SYNTHETIC_COUNT, failed.attemptsLeft)
+            assertEquals(PinRetries(SYNTHETIC_COUNT), failed.attemptsLeft)
             assertEquals(1, backend.attemptsReads)
         }
 
@@ -541,7 +559,7 @@ internal class AuthenticationPreparationTest {
             val backend =
                 Backend().apply {
                     ready = AuthenticationReadiness(false, false, true)
-                    attemptsLeft = NativePin1State.Verified.attemptsLeft()
+                    attemptsLeft = NativePin1State.Verified.attemptsLeft(NativePinReferenceScheme.CITIZEN)?.count
                 }
             val cache =
                 AuthenticationPinCache().apply {
@@ -753,7 +771,7 @@ internal class AuthenticationPreparationTest {
                 Backend().apply {
                     ready = AuthenticationReadiness(false, false, true)
                     connectAnswers.addLast(CardConnection.NEEDS_ORGANIZATION_PIN1)
-                    organizationAnswer = Pin1Verification(Pin1VerificationResult.WRONG_PIN, SYNTHETIC_COUNT)
+                    organizationAnswer = Pin1Verification(Pin1VerificationResult.WRONG_PIN, PinRetries(SYNTHETIC_COUNT))
                 }
             val preparation = AuthenticationPreparation(this, backend, AuthenticationPinCache())
             preparation.start(AuthenticationPurpose.SIGN_IN) {}
@@ -762,7 +780,7 @@ internal class AuthenticationPreparationTest {
                 preparation.state.first { it is AuthenticationPreparationState.Failed }
                     as AuthenticationPreparationState.Failed
             assertEquals(Pin1VerificationResult.WRONG_PIN, failed.result)
-            assertEquals(SYNTHETIC_COUNT, failed.attemptsLeft)
+            assertEquals(PinRetries(SYNTHETIC_COUNT), failed.attemptsLeft)
             assertEquals(0, backend.verifications)
         }
 
@@ -853,9 +871,9 @@ internal class AuthenticationPreparationTest {
 
         override suspend fun connectedCard(): AuthenticationCardIdentity? = connected
 
-        override suspend fun pin1AttemptsLeft(): Int? {
+        override suspend fun pin1AttemptsLeft(): PinRetries? {
             attemptsReads++
-            return if (attemptsAnswers.isEmpty()) attemptsLeft else attemptsAnswers.removeFirst()
+            return (if (attemptsAnswers.isEmpty()) attemptsLeft else attemptsAnswers.removeFirst())?.let(::PinRetries)
         }
 
         override suspend fun verify(
@@ -871,7 +889,16 @@ internal class AuthenticationPreparationTest {
                         cardAnswer?.get(TEST_TIMEOUT_SECONDS, TimeUnit.SECONDS)
                             ?: verifyAnswers.removeFirstOrNull()
                             ?: result
-                    Pin1Verification(answer, if (answer == Pin1VerificationResult.WRONG_PIN) wrongPinCount else null)
+                    Pin1Verification(
+                        answer,
+                        if (answer ==
+                            Pin1VerificationResult.WRONG_PIN
+                        ) {
+                            PinRetries(wrongPinCount)
+                        } else {
+                            null
+                        },
+                    )
                 }
             } finally {
                 verifyReturned.complete(Unit)
@@ -922,7 +949,7 @@ internal class AuthenticationPreparationTest {
         val CARD_B = checkNotNull(AuthenticationCardIdentity.of(CERTIFICATE_B.encodeToByteArray()))
 
         fun retention(card: AuthenticationCardIdentity): Pin1Retention =
-            checkNotNull(Pin1Retention.of(card, FINEID_PIN_TRY_LIMIT))
+            checkNotNull(Pin1Retention.of(card, PinRetries(FINEID_PIN_TRY_LIMIT)))
 
         val SYNTHETIC_CAN = CharArray(CanSubmission.CAN_DIGITS) { '0' }.concatToString()
 

@@ -20,6 +20,7 @@ import fi.refineid.android.core.NativePinReferenceScheme
 import fi.refineid.android.core.NativeQualifiedCertificate
 import fi.refineid.android.core.Pin1Submission
 import fi.refineid.android.core.Pin2Submission
+import fi.refineid.android.core.PinRetries
 import fi.refineid.android.core.QualifiedCertificateService
 import fi.refineid.android.core.QualifiedSignFailure
 import fi.refineid.android.core.QualifiedSignResult
@@ -60,8 +61,8 @@ class RappCardReadTest {
             if (answers) onResult(certificate())
         }
 
-        override fun requestPin1AttemptsLeft(onResult: (Int?) -> Unit) {
-            if (answers) onResult(attempts)
+        override fun requestPin1AttemptsLeft(onResult: (PinRetries?) -> Unit) {
+            if (answers) onResult(attempts?.let(::PinRetries))
         }
 
         override fun signAuthenticationMessage(
@@ -167,18 +168,18 @@ class RappCardReadTest {
     fun theAttemptsAPinAllowsAreReadAsTheCardStatesThem() =
         runBlocking {
             assertEquals(
-                ATTEMPTS,
+                PinRetries(ATTEMPTS),
                 AuthenticationCardReads.pin1AttemptsLeft(AuthenticationService(true, ATTEMPTS), TEST_TIMEOUT_MS),
             )
             assertEquals(
-                ATTEMPTS,
+                PinRetries(ATTEMPTS),
                 RappCardRead.pin2AttemptsLeft(
-                    SigningService(preflight(NativePin2State.Remaining(ATTEMPTS))),
+                    SigningService(preflight(NativePin2State.Remaining(PinRetries(ATTEMPTS)))),
                     TEST_TIMEOUT_MS,
                 ),
             )
             assertEquals(
-                BLOCKED,
+                PinRetries(BLOCKED),
                 RappCardRead.pin2AttemptsLeft(SigningService(preflight(NativePin2State.Locked)), TEST_TIMEOUT_MS),
             )
             assertNull(
@@ -202,7 +203,10 @@ class RappCardReadTest {
                     NativeAuthenticationCertificate(NativeCardKeyProfile.ECDSA_P256, CERTIFICATE_A.encodeToByteArray())
                 }
             assertEquals(cardA, AuthenticationCardReads.identity(serving, TEST_TIMEOUT_MS))
-            assertEquals(ATTEMPTS, AuthenticationCardReads.pin1AttemptsLeft(serving, cardA, TEST_TIMEOUT_MS))
+            assertEquals(
+                PinRetries(ATTEMPTS),
+                AuthenticationCardReads.pin1AttemptsLeft(serving, cardA, TEST_TIMEOUT_MS),
+            )
             assertNull(AuthenticationCardReads.pin1AttemptsLeft(serving, cardB, TEST_TIMEOUT_MS))
         }
 }

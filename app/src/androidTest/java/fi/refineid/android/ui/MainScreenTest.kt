@@ -49,6 +49,7 @@ import fi.refineid.android.core.NfcProfile
 import fi.refineid.android.core.PersonCardDetails
 import fi.refineid.android.core.Pin1Submission
 import fi.refineid.android.core.Pin2Submission
+import fi.refineid.android.core.PinRetries
 import fi.refineid.android.core.QualifiedCardService
 import fi.refineid.android.core.QualifiedSignResult
 import fi.refineid.android.core.QualifiedSigningAlgorithm
@@ -227,7 +228,7 @@ internal class MainScreenTest {
         composeRule.onNodeWithText(context.getString(R.string.read_document)).assertIsDisplayed()
         composeRule.runOnIdle {
             tap.value =
-                personal.copy(cardKind = NfcCardKind.ORGANIZATION, pin1AttemptsLeft = INITIAL_RETRIES)
+                personal.copy(cardKind = NfcCardKind.ORGANIZATION, pin1AttemptsLeft = PinRetries(INITIAL_RETRIES))
         }
         composeRule.onNodeWithText(context.getString(R.string.read_organisation_card)).performClick()
         composeRule.onNodeWithTag(UiAutomationIds.NFC_CAN_FIELD).assertDoesNotExist()
@@ -579,10 +580,13 @@ internal class MainScreenTest {
         val org = NfcCardKind.ORGANIZATION
         assertEquals(NfcProfile.CITIZEN_CAN, NativeContactlessCore.entry(citizen, personal, null))
         assertEquals(NfcProfile.PASSPORT, NativeContactlessCore.entry(passport, personal, null))
-        assertEquals(NfcProfile.UNKNOWN, NativeContactlessCore.entry(passport, org, FINEID_PIN_TRY_LIMIT))
+        assertEquals(NfcProfile.UNKNOWN, NativeContactlessCore.entry(passport, org, PinRetries(FINEID_PIN_TRY_LIMIT)))
         assertEquals(NfcProfile.UNKNOWN, NativeContactlessCore.entry(null, org, null))
-        assertEquals(NfcProfile.UNKNOWN, NativeContactlessCore.entry(null, org, 1))
-        assertEquals(NfcProfile.ORGANIZATION_PIN1, NativeContactlessCore.entry(null, org, FINEID_PIN_TRY_LIMIT))
+        assertEquals(NfcProfile.UNKNOWN, NativeContactlessCore.entry(null, org, PinRetries(1)))
+        assertEquals(
+            NfcProfile.ORGANIZATION_PIN1,
+            NativeContactlessCore.entry(null, org, PinRetries(FINEID_PIN_TRY_LIMIT)),
+        )
     }
 
     @Test
@@ -629,7 +633,7 @@ internal class MainScreenTest {
         val org =
             recognized(NfcProfile.ORGANIZATION_PIN1).copy(
                 cardKind = NfcCardKind.ORGANIZATION,
-                pin1AttemptsLeft = FINEID_PIN_TRY_LIMIT,
+                pin1AttemptsLeft = PinRetries(FINEID_PIN_TRY_LIMIT),
             )
         composeRule.onNodeWithTag(UiAutomationIds.IDENTITY_ROW).performScrollTo().performClick()
         composeRule.runOnIdle { tap.value = recognized(NfcProfile.IDENTITY_CARD) }
@@ -853,9 +857,9 @@ internal class MainScreenTest {
     private companion object {
         val ORGANIZATION_CARD_AWAITING_ACTIVATION =
             CredentialHealth(
-                pin1State = NativePin1State.Remaining(FINEID_PIN_TRY_LIMIT),
-                pin2State = NativePin2State.Remaining(FINEID_PIN_TRY_LIMIT),
-                pukState = NativePin1State.Remaining(FINEID_PIN_TRY_LIMIT),
+                pin1State = NativePin1State.Remaining(PinRetries(FINEID_PIN_TRY_LIMIT)),
+                pin2State = NativePin2State.Remaining(PinRetries(FINEID_PIN_TRY_LIMIT)),
+                pukState = NativePin1State.Remaining(PinRetries(FINEID_PIN_TRY_LIMIT)),
                 scheme = NativePinReferenceScheme.ORGANIZATIONAL,
                 activationScheme = CardManagementScheme.PUK,
                 activationNeeds = CardActivationNeeds(pin1 = true, pin2 = true),

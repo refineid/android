@@ -58,8 +58,6 @@ internal object NativeAuthenticationSignWire {
     const val WRONG_PIN_REPLY_LENGTH = 2
     const val RETRIES_OFFSET = 1
 
-    /** The card's retry counter is the low nibble of SW 63Cx. */
-    const val MAXIMUM_RETRIES = 0x0F
     const val SIGNATURE_REPLY_HEADER_LENGTH = 2
 }
 
@@ -373,7 +371,7 @@ internal sealed interface NativeAuthenticationSignResult {
     /** [remainingRetries] is the card's count after a wrong PIN, and null otherwise. */
     data class Failure(
         val kind: NativeAuthenticationSignFailure,
-        val remainingRetries: Int? = null,
+        val remainingRetries: PinRetries? = null,
     ) : NativeAuthenticationSignResult
 }
 
@@ -402,7 +400,7 @@ internal sealed interface AuthenticationSignResult {
     /** [remainingRetries] is the card's count after a wrong PIN, and null otherwise. */
     data class Failure(
         val kind: AuthenticationSignFailure,
-        val remainingRetries: Int? = null,
+        val remainingRetries: PinRetries? = null,
     ) : AuthenticationSignResult
 }
 
@@ -499,8 +497,8 @@ internal object NativeAuthenticationSignReply {
         if (reply.size != NativeAuthenticationSignWire.WRONG_PIN_REPLY_LENGTH) {
             return bridgeFailure()
         }
-        val retries = reply[NativeAuthenticationSignWire.RETRIES_OFFSET].toUnsignedInt()
-        return if (retries in 1..NativeAuthenticationSignWire.MAXIMUM_RETRIES) {
+        val retries = PinRetries.afterWrongPin(reply[NativeAuthenticationSignWire.RETRIES_OFFSET].toUnsignedInt())
+        return if (retries != null) {
             NativeAuthenticationSignResult.Failure(NativeAuthenticationSignFailure.WRONG_PIN, retries)
         } else {
             bridgeFailure()

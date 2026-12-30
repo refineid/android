@@ -15,6 +15,7 @@ import fi.refineid.android.core.NativeCardKeyProfile
 import fi.refineid.android.core.Pin1Submission
 import fi.refineid.android.core.Pin1Verification
 import fi.refineid.android.core.Pin1VerificationResult
+import fi.refineid.android.core.PinRetries
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -263,7 +264,7 @@ class BrowserPinCoordinatorTest {
             onResult(NativeAuthenticationCertificate(NativeCardKeyProfile.RSA_2048, certificate.encodeToByteArray()))
         }
 
-        override fun requestPin1AttemptsLeft(onResult: (Int?) -> Unit) = onResult(attempts)
+        override fun requestPin1AttemptsLeft(onResult: (PinRetries?) -> Unit) = onResult(PinRetries(attempts))
 
         override fun signAuthenticationMessage(
             algorithm: AuthenticationSigningAlgorithm,

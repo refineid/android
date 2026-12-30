@@ -3,6 +3,7 @@
 
 package fi.refineid.android.rapp
 
+import fi.refineid.android.core.PinRetries
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitCancellation
@@ -74,7 +75,7 @@ class RappCardRetryTest {
 
         fun command(): Answer = answers.removeFirst().also(commands::add)
 
-        fun attemptsLeft(): Int? = attempts.removeFirst()
+        fun attemptsLeft(): PinRetries? = attempts.removeFirst()?.let(::PinRetries)
 
         fun awaitCard(present: Boolean): Boolean = present.also(waits::add)
     }
@@ -88,6 +89,14 @@ class RappCardRetryTest {
             awaitUnlock = { false },
             awaitCard = { awaitCard(cardComesBack) },
         )
+
+    @Test
+    fun lastAttemptNeverDispatchesTheSigningCommand() =
+        runBlocking {
+            val card = ScriptedCard(emptyList(), listOf(1))
+            assertEquals(RappCardRetry.Run.RetryFloor, card.run())
+            assertTrue(card.commands.isEmpty())
+        }
 
     @Test
     fun aCardThatAnswersIsNeverWaitedFor() =
@@ -112,7 +121,7 @@ class RappCardRetryTest {
         runBlocking {
             val card = ScriptedCard(listOf(Answer.CARD_LEFT), listOf(ATTEMPTS, ONE_COUNTED))
             val run = card.run()
-            assertEquals(ONE_COUNTED, (run as RappCardRetry.Run.Counted).attemptsLeft)
+            assertEquals(PinRetries(ONE_COUNTED), (run as RappCardRetry.Run.Counted).attemptsLeft)
             assertEquals(listOf(Answer.CARD_LEFT), card.commands)
         }
 
@@ -142,7 +151,7 @@ class RappCardRetryTest {
             var relocked = false
             val result =
                 RappCardRetry.run(
-                    before = ATTEMPTS,
+                    before = PinRetries(ATTEMPTS),
                     attemptsLeft = card::attemptsLeft,
                     command = {
                         if (card.commands.isEmpty()) {
@@ -156,7 +165,7 @@ class RappCardRetryTest {
                     awaitUnlock = { relocked.also { relocked = false } },
                     awaitCard = { card.awaitCard(true) },
                 )
-            assertEquals(ONE_COUNTED, (result as RappCardRetry.Run.Counted).attemptsLeft)
+            assertEquals(PinRetries(ONE_COUNTED), (result as RappCardRetry.Run.Counted).attemptsLeft)
             assertEquals(listOf(Answer.CARD_LEFT), card.commands)
         }
 
@@ -166,7 +175,7 @@ class RappCardRetryTest {
             val card = ScriptedCard(emptyList(), emptyList())
             val result =
                 RappCardRetry.run(
-                    before = ATTEMPTS,
+                    before = PinRetries(ATTEMPTS),
                     attemptsLeft = card::attemptsLeft,
                     command = card::command,
                     cardLeft = { false },

@@ -48,7 +48,7 @@ internal object AuthenticationCardReads {
         service: AuthenticationCardService,
         card: AuthenticationCardIdentity,
         timeoutMs: Long = TIMEOUT_MS,
-    ): Int? {
+    ): PinRetries? {
         if (identity(service, timeoutMs) != card) return null
         return pin1AttemptsLeft(service, timeoutMs)
     }
@@ -60,8 +60,8 @@ internal object AuthenticationCardReads {
     suspend fun pin1AttemptsLeft(
         service: AuthenticationCardService,
         timeoutMs: Long = TIMEOUT_MS,
-    ): Int? {
-        val answer = CompletableDeferred<Int?>()
+    ): PinRetries? {
+        val answer = CompletableDeferred<PinRetries?>()
         service.requestPin1AttemptsLeft { attempts -> answer.complete(attempts) }
         return withTimeoutOrNull(timeoutMs) { answer.await() }
     }

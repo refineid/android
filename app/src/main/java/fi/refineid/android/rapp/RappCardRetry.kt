@@ -3,6 +3,7 @@
 
 package fi.refineid.android.rapp
 
+import fi.refineid.android.core.PinRetries
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
@@ -40,6 +41,9 @@ internal object RappCardRetry {
 
     /** What a PIN-presenting command came to. */
     sealed interface Run<out T> {
+        /** A known last attempt cannot be spent, including after unlocking. */
+        data object RetryFloor : Run<Nothing>
+
         /** The card answered with [result]. */
         class Answered<T>(
             val result: T,
@@ -50,7 +54,7 @@ internal object RappCardRetry {
 
         /** The card counted the PIN: its attempts fell to [attemptsLeft]. The PIN is not sent again. */
         class Counted(
-            val attemptsLeft: Int,
+            val attemptsLeft: PinRetries,
         ) : Run<Nothing>
 
         /** No count shows that the card did not count the PIN, so it is not sent again. */
@@ -63,8 +67,8 @@ internal object RappCardRetry {
      * Only a command actually sent can have consumed an attempt.
      */
     suspend fun <T : Any> run(
-        before: Int?,
-        attemptsLeft: suspend () -> Int?,
+        before: PinRetries?,
+        attemptsLeft: suspend () -> PinRetries?,
         command: suspend () -> T?,
         cardLeft: (T) -> Boolean,
         awaitUnlock: suspend () -> Boolean,
@@ -90,6 +94,7 @@ internal object RappCardRetry {
                 if (after != baseline) return Run.Unproven
             }
             refresh = true
+            if (baseline?.lastAttempt == true) return Run.RetryFloor
             val result = command()
             if (result != null) {
                 if (sent || !cardLeft(result)) return Run.Answered(result)

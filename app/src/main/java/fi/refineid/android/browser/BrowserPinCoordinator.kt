@@ -13,6 +13,7 @@ import fi.refineid.android.core.AuthenticationSigningAlgorithm
 import fi.refineid.android.core.NativeAuthenticationSignature
 import fi.refineid.android.core.Pin1Retention
 import fi.refineid.android.core.Pin1Submission
+import fi.refineid.android.core.PinRetries
 import fi.refineid.android.core.authenticationFailure
 import kotlinx.coroutines.runBlocking
 import java.security.SignatureException
@@ -147,7 +148,7 @@ internal class BrowserPinCoordinator(
     /** The card serving a signature and the PIN 1 attempts it allowed before the PIN went to it. */
     private class CardState(
         val card: AuthenticationCardIdentity?,
-        val attemptsLeft: Int?,
+        val attemptsLeft: PinRetries?,
     ) {
         val retention: Pin1Retention? get() = Pin1Retention.of(card, attemptsLeft)
 

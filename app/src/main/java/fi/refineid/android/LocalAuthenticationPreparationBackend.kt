@@ -17,6 +17,7 @@ import fi.refineid.android.core.Pin1Submission
 import fi.refineid.android.core.Pin1Verification
 import fi.refineid.android.core.Pin1VerificationOutcome
 import fi.refineid.android.core.Pin1VerificationResult
+import fi.refineid.android.core.PinRetries
 import fi.refineid.android.core.runPin1Verification
 import fi.refineid.android.nfc.NfcCardWait
 import fi.refineid.android.nfc.NfcReaderSnapshot
@@ -121,7 +122,7 @@ internal class LocalAuthenticationPreparationBackend(
     override suspend fun connectedCard(): AuthenticationCardIdentity? =
         connectedService()?.let { service -> AuthenticationCardReads.identity(service) }
 
-    override suspend fun pin1AttemptsLeft(): Int? =
+    override suspend fun pin1AttemptsLeft(): PinRetries? =
         connectedService()?.let { service -> AuthenticationCardReads.pin1AttemptsLeft(service) }
 
     /** The card service of the session [connect] proved ready, while it is still the one served. */

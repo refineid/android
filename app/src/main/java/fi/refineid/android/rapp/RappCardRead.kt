@@ -9,8 +9,10 @@ import fi.refineid.android.core.NativeCertificateReadResult
 import fi.refineid.android.core.NativePin2PreflightResult
 import fi.refineid.android.core.NativePin2State
 import fi.refineid.android.core.NativeQualifiedCertificate
+import fi.refineid.android.core.PinRetries
 import fi.refineid.android.core.QualifiedCertificateService
 import fi.refineid.android.core.QualifiedSigningService
+import fi.refineid.android.core.attemptsLeft
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withTimeoutOrNull
@@ -28,9 +30,6 @@ internal object RappCardRead {
 
     /** Allow a full NFC exchange and session setup before giving up on a read. */
     const val QUALIFIED_READ_TIMEOUT_MS = 20_000L
-
-    /** The count of a blocked PIN. */
-    private const val BLOCKED_ATTEMPTS = 0
 
     /** A timeout leaves the worker state unknown. Only an explicit loss can request a retap. */
     suspend fun qualifiedCertificate(
@@ -78,13 +77,14 @@ internal object RappCardRead {
     suspend fun pin2AttemptsLeft(
         service: QualifiedSigningService,
         timeoutMs: Long = TIMEOUT_MS,
-    ): Int? {
-        val answer = CompletableDeferred<Int?>()
+    ): PinRetries? {
+        val answer = CompletableDeferred<PinRetries?>()
         service.requestPin2Preflight { result ->
+            val preflight = (result as? NativePin2PreflightResult.Success)?.preflight
             val attempts =
-                when (val state = (result as? NativePin2PreflightResult.Success)?.preflight?.state) {
-                    is NativePin2State.Remaining -> state.attempts
-                    NativePin2State.Locked -> BLOCKED_ATTEMPTS
+                when (val state = preflight?.state) {
+                    is NativePin2State.Remaining -> state.attemptsLeft(preflight.referenceScheme)
+                    NativePin2State.Locked -> PinRetries.exhausted
                     NativePin2State.Verified, NativePin2State.NoInformation, NativePin2State.Unrecognized, null -> null
                 }
             answer.complete(attempts)

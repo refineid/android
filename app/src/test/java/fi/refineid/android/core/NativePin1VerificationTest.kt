@@ -15,7 +15,7 @@ internal class NativePin1VerificationTest {
         assertTrue(success.all { it == CLEARED_BYTE })
         val wrongPin = byteArrayOf(WRONG_PIN_TAG, SYNTHETIC_RETRIES_LEFT)
         assertEquals(
-            Pin1Verification(Pin1VerificationResult.WRONG_PIN, SYNTHETIC_RETRIES_LEFT.toInt()),
+            Pin1Verification(Pin1VerificationResult.WRONG_PIN, PinRetries(SYNTHETIC_RETRIES_LEFT.toInt())),
             NativePin1Verification.decode(wrongPin),
         )
         assertTrue(wrongPin.all { it == CLEARED_BYTE })
@@ -34,7 +34,31 @@ internal class NativePin1VerificationTest {
         }
     }
 
+    @Test
+    fun wrongPinRequiresAPositiveCounterAndNeverOffersTheLastAttempt() {
+        for (value in 0..UByte.MAX_VALUE.toInt()) {
+            val reply = byteArrayOf(WRONG_PIN_TAG, value.toByte())
+            val answer = NativePin1Verification.decode(reply)
+            if (value in 1..COUNTER_NIBBLE) {
+                assertEquals(Pin1VerificationResult.WRONG_PIN, answer.result)
+                val retries = checkNotNull(answer.remainingRetries)
+                assertEquals(value, retries.count)
+                assertEquals(value in 2..FINEID_LIMIT, retries.canRetry())
+                assertEquals(
+                    value in 2..ESTONIAN_LIMIT,
+                    retries.canRetry(NativePinReferenceScheme.ESTONIAN.pinTryLimit()),
+                )
+            } else {
+                assertEquals(Pin1Verification(Pin1VerificationResult.BRIDGE_ERROR), answer)
+            }
+            assertTrue(reply.all { it == CLEARED_BYTE })
+        }
+    }
+
     private companion object {
+        const val COUNTER_NIBBLE = 0x0F
+        const val FINEID_LIMIT = 5
+        const val ESTONIAN_LIMIT = 3
         const val VERIFIED_TAG: Byte = 1
         const val WRONG_PIN_TAG: Byte = 7
         const val UNKNOWN_TAG: Byte = 127

@@ -90,14 +90,14 @@ internal class Pin1Retention private constructor(
         ): Pin1Retention? {
             if (preflight == null || !preflight.retryFloorPermits) return null
             val scheme = preflight.referenceScheme
-            return if (preflight.state.attemptsLeft(scheme) == scheme.pinTryLimit()) Pin1Retention(card) else null
+            return if (preflight.attemptsLeft() == scheme.pinTryLimit()) Pin1Retention(card) else null
         }
 
         /** The leave for [card] when its PIN 1 counter read [attemptsBefore]; null unless both say so. */
         fun of(
             card: AuthenticationCardIdentity?,
-            attemptsBefore: Int?,
-        ): Pin1Retention? = if (card != null && attemptsBefore == FINEID_PIN_TRY_LIMIT) Pin1Retention(card) else null
+            attemptsBefore: PinRetries?,
+        ): Pin1Retention? = if (card != null && attemptsBefore == PinRetries.fineidLimit) Pin1Retention(card) else null
     }
 }
 

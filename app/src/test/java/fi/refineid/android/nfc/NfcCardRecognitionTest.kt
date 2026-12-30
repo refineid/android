@@ -9,6 +9,7 @@ import fi.refineid.android.core.NativeCardAccessSummary
 import fi.refineid.android.core.NativeCertificateReadFailure
 import fi.refineid.android.core.NfcCardKind
 import fi.refineid.android.core.NfcProfile
+import fi.refineid.android.core.PinRetries
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
@@ -21,7 +22,7 @@ class NfcCardRecognitionTest {
                 observation = NfcObservation(IsoDepTechnology.A, NfcProfile.PASSPORT, paceEntries = 1),
                 cardKind = NfcCardKind.PERSONAL,
                 holderName = "private",
-                pin1AttemptsLeft = INITIAL_RETRIES,
+                pin1AttemptsLeft = PinRetries(INITIAL_RETRIES),
             )
         assertEquals("REFINEID_NFC RECOGNIZED PERSONAL A PASSPORT 1", recognized.diagnosticLine())
         val refused = recognized.copy(status = NfcReaderStatus.WRONG_CAN)

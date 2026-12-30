@@ -23,6 +23,7 @@ import fi.refineid.android.core.Pin1Lease
 import fi.refineid.android.core.Pin1Retention
 import fi.refineid.android.core.Pin1Submission
 import fi.refineid.android.core.Pin2Submission
+import fi.refineid.android.core.PinRetries
 import fi.refineid.android.core.QualifiedCardService
 import fi.refineid.android.core.QualifiedSignFailure
 import fi.refineid.android.core.QualifiedSignResult
@@ -2207,7 +2208,7 @@ internal class RappPhoneProxyDispatcher(
         if (checked.identity != card || authCardService() !== checked.service) {
             return RappCardAnswer.Ends(RappCardFailure.CARD_ERROR)
         }
-        if (checked.attempts == null || checked.attempts < RappCardAnswer.MINIMUM_REMAINING_ATTEMPTS) {
+        if (checked.attempts?.canRetry() != true) {
             pin1Custody.invalidate(checked.attempt.lease)
             return RappCardAnswer.Ends(RappCardFailure.RETRY_FLOOR)
         }
@@ -2528,7 +2529,7 @@ internal class RappPhoneProxyDispatcher(
         // Some one-shot channels only provide the counter, never authorization for reuse.
         if (checked.retention != null || !checked.attempt.live()) return false
         val attempts = AuthenticationCardReads.pin1AttemptsLeft(service) ?: return false
-        return attempts >= RappCardAnswer.MINIMUM_REMAINING_ATTEMPTS
+        return attempts.canRetry()
     }
 
     /**
@@ -2537,7 +2538,7 @@ internal class RappPhoneProxyDispatcher(
      */
     private fun authenticationAnswer(
         failure: AuthenticationSignFailure,
-        remainingRetries: Int?,
+        remainingRetries: PinRetries?,
         pin: Pin1Submission,
         card: AuthenticationCardIdentity,
         lease: Pin1Lease?,
@@ -2839,6 +2840,10 @@ internal class RappPhoneProxyDispatcher(
                         QualifiedSignResult.Failure(QualifiedSignFailure.WRONG_PIN, run.attemptsLeft)
                     }
 
+                    RappCardRetry.Run.RetryFloor -> {
+                        return RappBatchSignatureRun.Step.Failed(RappCardFailure.RETRY_FLOOR)
+                    }
+
                     RappCardRetry.Run.CardMissing -> {
                         return RappBatchSignatureRun.Step.Failed(waitFailure)
                     }
@@ -2899,7 +2904,7 @@ internal class RappPhoneProxyDispatcher(
         waitFailure: (RappCardFailure) -> Unit,
     ): RappCardRetry.Run<QualifiedSignResult> {
         var fresh: NativeQualifiedCertificate? = null
-        val attemptsLeft: suspend () -> Int? = {
+        val attemptsLeft: suspend () -> PinRetries? = {
             qualifiedCardService()?.let { service -> RappCardRead.pin2AttemptsLeft(service) }
         }
         return try {

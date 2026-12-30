@@ -14,6 +14,7 @@ import fi.refineid.android.core.AuthenticationSigningInputMode
 import fi.refineid.android.core.NativeAuthenticationCertificate
 import fi.refineid.android.core.NativePin1Preflight
 import fi.refineid.android.core.Pin1Submission
+import fi.refineid.android.core.PinRetries
 import fi.refineid.android.core.WebEidCommandGuard
 import fi.refineid.android.core.readOnOwnerThread
 import fi.refineid.android.usb.awaitPreservingInterrupt
@@ -65,7 +66,7 @@ internal class NfcAuthenticationCardService(
         }, activeSession, {}, onResult) { it?.pin1Preflight() }
     }
 
-    override fun requestPin1AttemptsLeft(onResult: (Int?) -> Unit) {
+    override fun requestPin1AttemptsLeft(onResult: (PinRetries?) -> Unit) {
         val generation = currentGeneration()
         readOnOwnerThread(probeExecutor, mainHandler, {
             generation == currentGeneration()

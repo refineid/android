@@ -1096,7 +1096,7 @@ internal object AppTrace {
     private fun pinStateName(state: NativePin1State): String =
         when (state) {
             NativePin1State.Verified -> "verified"
-            is NativePin1State.Remaining -> "remaining-" + state.attempts
+            is NativePin1State.Remaining -> "remaining-" + state.attempts.count
             NativePin1State.Locked -> "locked"
             NativePin1State.NoInformation -> "no-info"
             NativePin1State.Unrecognized -> "unrecognized"

@@ -11,26 +11,37 @@ import org.junit.Test
 class NativePin1StateTest {
     @Test
     fun aVerifiedPinAllowsItsTryLimit() {
-        assertEquals(FINEID_PIN_TRY_LIMIT, NativePin1State.Verified.attemptsLeft())
+        assertEquals(
+            PinRetries(FINEID_PIN_TRY_LIMIT),
+            NativePin1State.Verified.attemptsLeft(NativePinReferenceScheme.CITIZEN),
+        )
     }
 
     @Test
     fun aCountedPinAllowsWhatTheCardSays() {
-        assertEquals(ONE_ATTEMPT_SPENT, NativePin1State.Remaining(ONE_ATTEMPT_SPENT).attemptsLeft())
-        assertEquals(BLOCKED, NativePin1State.Locked.attemptsLeft())
+        assertEquals(
+            PinRetries(ONE_ATTEMPT_SPENT),
+            NativePin1State.Remaining(PinRetries(ONE_ATTEMPT_SPENT)).attemptsLeft(NativePinReferenceScheme.CITIZEN),
+        )
+        assertEquals(PinRetries(BLOCKED), NativePin1State.Locked.attemptsLeft(NativePinReferenceScheme.CITIZEN))
     }
 
     @Test
     fun aCardThatDoesNotSayGivesNoCount() {
-        assertNull(NativePin1State.NoInformation.attemptsLeft())
-        assertNull(NativePin1State.Unrecognized.attemptsLeft())
+        assertNull(NativePin1State.NoInformation.attemptsLeft(NativePinReferenceScheme.CITIZEN))
+        assertNull(NativePin1State.Unrecognized.attemptsLeft(NativePinReferenceScheme.CITIZEN))
     }
 
     @Test
     fun aCardStillHoldingItsLastVerifyGivesLeaveToHoldThePin() {
-        assertNotNull(Pin1Retention.of(CARD, NativePin1State.Verified.attemptsLeft()))
-        assertNull(Pin1Retention.of(CARD, NativePin1State.Remaining(ONE_ATTEMPT_SPENT).attemptsLeft()))
-        assertNull(Pin1Retention.of(CARD, NativePin1State.NoInformation.attemptsLeft()))
+        assertNotNull(Pin1Retention.of(CARD, NativePin1State.Verified.attemptsLeft(NativePinReferenceScheme.CITIZEN)))
+        assertNull(
+            Pin1Retention.of(
+                CARD,
+                NativePin1State.Remaining(PinRetries(ONE_ATTEMPT_SPENT)).attemptsLeft(NativePinReferenceScheme.CITIZEN),
+            ),
+        )
+        assertNull(Pin1Retention.of(CARD, NativePin1State.NoInformation.attemptsLeft(NativePinReferenceScheme.CITIZEN)))
     }
 
     private companion object {

@@ -81,7 +81,7 @@ class NativeQualifiedSignReplyTest {
         val result = NativeQualifiedSignReply.decode(reply)
 
         assertEquals(
-            NativeQualifiedSignResult.Failure(NativeQualifiedSignFailure.WRONG_PIN, SYNTHETIC_RETRIES_LEFT),
+            NativeQualifiedSignResult.Failure(NativeQualifiedSignFailure.WRONG_PIN, PinRetries(SYNTHETIC_RETRIES_LEFT)),
             result,
         )
         assertTrue(reply.all { it == ZERO_BYTE })
@@ -95,7 +95,7 @@ class NativeQualifiedSignReplyTest {
                 byteArrayOf(NativeQualifiedSignWire.WRONG_PIN_TAG.toByte(), ZERO_BYTE),
                 byteArrayOf(
                     NativeQualifiedSignWire.WRONG_PIN_TAG.toByte(),
-                    (NativeQualifiedSignWire.MAXIMUM_RETRIES + 1).toByte(),
+                    FIRST_OUTSIDE_NIBBLE,
                 ),
             )
         for (reply in replies) {
@@ -212,6 +212,7 @@ class NativeQualifiedSignReplyTest {
     }
 
     private companion object {
+        const val FIRST_OUTSIDE_NIBBLE: Byte = 16
         const val SYNTHETIC_PIN2_TEXT = "135790"
         const val TOO_SHORT_PIN2_TEXT = "123"
         const val NON_DIGIT_PIN2_TEXT = "12345a"

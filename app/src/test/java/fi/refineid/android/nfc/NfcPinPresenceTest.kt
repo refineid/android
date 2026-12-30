@@ -8,6 +8,7 @@ import fi.refineid.android.core.AuthenticationPinCache
 import fi.refineid.android.core.FINEID_PIN_TRY_LIMIT
 import fi.refineid.android.core.PIN1_MINIMUM_LENGTH
 import fi.refineid.android.core.Pin1Retention
+import fi.refineid.android.core.PinRetries
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -16,7 +17,7 @@ import org.junit.Test
 class NfcPinPresenceTest {
     private val cache = AuthenticationPinCache()
     private val card = checkNotNull(AuthenticationCardIdentity.of("synthetic".encodeToByteArray()))
-    private val retention = checkNotNull(Pin1Retention.of(card, FINEID_PIN_TRY_LIMIT))
+    private val retention = checkNotNull(Pin1Retention.of(card, PinRetries(FINEID_PIN_TRY_LIMIT)))
     private val callbacks = ArrayDeque<Runnable>()
     private val tag = Any()
     private var connected = true

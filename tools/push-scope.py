@@ -106,9 +106,12 @@ def classify(paths: list[str] | None) -> tuple[str, list[str], bool, bool, bool]
             needs_py_scripts = True
             continue
 
-        # Card signature and portrait bindings require the real JVM round trips.
+        # Changes to the generated policy and native bindings need their Kotlin consumers tested.
         if path in {
             "native/refineid-doc-sign-android/src/lib.rs",
+            "native/refineid-android-core/examples/pin_retry_policy.rs",
+            "native/refineid-android-core/src/pin_status.rs",
+            "native/refineid-android-core/src/card_management.rs",
             "native/refineid-android-core/src/portrait.rs",
             "native/refineid-android-core/src/travel.rs",
         }:

@@ -700,7 +700,7 @@ class QueuedQualifiedCardServiceTest {
         val SYNTHETIC_PREFLIGHT =
             NativePin2Preflight(
                 referenceScheme = NativePinReferenceScheme.CITIZEN,
-                state = NativePin2State.Remaining(FINEID_PIN_TRY_LIMIT),
+                state = NativePin2State.Remaining(PinRetries(FINEID_PIN_TRY_LIMIT)),
                 retryFloorPermits = true,
             )
 

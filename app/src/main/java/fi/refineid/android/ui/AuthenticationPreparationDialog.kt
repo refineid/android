@@ -31,7 +31,7 @@ import fi.refineid.android.core.Pin1VerificationResult
 import fi.refineid.android.nfc.NfcCardProblem
 import fi.refineid.android.nfc.NfcReaderStatus
 
-@Suppress("FunctionName", "ktlint:standard:function-naming")
+@Suppress("ktlint:standard:function-naming")
 @Composable
 internal fun AuthenticationPreparationDialog(
     preparation: AuthenticationPreparation,
@@ -55,7 +55,7 @@ internal fun AuthenticationPreparationDialog(
                 text = {
                     Column(verticalArrangement = Arrangement.spacedBy(AppLayout.itemGap)) {
                         Text(stringResource(message))
-                        state.attemptsLeft?.let { Text(stringResource(R.string.pin_attempts_left, it)) }
+                        state.attemptsLeft?.let { Text(stringResource(R.string.pin_attempts_left, it.count)) }
                     }
                 },
                 confirmButton = { TextButton(onClick = preparation::retry) { Text(stringResource(R.string.retry)) } },
@@ -128,7 +128,7 @@ private val CARD_BEING_READ =
         NfcReaderStatus.CARD_READY,
     )
 
-@Suppress("FunctionName", "ktlint:standard:function-naming")
+@Suppress("ktlint:standard:function-naming")
 @Composable
 private fun PreparationCredentialsDialog(
     preparation: AuthenticationPreparation,
@@ -174,7 +174,7 @@ private fun PreparationCredentialsDialog(
                         label = stringResource(R.string.pin1),
                         inputTransformation = Pin1InputTransformation,
                     )
-                    state.attemptsLeft?.let { Text(stringResource(R.string.pin_attempts_left, it)) }
+                    state.attemptsLeft?.let { Text(stringResource(R.string.pin_attempts_left, it.count)) }
                 }
             }
         },

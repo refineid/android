@@ -42,6 +42,7 @@ import fi.refineid.android.core.NativeQualifiedSignFailure
 import fi.refineid.android.core.NativeQualifiedSignResult
 import fi.refineid.android.core.Pin1Submission
 import fi.refineid.android.core.Pin2Submission
+import fi.refineid.android.core.PinRetries
 import fi.refineid.android.core.QualifiedCardSessionOps
 import fi.refineid.android.core.QualifiedSignFailure
 import fi.refineid.android.core.QualifiedSignResult
@@ -300,8 +301,8 @@ internal class CcidUsbSession(
     }
 
     /** PIN 1 attempts the card allows now; null when the card did not say or the count is not known. */
-    fun pin1AttemptsLeft(): Int? =
-        (cachePin1Preflight() as? NativePin1PreflightResult.Success)?.preflight?.state?.attemptsLeft()
+    fun pin1AttemptsLeft(): PinRetries? =
+        (cachePin1Preflight() as? NativePin1PreflightResult.Success)?.preflight?.attemptsLeft()
 
     /**
      * The PIN 1 preflight. A contact card is asked afresh without a VERIFY.
@@ -318,7 +319,7 @@ internal class CcidUsbSession(
         }
         if (contactlessChannel.isContactless) {
             val opened = sessionMaterial.cachedPin1Preflight()
-            AppTrace.usbPin1PreflightFromHeldSession(known = opened?.state?.attemptsLeft() != null)
+            AppTrace.usbPin1PreflightFromHeldSession(known = opened?.attemptsLeft() != null)
             return if (opened == null) {
                 NativePin1PreflightResult.Failure(NativePin1PreflightFailure.CARD_UNAVAILABLE)
             } else {

@@ -467,7 +467,5 @@ internal object NativeOrganizationOpenReply {
  * unread counter still offers the entry; `MSE:Set AT` reads it again before any
  * try can be spent, and the floor decides there.
  */
-internal fun organizationPin1Refused(attemptsLeft: Int?): Boolean =
-    attemptsLeft != null && attemptsLeft < ORGANIZATION_PIN1_LOWEST_OFFERED
-
-private const val ORGANIZATION_PIN1_LOWEST_OFFERED = 2
+internal fun organizationPin1Refused(attemptsLeft: PinRetries?): Boolean =
+    attemptsLeft != null && !attemptsLeft.canRetry()

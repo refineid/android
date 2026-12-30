@@ -9,6 +9,7 @@ import fi.refineid.android.core.CredentialHealth
 import fi.refineid.android.core.NativePin1State
 import fi.refineid.android.core.NativePin2State
 import fi.refineid.android.core.NativePinReferenceScheme
+import fi.refineid.android.core.PinRetries
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -18,7 +19,7 @@ class CredentialHealthTraceTest {
         AppTrace.clearTraceLog()
         AppTrace.credentialHealth(
             CredentialHealth(
-                pin1State = NativePin1State.Remaining(attempts = INITIAL_RETRIES),
+                pin1State = NativePin1State.Remaining(attempts = PinRetries(INITIAL_RETRIES)),
                 pin2State = NativePin2State.Verified,
                 pukState = NativePin1State.NoInformation,
                 scheme = NativePinReferenceScheme.CITIZEN,

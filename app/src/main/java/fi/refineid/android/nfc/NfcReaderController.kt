@@ -42,6 +42,7 @@ import fi.refineid.android.core.PersonCardDetails
 import fi.refineid.android.core.Pin1Submission
 import fi.refineid.android.core.Pin1Verification
 import fi.refineid.android.core.Pin1VerificationResult
+import fi.refineid.android.core.PinRetries
 import fi.refineid.android.core.QualifiedCardService
 import fi.refineid.android.core.QueuedCardManagementService
 import fi.refineid.android.core.QueuedQualifiedCardService
@@ -165,7 +166,7 @@ internal class NfcReaderController(
 
     /** An organization card's PIN 1 tries, read before any entry. */
     @Volatile
-    private var organizationPin1Attempts: Int? = null
+    private var organizationPin1Attempts: PinRetries? = null
 
     /** The organization card's answer to the PIN 1 last offered to open it. */
     @Volatile
@@ -591,7 +592,7 @@ internal class NfcReaderController(
         rememberedDetails = cardDetails
         currentAuthCertDer = certDer
         recognizedKind = NfcCardKind.ORGANIZATION
-        organizationPin1Attempts = identity.preflight.state.attemptsLeft()
+        organizationPin1Attempts = identity.preflight.attemptsLeft()
         organizationPin1Answer = null
         // The open leaves the card inside PIN 1's secure-messaging channel, where
         // it refuses the plain EF.CardAccess read every later operation starts
@@ -713,7 +714,7 @@ internal class NfcReaderController(
                 NativeOrganizationCard.probePin1(NfcNativeBlockExchange(IsoDepCardChannel(isoDep)))
             }
         val state = (counter as? NativePin1PreflightResult.Success)?.preflight?.state
-        organizationPin1Attempts = state?.attemptsLeft()
+        organizationPin1Attempts = state?.attemptsLeft(NativePinReferenceScheme.ORGANIZATIONAL)
         if (organizationPin1Refused(organizationPin1Attempts)) {
             typedOrganizationPin1.drop()
             activeSession?.close()
@@ -1409,7 +1410,7 @@ internal class NfcReaderController(
         tag: IsoDep,
         kind: NfcCardKind?,
         entries: Int,
-        remaining: Int? = null,
+        remaining: PinRetries? = null,
     ): NfcObservation {
         val technologies = tag.tag.techList
         val technology =

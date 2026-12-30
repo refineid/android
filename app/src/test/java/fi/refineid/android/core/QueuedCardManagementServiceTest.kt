@@ -437,9 +437,9 @@ class QueuedCardManagementServiceTest {
 
         val SYNTHETIC_HEALTH =
             CredentialHealth(
-                pin1State = NativePin1State.Remaining(FINEID_PIN_TRY_LIMIT),
-                pin2State = NativePin2State.Remaining(FINEID_PIN_TRY_LIMIT),
-                pukState = NativePin1State.Remaining(FINEID_PIN_TRY_LIMIT),
+                pin1State = NativePin1State.Remaining(PinRetries(FINEID_PIN_TRY_LIMIT)),
+                pin2State = NativePin2State.Remaining(PinRetries(FINEID_PIN_TRY_LIMIT)),
+                pukState = NativePin1State.Remaining(PinRetries(FINEID_PIN_TRY_LIMIT)),
                 scheme = NativePinReferenceScheme.CITIZEN,
                 activationScheme = CardManagementScheme.PUK,
                 activationNeeds = CardActivationNeeds(pin1 = false, pin2 = false),

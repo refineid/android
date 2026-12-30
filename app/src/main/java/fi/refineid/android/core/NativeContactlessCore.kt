@@ -46,7 +46,7 @@ internal object NativeContactlessCore {
     fun entry(
         history: ByteArray?,
         kind: NfcCardKind?,
-        remaining: Int?,
+        remaining: PinRetries?,
     ): NfcProfile {
         if (kind == null || !NativeCore.isLoaded) return NfcProfile.UNKNOWN
         return try {
@@ -54,7 +54,7 @@ internal object NativeContactlessCore {
                 contactlessEntryNative(
                     history ?: byteArrayOf(),
                     NativeCardAccessReply.wire(kind),
-                    remaining ?: NO_COUNTER,
+                    remaining?.count ?: NO_COUNTER,
                 )
             NfcProfile.entries.firstOrNull { it.wire == value } ?: NfcProfile.UNKNOWN
         } catch (_: LinkageError) {

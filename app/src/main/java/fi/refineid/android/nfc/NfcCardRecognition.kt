@@ -11,6 +11,7 @@ import fi.refineid.android.core.NfcCardKind
 import fi.refineid.android.core.NfcProfile
 import fi.refineid.android.core.PersonCardDetails
 import fi.refineid.android.core.Pin1Verification
+import fi.refineid.android.core.PinRetries
 
 internal enum class NfcReaderStatus {
     NOT_AVAILABLE,
@@ -56,7 +57,7 @@ internal data class NfcReaderSnapshot(
     /** What opens the card last read in the field; null before one has answered. */
     val cardKind: NfcCardKind? = null,
     /** An organization card's PIN 1 tries, read before any entry; null when not read. */
-    val pin1AttemptsLeft: Int? = null,
+    val pin1AttemptsLeft: PinRetries? = null,
     /** The organization card's answer to the PIN 1 last offered to open it. */
     val pin1Answer: Pin1Verification? = null,
     /** Why the card in the field cannot be used, while the status says so. */
