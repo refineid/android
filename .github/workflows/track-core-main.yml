@@ -129,8 +129,12 @@ jobs:
         run: |
           set -euo pipefail
           ndk_version=$(sed -n 's/^ *ndkVersion = "\(.*\)"$/\1/p' app/build.gradle.kts)
-          platform_api=$(sed -n 's/^val currentAndroidApi = \([0-9]*\)$/\1/p' app/build.gradle.kts)
-          platform_minor=$(sed -n 's/^val currentAndroidApiMinor = \([0-9]*\)$/\1/p' app/build.gradle.kts)
+          platform_api=$(sed -n '/^object AndroidApi {$/,/^}$/s/^ *const val TARGET = \([0-9]*\)$/\1/p' app/build.gradle.kts)
+          platform_minor=$(sed -n '/^object AndroidApi {$/,/^}$/s/^ *const val MINOR = \([0-9]*\)$/\1/p' app/build.gradle.kts)
+          if [ -z "${ndk_version}" ] || [ -z "${platform_api}" ]; then
+            echo "::error::Could not read the pinned NDK or Android API version" >&2
+            exit 1
+          fi
           sdkmanager="${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager"
           install_sdk_pkg() {
             local pkg="$1" attempt
