@@ -152,19 +152,25 @@ def kotlin_identifiers(data):
             pos += 1
 
 
-def check_kotlin_fixtures(path, data):
-    if path.suffix != ".kt" or not any(
-            part == "src" and "test" in source_set.lower()
-            for part, source_set in zip(path.parts, path.parts[1:])):
+def check_kotlin_numbers(path, data):
+    if path.suffix != ".kt":
         return
-    if not any(name in data for name in HEX_DECODERS):
+    test = any(part == "src" and "test" in source_set.lower()
+               for part, source_set in zip(path.parts, path.parts[1:]))
+    core = any(parent.match("fi/refineid/android/core") for parent in path.parents)
+    if b"modPow" not in data and not any(name in data for name in HEX_DECODERS):
         return
-    # Reject references (including imports), so aliases and callable
-    # references cannot hide a decoder from the rule.
+    # Imports and callable references count too. Pairing may decode a
+    # received key, while card algorithms and their encodings belong in Core.
     for name, pos in kotlin_identifiers(data):
-        if name in HEX_DECODERS:
-            line = data.count(b"\n", 0, pos) + 1
-            raise SystemExit(f"{path}:{line}: construct fixtures from protocol fields instead of hex decoders")
+        if name != b"modPow" and name not in HEX_DECODERS:
+            continue
+        line = data.count(b"\n", 0, pos) + 1
+        if name == b"modPow":
+            raise SystemExit(f"{path}:{line}: delegate RSA operations to Core or a platform provider")
+        if name in HEX_DECODERS and (test or core):
+            reason = "construct fixtures from protocol fields" if test else "use Core for card encodings"
+            raise SystemExit(f"{path}:{line}: {reason} instead of hex decoders")
 
 
 def check(tree, root):
@@ -181,7 +187,7 @@ def check(tree, root):
     if flags != required or sources[policy].count(b"active: true") != 2:
         raise SystemExit("Keep the full MagicNumber policy enabled for every source set")
     for path, data in sources.items():
-        check_kotlin_fixtures(path, data)
+        check_kotlin_numbers(path, data)
         target = root / path
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_bytes(data)

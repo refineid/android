@@ -3,6 +3,7 @@
 
 package fi.refineid.android.core
 
+import uniffi.refineid_doc_sign_android.CardRsaProfile
 import java.security.PublicKey
 import java.security.Signature
 import java.security.cert.CertificateFactory
@@ -77,28 +78,28 @@ internal object AuthenticationSignatureVerifier {
             return false
         }
         return when (algorithm) {
-            AuthenticationSigningAlgorithm.RSA_PKCS1_SHA256,
-            AuthenticationSigningAlgorithm.RSA_PKCS1_SHA384,
-            AuthenticationSigningAlgorithm.RSA_PKCS1_SHA512,
-            -> {
-                verifyPrehashedRsaPkcs1(
-                    publicKey = publicKey,
-                    digest = digest,
-                    signature = signature,
-                    digestInfoPrefix = algorithm.digest.rsaDigestInfoPrefix(),
-                )
+            AuthenticationSigningAlgorithm.RSA_PKCS1_SHA256 -> {
+                verifyRsaPrehash(publicKey, CardRsaProfile.PKCS1_SHA256, digest, signature)
             }
 
-            AuthenticationSigningAlgorithm.RSA_PSS_SHA256,
-            AuthenticationSigningAlgorithm.RSA_PSS_SHA384,
-            AuthenticationSigningAlgorithm.RSA_PSS_SHA512,
-            -> {
-                RsaPssPrehashedVerifier.verify(
-                    publicKey = publicKey,
-                    digestAlgorithm = algorithm.digest,
-                    digest = digest,
-                    signature = signature,
-                )
+            AuthenticationSigningAlgorithm.RSA_PKCS1_SHA384 -> {
+                verifyRsaPrehash(publicKey, CardRsaProfile.PKCS1_SHA384, digest, signature)
+            }
+
+            AuthenticationSigningAlgorithm.RSA_PKCS1_SHA512 -> {
+                verifyRsaPrehash(publicKey, CardRsaProfile.PKCS1_SHA512, digest, signature)
+            }
+
+            AuthenticationSigningAlgorithm.RSA_PSS_SHA256 -> {
+                verifyRsaPrehash(publicKey, CardRsaProfile.PSS_SHA256, digest, signature)
+            }
+
+            AuthenticationSigningAlgorithm.RSA_PSS_SHA384 -> {
+                verifyRsaPrehash(publicKey, CardRsaProfile.PSS_SHA384, digest, signature)
+            }
+
+            AuthenticationSigningAlgorithm.RSA_PSS_SHA512 -> {
+                verifyRsaPrehash(publicKey, CardRsaProfile.PSS_SHA512, digest, signature)
             }
 
             AuthenticationSigningAlgorithm.ECDSA_P384_SHA256,
@@ -192,25 +193,6 @@ internal object AuthenticationSignatureVerifier {
             }
         }
 
-    private fun verifyPrehashedRsaPkcs1(
-        publicKey: PublicKey,
-        digest: ByteArray,
-        signature: ByteArray,
-        digestInfoPrefix: ByteArray,
-    ): Boolean {
-        val digestInfo = digestInfoPrefix + digest
-        return try {
-            Signature
-                .getInstance(JCA_NONE_WITH_RSA)
-                .apply {
-                    initVerify(publicKey)
-                    update(digestInfo)
-                }.verify(signature)
-        } finally {
-            digestInfo.fill(ZERO_BYTE)
-        }
-    }
-
     private fun verifyPrehashedEcdsa(
         publicKey: PublicKey,
         digest: ByteArray,
@@ -245,7 +227,6 @@ internal object AuthenticationSignatureVerifier {
             AuthenticationDigest.SHA512 -> MGF1ParameterSpec.SHA512
         }
 
-    private const val JCA_NONE_WITH_RSA = "NONEwithRSA"
     private const val JCA_NONE_WITH_ECDSA = "NONEwithECDSA"
     private const val JCA_SHA256_WITH_RSA = "SHA256withRSA"
     private const val JCA_SHA256_WITH_RSA_PSS = "SHA256withRSA/PSS"
@@ -259,16 +240,3 @@ internal object AuthenticationSignatureVerifier {
     private const val JCA_SHA384_WITH_ECDSA = "SHA384withECDSA"
     private const val ZERO_BYTE: Byte = 0
 }
-
-// RFC 8017 section 9.2, DER DigestInfo up to the digest OCTET STRING contents.
-// Decode to a fresh buffer so neither verifier shares mutable bytes.
-internal fun AuthenticationDigest.rsaDigestInfoPrefix(): ByteArray =
-    when (this) {
-        AuthenticationDigest.SHA256 -> SHA256_DIGEST_INFO_PREFIX
-        AuthenticationDigest.SHA384 -> SHA384_DIGEST_INFO_PREFIX
-        AuthenticationDigest.SHA512 -> SHA512_DIGEST_INFO_PREFIX
-    }.hexToByteArray()
-
-private const val SHA256_DIGEST_INFO_PREFIX = "3031300D060960864801650304020105000420"
-private const val SHA384_DIGEST_INFO_PREFIX = "3041300D060960864801650304020205000430"
-private const val SHA512_DIGEST_INFO_PREFIX = "3051300D060960864801650304020305000440"
