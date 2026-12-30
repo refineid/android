@@ -140,9 +140,8 @@ impl<Exchange: SingleBlockExchange> ApduCardTransport<Exchange> {
 
     fn finish_response(
         &mut self,
-        response: ResponseApdu,
+        mut chain: ResponseChain,
     ) -> Result<TransportOutcome, AndroidTransportError> {
-        let mut chain = ResponseChain::start(response)?;
         loop {
             let pending = match chain {
                 ResponseChain::Complete(response) => {
@@ -164,21 +163,21 @@ impl<Exchange: SingleBlockExchange> CardTransport for ApduCardTransport<Exchange
     type Error = AndroidTransportError;
 
     fn transmit(&mut self, command: &CommandApdu) -> Result<TransportOutcome, Self::Error> {
-        let mut corrected: Option<CommandApdu> = None;
-        loop {
-            let selected = corrected.as_ref().unwrap_or(command);
-            let response = match self.send_public_wire(selected.as_bytes())? {
+        let mut chain = match self.send_public_wire(command.as_bytes())? {
+            ParsedExchange::Fault(fault) => return Ok(fault),
+            ParsedExchange::Response(response) => ResponseChain::start(response)?,
+        };
+        // Only the first validated response may request a corrected public read.
+        if let ResponseChain::Complete(first) = &chain
+            && first.sw1 == SW1_WRONG_LE
+            && let Some(next) = command.corrected_wrong_le(first.sw2)
+        {
+            chain = match self.send_public_wire(next.as_bytes())? {
                 ParsedExchange::Fault(fault) => return Ok(fault),
-                ParsedExchange::Response(response) => response,
+                ParsedExchange::Response(response) => ResponseChain::start(response)?,
             };
-            if response.sw1 == SW1_WRONG_LE
-                && let Some(next) = selected.corrected_wrong_le(response.sw2)
-            {
-                corrected = Some(next);
-                continue;
-            }
-            return self.finish_response(response);
         }
+        self.finish_response(chain)
     }
 
     fn transmit_credential(
@@ -190,7 +189,7 @@ impl<Exchange: SingleBlockExchange> CardTransport for ApduCardTransport<Exchange
                 ParsedExchange::Fault(fault) => return Ok(fault),
                 ParsedExchange::Response(response) => response,
             };
-            self.finish_response(response)
+            self.finish_response(ResponseChain::start(response)?)
         })
     }
 }
@@ -254,6 +253,8 @@ mod tests {
 
     /// ISO/IEC 7816-4 VERIFY instruction.
     const SYNTHETIC_INSTRUCTION_VERIFY: u8 = 0x20;
+    /// ISO/IEC 7816-4 VERIFY, P1 for normal verification.
+    const P1_VERIFY: u8 = 0x00;
     /// ISO/IEC 7816-4 command header, synthetic fixture field.
     const SYNTHETIC_P2_VERIFY: u8 = 0x01;
     const SYNTHETIC_FIRST_LE: u8 = 0x10;
@@ -326,7 +327,7 @@ mod tests {
             CommandHeader {
                 class: ApduClass::Plain,
                 instruction: SYNTHETIC_INSTRUCTION_VERIFY,
-                p1: 0,
+                p1: P1_VERIFY,
                 p2: SYNTHETIC_P2_VERIFY,
             },
             body,
@@ -372,6 +373,31 @@ mod tests {
         let response = outcome.into_response().expect("response");
         assert_eq!(response.body, [FIRST_CHUNK, LAST_CHUNK].concat());
         assert!(response.is_ok());
+        assert!(transport.into_exchange().steps.is_empty());
+    }
+
+    #[test]
+    fn public_read_returns_a_second_wrong_le_without_retrying() {
+        let command = read_command(SYNTHETIC_FIRST_LE);
+        let corrected = read_command(SYNTHETIC_SECOND_LE);
+        let mut transport = ApduCardTransport::new(ScriptedExchange::new(vec![
+            ExpectedExchange {
+                path: ExchangePath::Public,
+                wire: command.as_bytes().to_vec(),
+                outcome: SingleExchangeOutcome::Response(vec![SW1_WRONG_LE, SYNTHETIC_SECOND_LE]),
+            },
+            ExpectedExchange {
+                path: ExchangePath::Public,
+                wire: corrected.as_bytes().to_vec(),
+                outcome: SingleExchangeOutcome::Response(vec![SW1_WRONG_LE, CHUNK_LE]),
+            },
+        ]));
+        let result = transport
+            .transmit(&command)
+            .expect("transmit")
+            .into_response()
+            .expect("response");
+        assert_eq!((result.sw1, result.sw2), (SW1_WRONG_LE, CHUNK_LE));
         assert!(transport.into_exchange().steps.is_empty());
     }
 
@@ -425,9 +451,13 @@ mod tests {
     fn rejects_oversized_first_response_before_any_continuation() {
         use refineid_apdu::continuation::EXTENDED_RESPONSE_DATA_MAX_BYTES;
         let command = read_command(CHUNK_LE);
-        for status in [ISO_SUCCESS_FIRST, SW1_BYTES_AVAILABLE] {
+        for status in [
+            [ISO_SUCCESS_FIRST, ISO_SUCCESS_SECOND],
+            [SW1_BYTES_AVAILABLE, CHUNK_LE],
+            [SW1_WRONG_LE, SYNTHETIC_SECOND_LE],
+        ] {
             let mut response = vec![0; EXTENDED_RESPONSE_DATA_MAX_BYTES + 1];
-            response.extend_from_slice(&[status, ISO_SUCCESS_SECOND]);
+            response.extend_from_slice(&status);
             let mut transport =
                 ApduCardTransport::new(ScriptedExchange::new(vec![ExpectedExchange {
                     path: ExchangePath::Public,
