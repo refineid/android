@@ -3,6 +3,7 @@
     <string name="section_document">Asiakirja</string>
     <string name="read_document">Lue asiakirja</string>
     <string name="read_organisation_card">Lue organisaatiokortti</string>
+    <string name="read_passport">Lue passi</string>
     <string name="read_identity_card">Lue henkilökortti</string>
     <string name="no_card_in_reader">Ei korttia lukijassa</string>
     <string name="usb_reader">USB-lukija</string>

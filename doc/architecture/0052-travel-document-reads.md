@@ -3,10 +3,25 @@
 ## Scope
 
 An available NFC reader with no identified document offers **Read
-document**. The public card access probe can identify a personal or
-organisation card without a CAN. While that tag is present, name the
-recognized card in the row and entry sheet. The organisation card uses
-its own PIN entry. A personal card and a passport share the CAN field. For a passport, show
+document**. The public card access probe identifies the access method.
+A personal card and passport share the CAN field. Use **Read passport**
+or **Read identity card** only when the complete NFC-A historical bytes
+match a single known document family. Finnish profiles use Core tables.
+The Estonian eID 2025 profile follows GED24035_015 section 2.3.1.
+E-resident cards use the same identity-card label. Keep **Read document** for
+an unknown profile. The hint never grants a capability. Organisation
+cards have a separate PIN entry.
+
+On a phone, show Remote Access for a primed NFC card or a ready USB
+card. Tablets can request pairing without preparing a local card.
+
+The foreground debug build answers `refineid android nfc` via the
+activity dump on an authorized adb transport. Only the current public
+reader state, radio type, access family, profile and PACE entry count
+are eligible. The query performs no card I/O and records no tag IDs,
+credentials, holder data or APDU traffic.
+
+For a passport, show
 the surname followed by all given names in the identity row. Keep the
 passport in memory only while the activity is in front. After an NFC
 read the holder can lift the passport and inspect the result. Clearing

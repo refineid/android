@@ -8,6 +8,7 @@ import fi.refineid.android.core.NativeCardAccessFailure
 import fi.refineid.android.core.NativeCardAccessResult
 import fi.refineid.android.core.NativeCertificateReadFailure
 import fi.refineid.android.core.NfcCardKind
+import fi.refineid.android.core.NfcProfile
 import fi.refineid.android.core.PersonCardDetails
 import fi.refineid.android.core.Pin1Verification
 
@@ -25,7 +26,16 @@ internal enum class NfcReaderStatus {
     ACTIVATION_REQUIRED,
 }
 
+internal enum class IsoDepTechnology { A, B, UNKNOWN }
+
+internal data class NfcObservation(
+    val technology: IsoDepTechnology,
+    val profile: NfcProfile,
+    val paceEntries: Int,
+)
+
 internal data class NfcReaderSnapshot(
+    val observation: NfcObservation? = null,
     val status: NfcReaderStatus = NfcReaderStatus.NOT_AVAILABLE,
     /** True while a card access number is stored for tap-to-open. */
     val isPrimed: Boolean = false,
@@ -158,3 +168,25 @@ internal fun NativeCertificateReadFailure.toConnectStatus(): NfcReaderStatus =
 
         NativeCertificateReadFailure.ACTIVATION_REQUIRED -> NfcReaderStatus.ACTIVATION_REQUIRED
     }
+
+/** A single allowlisted observation. Never serialize the snapshot or Tag. */
+internal fun NfcReaderSnapshot.diagnosticLine(): String {
+    val state =
+        when (status) {
+            NfcReaderStatus.NOT_AVAILABLE -> "UNAVAILABLE"
+            NfcReaderStatus.TURNED_OFF -> "OFF"
+            NfcReaderStatus.WAITING_FOR_CARD -> "WAITING"
+            NfcReaderStatus.CHECKING -> "CHECKING"
+            NfcReaderStatus.TRANSPORT_ERROR -> "ERROR"
+            NfcReaderStatus.CARD_NOT_SUPPORTED -> "UNSUPPORTED"
+            NfcReaderStatus.CARD_RECOGNIZED -> "RECOGNIZED"
+            NfcReaderStatus.CARD_READY -> "ACTIVE"
+            NfcReaderStatus.CONNECTING -> "CHECKING"
+            NfcReaderStatus.WRONG_CAN, NfcReaderStatus.ACTIVATION_REQUIRED -> "UNAVAILABLE_FOR_USE"
+        }
+    val line = "REFINEID_NFC $state"
+    if (status != NfcReaderStatus.CARD_RECOGNIZED) return line
+    val kind = cardKind?.name ?: "UNKNOWN"
+    val probe = observation ?: return "$line $kind"
+    return "$line $kind " + probe.technology.name + " " + probe.profile.name + " " + probe.paceEntries
+}

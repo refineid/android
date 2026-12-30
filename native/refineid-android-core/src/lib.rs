@@ -18,6 +18,7 @@ mod ccid_transport;
 mod certificate_validity;
 mod citizen_issuers;
 mod contactless;
+mod contactless_profile;
 mod jni_card_exchange;
 mod organization_card;
 mod organization_jni;
@@ -273,6 +274,11 @@ const _: NativeMethod = jni::native_method! {
 
 const _: NativeMethod = jni::native_method! {
     java_type = "fi.refineid.android.core.NativeContactlessCore",
+    static extern fn contactless_profile_native(history: [jbyte]) -> jint,
+};
+
+const _: NativeMethod = jni::native_method! {
+    java_type = "fi.refineid.android.core.NativeContactlessCore",
     static extern fn probe_card_access_native(callback: JObject) -> [jbyte],
 };
 
@@ -508,6 +514,15 @@ fn read_qualified_certificate_native<'local>(
     let java_reply = env.byte_array_from_slice(&reply);
     reply.fill(0);
     java_reply
+}
+
+fn contactless_profile_native<'local>(
+    env: &mut Env<'local>,
+    _class: JClass<'local>,
+    history: JByteArray<'local>,
+) -> Result<jint, jni::errors::Error> {
+    let history = env.convert_byte_array(&history)?;
+    Ok(contactless_profile::Profile::from_history(&history) as jint)
 }
 
 fn probe_card_access_native<'local>(

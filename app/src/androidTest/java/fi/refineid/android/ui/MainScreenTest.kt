@@ -44,17 +44,21 @@ import fi.refineid.android.core.NativePin2State
 import fi.refineid.android.core.NativePinReferenceScheme
 import fi.refineid.android.core.NativeQualifiedCertificate
 import fi.refineid.android.core.NfcCardKind
+import fi.refineid.android.core.NfcProfile
 import fi.refineid.android.core.PersonCardDetails
 import fi.refineid.android.core.Pin1Submission
 import fi.refineid.android.core.Pin2Submission
 import fi.refineid.android.core.QualifiedCardService
 import fi.refineid.android.core.QualifiedSignResult
 import fi.refineid.android.core.QualifiedSigningAlgorithm
+import fi.refineid.android.nfc.IsoDepTechnology
+import fi.refineid.android.nfc.NfcObservation
 import fi.refineid.android.nfc.NfcReaderSnapshot
 import fi.refineid.android.nfc.NfcReaderStatus
 import fi.refineid.android.nfc.NfcTapPrompts
 import fi.refineid.android.rapp.RappAuthAction
 import fi.refineid.android.rapp.RappAuthorizationInbox
+import fi.refineid.android.rapp.RappDeviceRole
 import fi.refineid.android.settings.TimestampAuthorityConfiguration
 import fi.refineid.android.settings.TimestampAuthorityRepository
 import fi.refineid.android.usb.CardPresence
@@ -150,6 +154,31 @@ internal class MainScreenTest {
     }
 
     @Test
+    fun onlyThePhoneNeedsAPreparedCardForPairing() {
+        val role = mutableStateOf(RappDeviceRole.CUSTODIAN)
+        val primed = mutableStateOf(false)
+        composeRule.setContent {
+            RefineIdTheme {
+                MainScreen(
+                    snapshot = UsbReaderSnapshot(),
+                    nfcSnapshot = NfcReaderSnapshot(status = NfcReaderStatus.WAITING_FOR_CARD, isPrimed = primed.value),
+                    rappRole = role.value,
+                    onRequestPermission = {},
+                )
+            }
+        }
+        composeRule.onNodeWithTag("RappPairingRow").assertDoesNotExist()
+        composeRule.runOnIdle { primed.value = true }
+        composeRule.onNodeWithTag("RappPairingRow").assertExists()
+        composeRule.runOnIdle {
+            primed.value = false
+            role.value = RappDeviceRole.REQUESTER
+        }
+        composeRule.onNodeWithTag("RappPairingRow").assertDoesNotExist()
+        composeRule.onNodeWithTag(UiAutomationIds.REQUESTER_PAIRING_ROW).assertExists()
+    }
+
+    @Test
     fun leavingNfcActivationLetsTheNextCardChooseItsOwnAccess() {
         CanSessionStore.drop()
         val context = InstrumentationRegistry.getInstrumentation().targetContext
@@ -180,6 +209,14 @@ internal class MainScreenTest {
 
         val personal = waiting.copy(status = NfcReaderStatus.CARD_RECOGNIZED, cardKind = NfcCardKind.PERSONAL)
         composeRule.runOnIdle { tap.value = personal }
+        composeRule.onNodeWithText(context.getString(R.string.read_document)).assertIsDisplayed()
+        val passport = NfcObservation(IsoDepTechnology.A, NfcProfile.PASSPORT, paceEntries = 1)
+        composeRule.runOnIdle { tap.value = personal.copy(observation = passport) }
+        composeRule.onNodeWithText(context.getString(R.string.read_passport)).assertIsDisplayed()
+        composeRule.runOnIdle {
+            tap.value =
+                personal.copy(observation = passport.copy(profile = NfcProfile.IDENTITY_CARD))
+        }
         composeRule.onNodeWithText(context.getString(R.string.read_identity_card)).assertIsDisplayed()
         composeRule.runOnIdle { tap.value = waiting }
         composeRule.onNodeWithText(context.getString(R.string.read_document)).assertIsDisplayed()

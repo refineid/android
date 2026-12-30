@@ -5,6 +5,7 @@ package fi.refineid.android.ui
 
 import fi.refineid.android.R
 import fi.refineid.android.core.NfcCardKind
+import fi.refineid.android.core.NfcProfile
 import fi.refineid.android.nfc.NfcReaderSnapshot
 import fi.refineid.android.nfc.NfcReaderStatus
 import fi.refineid.android.usb.CardPresence
@@ -13,9 +14,21 @@ import fi.refineid.android.usb.UsbReaderSnapshot
 
 internal fun NfcReaderSnapshot.readLabel(): Int =
     when (cardKind) {
-        NfcCardKind.ORGANIZATION -> R.string.read_organisation_card
-        NfcCardKind.PERSONAL -> R.string.read_identity_card
-        null -> R.string.read_document
+        NfcCardKind.ORGANIZATION -> {
+            R.string.read_organisation_card
+        }
+
+        NfcCardKind.PERSONAL -> {
+            when (observation?.profile) {
+                NfcProfile.PASSPORT -> R.string.read_passport
+                NfcProfile.IDENTITY_CARD -> R.string.read_identity_card
+                NfcProfile.UNKNOWN, null -> R.string.read_document
+            }
+        }
+
+        null -> {
+            R.string.read_document
+        }
     }
 
 internal val NfcReaderSnapshot.availableForTap: Boolean

@@ -496,7 +496,7 @@ internal fun MainScreen(
         ) &&
             !isActivationRequired
     // PIN management and browser actions need a selected login card.
-    // Scanner pairing and standalone travel reads have no such requirement.
+    // Standalone travel reads have no such requirement.
     val cardAvailable =
         cardOperationsAllowed &&
             (usbCardReady || effectiveHolderName != null || remoteSigningAvailable)
@@ -533,7 +533,9 @@ internal fun MainScreen(
                 browserAvailable = browserAvailable,
                 holderName = effectiveHolderName,
                 hasNfc = hasNfc,
-                servesRemoteAccess = rappRole == RappDeviceRole.CUSTODIAN,
+                servesRemoteAccess =
+                    rappRole == RappDeviceRole.CUSTODIAN &&
+                        (usbCardReady || (!preferUsb && nfcSnapshot.isPrimed)),
                 preferUsb = preferUsb,
                 isActivationRequired = isActivationRequired,
                 cards = cardItems,
@@ -547,7 +549,6 @@ internal fun MainScreen(
                 onOpenBrowser = { browserOpen = true },
                 pinCache = pinCache,
                 nfcStatus = browserNfcStatus,
-                nfcPrimed = nfcSnapshot.isPrimed,
                 nfcSnapshot = nfcSnapshot,
                 onNfcConnect = onNfcConnect,
                 // A present wired card reads over its open session; the
@@ -854,7 +855,7 @@ private fun HomeScreen(
     onOpenBrowser: () -> Unit = {},
     holderName: String?,
     hasNfc: Boolean = true,
-    servesRemoteAccess: Boolean = true,
+    servesRemoteAccess: Boolean,
     preferUsb: Boolean,
     isActivationRequired: Boolean = false,
     cards: List<CardIdentityItem> = emptyList(),
@@ -866,7 +867,6 @@ private fun HomeScreen(
     browserCardService: AuthenticationCardService?,
     pinCache: AuthenticationPinCache?,
     nfcStatus: NfcReaderStatus?,
-    nfcPrimed: Boolean,
     nfcSnapshot: NfcReaderSnapshot,
     onNfcConnect: (CanSubmission?, Pin1Submission?) -> Unit,
     onReadCard: (CanSubmission) -> Unit,
@@ -952,9 +952,7 @@ private fun HomeScreen(
                 }
             }
 
-            // Pairing can precede the document, including a standalone passport.
-            val scannerAvailable = servesRemoteAccess && hasNfc && travel != null
-            if (cardAvailable || showsRequesterPairingRow || scannerAvailable) {
+            if (cardAvailable || showsRequesterPairingRow || servesRemoteAccess) {
                 Section(stringResource(R.string.card)) {
                     NavigationGroup {
                         // Only a phone with NFC serves Remote Access; a tablet is a computer.
