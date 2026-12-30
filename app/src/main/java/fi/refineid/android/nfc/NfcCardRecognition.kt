@@ -28,7 +28,8 @@ internal enum class NfcReaderStatus {
 
 internal enum class IsoDepTechnology { A, B, UNKNOWN }
 
-internal data class NfcObservation(
+/** Each successful probe is a distinct presentation, even for identical public profiles. */
+internal class NfcObservation(
     val technology: IsoDepTechnology,
     val profile: NfcProfile,
     val paceEntries: Int,
@@ -188,5 +189,11 @@ internal fun NfcReaderSnapshot.diagnosticLine(): String {
     if (status != NfcReaderStatus.CARD_RECOGNIZED) return line
     val kind = cardKind?.name ?: "UNKNOWN"
     val probe = observation ?: return "$line $kind"
-    return "$line $kind " + probe.technology.name + " " + probe.profile.name + " " + probe.paceEntries
+    val profile =
+        when (probe.profile) {
+            NfcProfile.IDENTITY_CARD, NfcProfile.CITIZEN_CAN -> "IDENTITY_CARD"
+            NfcProfile.ORGANIZATION_PIN1 -> "UNKNOWN"
+            NfcProfile.UNKNOWN, NfcProfile.PASSPORT -> probe.profile.name
+        }
+    return "$line $kind " + probe.technology.name + " " + profile + " " + probe.paceEntries
 }

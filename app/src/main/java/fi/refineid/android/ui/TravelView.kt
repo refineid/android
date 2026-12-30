@@ -19,6 +19,7 @@ import fi.refineid.android.core.TravelReadConfirmation
 import fi.refineid.android.core.TravelResult
 import fi.refineid.android.core.TravelScan
 import fi.refineid.android.nfc.NfcIdentityProgress
+import fi.refineid.android.nfc.NfcObservation
 import fi.refineid.android.nfc.NfcReaderController
 import fi.refineid.android.nfc.NfcReaderSnapshot
 import fi.refineid.android.rapp.RappCardRoute
@@ -338,6 +339,7 @@ internal class TravelController(
         private set
     var passport by mutableStateOf<TravelDetails?>(null)
         private set
+    val hasNfcPassport: Boolean get() = passport != null && passportRegistration != null
     val identityProgress = nfc.identityProgress
     var passportPercent by mutableStateOf<Int?>(null)
         private set
@@ -349,6 +351,7 @@ internal class TravelController(
     fun readIdentity(
         can: CanSubmission,
         usb: Boolean,
+        observation: NfcObservation? = null,
     ) {
         clearPassport()
         identityProgress.prioritize(NfcIdentityProgress.Priority.DOCUMENT, true)
@@ -379,7 +382,7 @@ internal class TravelController(
             )
         activeMeter = if (usb) reader.contactlessProgress else identityProgress
         activeRead = read
-        if (usb) reader.readDocument(read) else nfc.readDocument(read)
+        if (usb) reader.readDocument(read) else nfc.readDocument(read, observation)
     }
 
     /** Only an explicit foreground NFC passport can supply verified standalone responses. */
@@ -401,6 +404,7 @@ internal class TravelController(
         passportInsertion = if (usb) reader.authenticationSessionGeneration else null
         if (!usb && passportRegistration == null) passportRegistration = tapSnapshot().registrationGeneration
         passport = details
+        openPassport()
     }
 
     fun openPassport() {

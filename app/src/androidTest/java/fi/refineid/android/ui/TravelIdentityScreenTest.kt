@@ -319,7 +319,7 @@ internal class TravelIdentityScreenTest {
     }
 
     @Test
-    fun finnishDatesFitAndSexAndDocumentTypeStayInTheData() {
+    fun finnishDetailsShowExpiryWithoutBirthOrPersonalNumber() {
         val finnish = Configuration(app.resources.configuration).apply { setLocale(Locale.forLanguageTag("fi-FI")) }
         val view = TravelView(null, null, false, true, false, null, 0L)
         val details = checkNotNull(TravelDetails.validated(syntheticDocument()))
@@ -332,7 +332,12 @@ internal class TravelIdentityScreenTest {
                 }
             }
         }
-        composeRule.onNodeWithText("1.1.1990").performScrollTo().assertIsDisplayed()
+        assertEquals("1990-01-01", details.data.dateOfBirth)
+        assertEquals("EXAMPLE02", details.data.personalNumber)
+        composeRule.onNodeWithText("1.1.1990").assertDoesNotExist()
+        composeRule.onNodeWithText("EXAMPLE02").assertDoesNotExist()
+        composeRule.onNodeWithText(app.getString(R.string.travel_birth)).assertDoesNotExist()
+        composeRule.onNodeWithText(app.getString(R.string.travel_personal_number)).assertDoesNotExist()
         composeRule.onNodeWithText("31.12.2030").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithText(app.getString(R.string.travel_passport)).performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithText(app.getString(R.string.travel_number)).assertDoesNotExist()
@@ -619,6 +624,9 @@ internal class TravelIdentityScreenTest {
         val document = syntheticDocument()
         composeRule.runOnIdle { travel.showPassport(document, usb = false) }
         composeRule.waitUntil(IMAGE_TIMEOUT_MS) { travel.passport != null }
+        composeRule.onNodeWithTag("TravelDetails").assertIsDisplayed()
+        composeRule.runOnIdle { travel.closePage() }
+        composeRule.onNodeWithTag("RappPairingRow").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithText("EXAMPLE TWO NAMES").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithTag(UiAutomationIds.SIGN_ROW).assertDoesNotExist()
         composeRule.onNodeWithTag(UiAutomationIds.BROWSER_ACTION).assertDoesNotExist()
@@ -690,7 +698,7 @@ internal class TravelIdentityScreenTest {
                 if (fields.givenNames) "TWO NAMES" else "",
                 if (fields.dateOfBirth) "1990-01-01" else "",
                 if (fields.sex) "X" else "",
-                "",
+                if (fields.personalNumber) "EXAMPLE02" else "",
                 if (fields.nationality) nationality else "",
                 "FIN",
                 format,

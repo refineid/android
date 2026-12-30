@@ -51,22 +51,18 @@ on that probe can run on its channels.
 - **The floor is `MSE:Set AT`'s answer**, which spends no try. `run_pace` applies
   core's rule to it. The counters the UI and the custody rules read come from the
   same command sent alone, in plain, with no secret.
-- **A known access number asks nothing; an unknown one is asked before the
-  tap.** A primed or remembered CAN opens a citizen card on the tap. Otherwise
-  the CAN field is ready before the tap, so one tap opens the card. An
-  organization card has no CAN: once it has named its kind, the prompt asks for
-  Basic PIN 1 in place of the CAN field, and a CAN typed for it is never named
-  to it.
+- **The registry selects the entry for a resting card.** An idle phone
+  can offer a blank field after discovery. A confirmed organizational card
+  requires a readable PIN 1 counter above the retry floor. A blocked card
+  follows its activation or recovery route. An organizational card has no CAN.
+  The holder can still start a manual document read before presenting it.
 - **Only public certificates rest in the store** for this card; PIN 1 is held as
   for any card, in memory, only when its counter read five before the handshake.
-- **A PIN 1 typed before the card named its kind waits for it.** The holder
-  types PIN 1 before the tap, with or without an access number, the card is
-  not yet known as an organization card, or it leaves before the PIN reaches
-  it: the PIN waits in memory, at most as long as a wait for a card
-  (`NfcCardWait.LIMIT_MILLISECONDS`), and opens the organization card once the
-  tap has named its kind and its counter (`TypedOrganizationPin1`). A citizen
-  card, a kept organization card, a counter the floor refuses, a dismissed
-  prompt or a forgotten card zeroes it unsent.
+- **Before a tap**, a PIN 1 entered for an explicit pending operation
+  waits in memory up to the card wait limit (`NfcCardWait.LIMIT_MILLISECONDS`).
+  Use it only after confirming the organization profile and counter.
+  A citizen card, a kept organization card, a counter the floor refuses,
+  a dismissed prompt or a forgotten card zeroes it unsent.
 
 ## Paths
 
@@ -105,11 +101,13 @@ what the card's counter reads.
   counter-safe, secret-free `MSE:Set AT` first (falling through to CAN `0x02`
   only on an exact `6A88` refusal) on every fresh channel open, starting a PACE
   handshake only for the kind the card identifies.
-- UCA-2: a try is spent at the last two, or silently. CC-2: core's floor reads
+- UCA-2: a try is spent at the last attempt or silently. CC-2: core's floor reads
   `MSE:Set AT` before the first `GENERAL AUTHENTICATE`; a refusal carrying no count
   has the counter read back; the holder sees the card's count.
-- UCA-3: a stale kind in the UI asks for the wrong credential. CC-3: the prompt
-  follows the last probe, and the boundary of CC-1 decides anyway.
+- UCA-3: a stale kind in the UI asks for the wrong credential. CC-3: the observed
+  prompt belongs to one presentation. Dismissal suppresses automatic
+  reopening while that card rests in the field. CC-1 checks the access
+  family again before opening a channel.
 - UCA-4: a held PIN 1 goes to the card with a counter below five. CC-4: the
   custody rule reads the counter by `MSE:Set AT` before every use of a held value.
 - UCA-5: an operation starts while the card is still inside the open's PIN 1
@@ -125,7 +123,8 @@ what the card's counter reads.
   A card that answered and cannot sign ends the wait with its reason
   (`SignTapFailure`), never as no card.
 - UCA-7: a PIN 1 typed for an organization card goes to a card it was not typed
-  for, or waits on after the holder stopped. CC-7: the typed PIN goes only to a
-  card that named itself an organization card and passed the counter rule of
-  CC-2, at most once, within the card wait's limit; a substituted organization
-  card refuses it as under "Identifying the card before PACE".
+  for, or waits on after the holder stopped. CC-7: a PIN entered for an
+  observed card requires the same connected tag and discovery generation
+  at submission and on the NFC worker. Discard it on loss. Only an explicit
+  pre-tap flow can hold a PIN for initial discovery, subject to CC-2 and
+  the card wait limit.

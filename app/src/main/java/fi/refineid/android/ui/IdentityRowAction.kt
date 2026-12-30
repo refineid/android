@@ -21,8 +21,8 @@ internal fun NfcReaderSnapshot.readLabel(): Int =
         NfcCardKind.PERSONAL -> {
             when (observation?.profile) {
                 NfcProfile.PASSPORT -> R.string.read_passport
-                NfcProfile.IDENTITY_CARD -> R.string.read_identity_card
-                NfcProfile.UNKNOWN, null -> R.string.read_document
+                NfcProfile.IDENTITY_CARD, NfcProfile.CITIZEN_CAN -> R.string.read_identity_card
+                NfcProfile.UNKNOWN, NfcProfile.ORGANIZATION_PIN1, null -> R.string.read_document
             }
         }
 
@@ -30,6 +30,16 @@ internal fun NfcReaderSnapshot.readLabel(): Int =
             R.string.read_document
         }
     }
+
+/** Render the registry offer only while this presentation is idle. */
+internal fun NfcReaderSnapshot.offersEntryOnTap(): Boolean {
+    if (status != NfcReaderStatus.CARD_RECOGNIZED || isPrimed || isPrimedOpening || awaitingCard) return false
+    return when (observation?.profile) {
+        NfcProfile.CITIZEN_CAN, NfcProfile.PASSPORT -> cardKind == NfcCardKind.PERSONAL
+        NfcProfile.ORGANIZATION_PIN1 -> cardKind == NfcCardKind.ORGANIZATION
+        NfcProfile.IDENTITY_CARD, NfcProfile.UNKNOWN, null -> false
+    }
+}
 
 internal val NfcReaderSnapshot.availableForTap: Boolean
     get() = status != NfcReaderStatus.NOT_AVAILABLE && status != NfcReaderStatus.TURNED_OFF

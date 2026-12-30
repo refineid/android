@@ -3,10 +3,48 @@
 
 package fi.refineid.android.ui
 
+import fi.refineid.android.core.FINEID_PIN_TRY_LIMIT
+import fi.refineid.android.core.NfcCardKind
+import fi.refineid.android.core.NfcProfile
+import fi.refineid.android.nfc.IsoDepTechnology
+import fi.refineid.android.nfc.NfcObservation
+import fi.refineid.android.nfc.NfcReaderSnapshot
+import fi.refineid.android.nfc.NfcReaderStatus
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class IdentityRowActionTest {
+    @Test
+    fun onlyAConfirmedRestingCardCanOfferEntry() {
+        val citizen =
+            NfcReaderSnapshot(
+                status = NfcReaderStatus.CARD_RECOGNIZED,
+                observation = NfcObservation(IsoDepTechnology.A, NfcProfile.CITIZEN_CAN, paceEntries = 1),
+                cardKind = NfcCardKind.PERSONAL,
+            )
+        assertTrue(citizen.offersEntryOnTap())
+        assertFalse(citizen.copy(isPrimed = true).offersEntryOnTap())
+        assertFalse(citizen.copy(awaitingCard = true).offersEntryOnTap())
+        assertFalse(citizen.copy(status = NfcReaderStatus.ACTIVATION_REQUIRED).offersEntryOnTap())
+        assertFalse(citizen.copy(cardKind = null).offersEntryOnTap())
+        val mismatch = citizen.copy(cardKind = NfcCardKind.ORGANIZATION, pin1AttemptsLeft = FINEID_PIN_TRY_LIMIT)
+        assertFalse(mismatch.offersEntryOnTap())
+        val org =
+            citizen.copy(
+                observation = NfcObservation(IsoDepTechnology.A, NfcProfile.UNKNOWN, paceEntries = 1),
+                cardKind = NfcCardKind.ORGANIZATION,
+            )
+        assertFalse(org.offersEntryOnTap())
+        val offer =
+            org.copy(
+                observation = NfcObservation(IsoDepTechnology.A, NfcProfile.ORGANIZATION_PIN1, paceEntries = 1),
+            )
+        assertTrue(offer.offersEntryOnTap())
+        assertFalse(offer.copy(cardKind = NfcCardKind.PERSONAL).offersEntryOnTap())
+    }
+
     @Test
     fun identityRowOpensActivationWhateverElseHolds() {
         assertEquals(

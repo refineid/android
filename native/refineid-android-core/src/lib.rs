@@ -18,7 +18,6 @@ mod ccid_transport;
 mod certificate_validity;
 mod citizen_issuers;
 mod contactless;
-mod contactless_profile;
 mod jni_card_exchange;
 mod organization_card;
 mod organization_jni;
@@ -89,6 +88,11 @@ const CARD_ACCESS_TRANSPORT_ERROR: u8 = 4;
 const CARD_ACCESS_INVALID: u8 = 5;
 
 const CARD_KIND_UNKNOWN: u8 = 0;
+const ENTRY_MANUAL: jint = 0;
+const ENTRY_PASSPORT_CAN: jint = 1;
+const ENTRY_IDENTITY_CARD: jint = 2;
+const ENTRY_CITIZEN_CAN: jint = 3;
+const ENTRY_ORGANIZATION_PIN1: jint = 4;
 const CARD_KIND_PERSONAL: u8 = 1;
 const CARD_KIND_ORGANIZATION: u8 = 2;
 
@@ -274,7 +278,7 @@ const _: NativeMethod = jni::native_method! {
 
 const _: NativeMethod = jni::native_method! {
     java_type = "fi.refineid.android.core.NativeContactlessCore",
-    static extern fn contactless_profile_native(history: [jbyte]) -> jint,
+    static extern fn contactless_entry_native(history: [jbyte], kind: jint, remaining: jint) -> jint,
 };
 
 const _: NativeMethod = jni::native_method! {
@@ -516,13 +520,36 @@ fn read_qualified_certificate_native<'local>(
     java_reply
 }
 
-fn contactless_profile_native<'local>(
+fn contactless_entry_native<'local>(
     env: &mut Env<'local>,
     _class: JClass<'local>,
     history: JByteArray<'local>,
+    kind: jint,
+    remaining: jint,
 ) -> Result<jint, jni::errors::Error> {
+    use refineid_apdu::PinRetries;
+    use refineid_auth::PinStatus;
+    use refineid_card_ops::document::{ContactlessEntry, DocumentRegistry};
+    use refineid_pace::CanCardType;
+    let access = match u8::try_from(kind).ok() {
+        Some(CARD_KIND_PERSONAL) => Some(CanCardType::Personal),
+        Some(CARD_KIND_ORGANIZATION) => Some(CanCardType::Organisation),
+        _ => None,
+    };
+    let pin1 = u8::try_from(remaining)
+        .ok()
+        .and_then(PinRetries::from_nibble)
+        .map_or(PinStatus::NoInfo, PinStatus::Remaining);
     let history = env.convert_byte_array(&history)?;
-    Ok(contactless_profile::Profile::from_history(&history) as jint)
+    Ok(
+        match DocumentRegistry::contactless_entry(access, &history, pin1) {
+            ContactlessEntry::Manual => ENTRY_MANUAL,
+            ContactlessEntry::PassportCan => ENTRY_PASSPORT_CAN,
+            ContactlessEntry::IdentityCard => ENTRY_IDENTITY_CARD,
+            ContactlessEntry::CitizenCan => ENTRY_CITIZEN_CAN,
+            ContactlessEntry::OrganizationPin1 => ENTRY_ORGANIZATION_PIN1,
+        },
+    )
 }
 
 fn probe_card_access_native<'local>(

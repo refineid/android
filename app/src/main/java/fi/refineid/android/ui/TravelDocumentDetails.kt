@@ -124,8 +124,6 @@ private fun DocumentFields(data: TravelResult) {
             }
         }
     val rows = mutableListOf<Pair<Int, String>>()
-    data.dateOfBirth?.let { rows.add(R.string.travel_birth to date.format(LocalDate.parse(it))) }
-    data.personalNumber?.let { rows.add(R.string.travel_personal_number to it) }
     if (data.nationality != null && data.nationality == data.issuingCountry) {
         if (locale.language != "fi" || data.nationality != "FIN") {
             rows.add(R.string.travel_nationality_issuer to data.nationality)

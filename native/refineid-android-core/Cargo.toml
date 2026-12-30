@@ -12,10 +12,9 @@ crate-type = ["cdylib"]
 jni = "=0.22.5"
 refineid-emrtd = { path = "../../core/crates/emrtd" }
 refineid-apdu = { path = "../../core/crates/apdu" }
-refineid-atr = { path = "../../core/crates/atr" }
 refineid-auth = { path = "../../core/crates/auth" }
 refineid-ber = { path = "../../core/crates/ber" }
-refineid-card-ops = { path = "../../core/crates/card-ops", default-features = false }
+refineid-card-ops = { path = "../../core/crates/card-ops", default-features = false, features = ["contactless"] }
 refineid-ccid = { path = "../../core/crates/ccid" }
 refineid-cms = { path = "../../core/crates/cms" }
 refineid-doc-sign = { path = "../../core/crates/doc-sign", default-features = false }
