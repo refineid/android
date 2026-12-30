@@ -19,11 +19,10 @@ use crate::card_management::{
 use crate::contactless::{ContactlessOpenOutcome, ManagedPin};
 use crate::jni_card_exchange::JniBlockExchange;
 use crate::organization_card::{
-    ChannelRefusal, OrganizationCredential, OrganizationOpenOutcome,
-    organization_authenticate_and_sign, organization_change_pin1, organization_change_pin2,
-    organization_credential_health, organization_open, organization_pin_preflight,
-    organization_qualified_sign, organization_reset_pin, organization_verify_pin1,
-    read_organization_counter,
+    ChannelRefusal, OrganizationOpenOutcome, organization_authenticate_and_sign,
+    organization_change_pin1, organization_change_pin2, organization_credential_health,
+    organization_open, organization_qualified_sign, organization_reset_pin,
+    organization_verify_pin1, probe_organization_pin,
 };
 use crate::pin_status::PinPreflightFailure;
 use crate::{
@@ -139,7 +138,7 @@ fn organization_pin1_counter_native<'local>(
     _class: JClass<'local>,
     callback: JObject<'local>,
 ) -> Result<JByteArray<'local>, jni::errors::Error> {
-    organization_counter_reply(env, callback, OrganizationCredential::Pin1, PinSlot::Pin1)
+    organization_counter_reply(env, callback, PinSlot::Pin1)
 }
 
 fn organization_pin2_counter_native<'local>(
@@ -147,30 +146,25 @@ fn organization_pin2_counter_native<'local>(
     _class: JClass<'local>,
     callback: JObject<'local>,
 ) -> Result<JByteArray<'local>, jni::errors::Error> {
-    organization_counter_reply(env, callback, OrganizationCredential::Pin2, PinSlot::Pin2)
+    organization_counter_reply(env, callback, PinSlot::Pin2)
 }
 
 fn organization_counter_reply<'local>(
     env: &mut Env<'local>,
     callback: JObject<'local>,
-    credential: OrganizationCredential,
     slot: PinSlot,
 ) -> Result<JByteArray<'local>, jni::errors::Error> {
     let (result, bridge_failed) = {
         let exchange = JniBlockExchange::new(env, callback);
         let mut transport = apdu_transport(exchange);
-        let result = read_organization_counter(&mut transport, credential);
+        let result = probe_organization_pin(&mut transport, slot);
         let exchange = transport.into_exchange();
         (result, exchange.bridge_failed())
     };
     let bytes = if bridge_failed {
         vec![PIN_PREFLIGHT_BRIDGE_ERROR]
     } else {
-        encode_pin_preflight_reply(
-            result
-                .map(|status| organization_pin_preflight(slot, status))
-                .map_err(counter_failure),
-        )
+        encode_pin_preflight_reply(result.map_err(counter_failure))
     };
     reply(env, bytes)
 }
