@@ -25,7 +25,7 @@ internal class TravelImageConsent(
         val document: TravelResult.Binding,
         val present: () -> Boolean,
     ) : AutoCloseable {
-        private val images = mutableMapOf<Int, TravelResult.Binding.Image>()
+        private val images = mutableMapOf<TravelFields, TravelResult.Binding.Image>()
 
         /** The access monitor serializes copies, final delivery and erasure. Never cache an absent DG7. */
         fun remember(
@@ -33,17 +33,17 @@ internal class TravelImageConsent(
             read: TravelResult,
             total: Int,
         ) {
-            if (fields.mask in images || !document.matches(read)) return
-            when (fields.mask) {
-                PORTRAIT -> if (read.portrait == null || read.signature != null) return
-                SIGNATURE -> if (read.signature == null || read.portrait != null) return
+            if (fields in images || !document.matches(read)) return
+            when (fields) {
+                TravelFields.boundPortrait -> if (read.portrait == null || read.signature != null) return
+                TravelFields.boundSignature -> if (read.signature == null || read.portrait != null) return
                 else -> return
             }
-            images[fields.mask] = document.Image(read, total)
+            images[fields] = document.Image(read, total)
         }
 
         fun copyImage(fields: TravelFields): Pair<TravelResult, Int>? =
-            images[fields.mask]?.let { it.copyForDelivery() to it.total }
+            images[fields]?.let { it.copyForDelivery() to it.total }
 
         override fun close() {
             images.values.forEach { it.close() }
@@ -53,7 +53,7 @@ internal class TravelImageConsent(
 
     private val prior =
         previous?.takeIf {
-            val image = fields.mask == PORTRAIT || fields.mask == SIGNATURE
+            val image = fields == TravelFields.boundPortrait || fields == TravelFields.boundSignature
             image && it.connection === connection && it.source === source && it.identity == identity
         }
 
@@ -81,15 +81,15 @@ internal class TravelImageConsent(
         if (!monitored || !live()) return
         continuousAccess = cached
         reusable =
-            when (fields.mask) {
-                TravelFields.DETAILS -> true
-                PORTRAIT, SIGNATURE -> cached && prior?.present?.invoke() == true
+            when (fields) {
+                TravelFields.text -> true
+                TravelFields.boundPortrait, TravelFields.boundSignature -> cached && prior?.present?.invoke() == true
                 else -> false
             }
     }
 
     val continuesGrant: Boolean get() = prior != null
-    val includesImages: Boolean get() = reusable && fields.mask == TravelFields.DETAILS
+    val includesImages: Boolean get() = reusable && fields == TravelFields.text
     val covered: Boolean get() = reusable && !includesImages
 
     fun live(): Boolean = present?.invoke() != false && (!covered || prior?.present?.invoke() == true)
@@ -114,10 +114,5 @@ internal class TravelImageConsent(
         if (includesImages) return Grant(connection, source, identity, document, proof)
         if (read != null && total != null) prior?.remember(fields, read, total)
         return prior
-    }
-
-    private companion object {
-        const val PORTRAIT = TravelFields.BINDING or TravelFields.PORTRAIT
-        const val SIGNATURE = TravelFields.BINDING or TravelFields.SIGNATURE
     }
 }

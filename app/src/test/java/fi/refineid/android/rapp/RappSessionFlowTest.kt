@@ -32,6 +32,7 @@ import uniffi.refineid_rapp.RappSignatureAlgorithm
 import uniffi.refineid_rapp.RappSigningAvailability
 import uniffi.refineid_rapp.RappTerminalReason
 import uniffi.refineid_rapp.RappTravelDocument
+import uniffi.refineid_rapp.RappTravelField
 import uniffi.refineid_rapp.rappRandomByteCounts
 import java.io.IOException
 import java.security.MessageDigest
@@ -164,7 +165,8 @@ class RappSessionFlowTest {
         val operation = RappOperationId.random(random)
         val id = operation.toWire()
         val nameOnly =
-            fi.refineid.android.core.TravelFields.SURNAME
+            RappTravelField.SURNAME.value
+                .toInt()
                 .toUShort()
 
         fun report(available: Boolean) =
@@ -192,7 +194,8 @@ class RappSessionFlowTest {
         val der = "synthetic authentication leaf".encodeToByteArray()
         val fingerprint = MessageDigest.getInstance("SHA-256").digest(der)
         val nameOnly =
-            fi.refineid.android.core.TravelFields.SURNAME
+            RappTravelField.SURNAME.value
+                .toInt()
                 .toUShort()
 
         fun status(
@@ -235,7 +238,7 @@ class RappSessionFlowTest {
 
     @Test
     fun standaloneTravelReadRequiresApprovalAndPublishesOnlyRequestedName() {
-        val document = standaloneTravel(TravelFields(TravelFields.SURNAME))
+        val document = standaloneTravel(TravelFields(RappTravelField.SURNAME))
         assertEquals("TEST", document.surname)
         assertNull(document.documentNumber)
         assertNull(document.portrait)

@@ -70,13 +70,13 @@ internal class TravelImage private constructor(
 }
 
 internal enum class DocumentPicture(
-    val selection: Int,
+    private val selection: TravelFields,
 ) {
-    PORTRAIT(TravelFields.PORTRAIT),
-    SIGNATURE(TravelFields.SIGNATURE),
+    PORTRAIT(TravelFields.boundPortrait),
+    SIGNATURE(TravelFields.boundSignature),
     ;
 
-    fun fields() = TravelFields(TravelFields.BINDING or selection)
+    fun fields() = selection
 }
 
 internal class TravelDetails private constructor(
@@ -617,7 +617,7 @@ internal class TravelController(
         val localCard = current.opensLocalCard(picture)
         return TravelScan(
             current.identity,
-            remote?.fields ?: picture?.fields() ?: TravelFields(TravelFields.DETAILS),
+            remote?.fields ?: picture?.fields() ?: TravelFields.text,
             can ?: current.access?.copy(),
             onDetected = {
                 if (!current.usb && remote != null && !remote.waiting(false)) remote.revoke()

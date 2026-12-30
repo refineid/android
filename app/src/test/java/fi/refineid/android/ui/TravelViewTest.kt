@@ -27,6 +27,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import uniffi.refineid_rapp.RappTravelField
 
 class TravelViewTest {
     private val details =
@@ -247,7 +248,9 @@ class TravelViewTest {
                 R.string.travel_number,
                 R.string.travel_expiry,
             )
-        for (mask in 1..TravelFields.ALL) {
+        val firstUnknown = 1 shl labels.size
+        assertEquals(firstUnknown - 1, TravelFields.ALL)
+        for (mask in 1 until firstUnknown) {
             val selected = labels.filterIndexed { index, _ -> mask and (1 shl index) != 0 }
             assertEquals(selected, travelDisclosureLabels(TravelFields(mask)))
         }
@@ -289,7 +292,7 @@ class TravelViewTest {
                     "test",
                     "Computer",
                     null,
-                    TravelFields(TravelFields.SURNAME),
+                    TravelFields(RappTravelField.SURNAME),
                     shown = {},
                     approve = { true },
                     progress = { _, _ -> true },
@@ -321,7 +324,7 @@ class TravelViewTest {
                     "test",
                     "Computer",
                     null,
-                    TravelFields(TravelFields.SURNAME),
+                    TravelFields(RappTravelField.SURNAME),
                     shown = {},
                     approve = { true },
                     progress = { _, _ -> true },
@@ -338,7 +341,7 @@ class TravelViewTest {
 
     @Test
     fun anUndecodableImageRejectsTheWholeResult() {
-        val fields = TravelFields(TravelFields.SIGNATURE or TravelFields.SURNAME)
+        val fields = TravelFields(TravelFields.SIGNATURE or RappTravelField.SURNAME.value.toInt())
         val invalid =
             java.nio.ByteBuffer
                 .allocate(Int.SIZE_BYTES * FIELD_COUNT + 2)

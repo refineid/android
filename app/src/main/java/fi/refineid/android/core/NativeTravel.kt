@@ -4,49 +4,76 @@
 package fi.refineid.android.core
 
 import fi.refineid.android.diagnostics.AppTrace
+import uniffi.refineid_rapp.RappTravelField
 import java.nio.BufferUnderflowException
 import java.nio.ByteBuffer
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 
-/** RAPP v26.12.29 section 9.4. The native output has the same disclosure boundary. */
-internal class TravelFields(
+/** Only Core assigns RAPP section 9.4 wire bits. */
+internal data class TravelFields(
     val mask: Int,
 ) {
     init {
-        require(mask in 1..ALL)
+        require(mask != 0 && mask and ALL == mask)
     }
 
-    val portrait get() = mask and PORTRAIT != 0
-    val signature get() = mask and SIGNATURE != 0
-    val surname get() = mask and SURNAME != 0
-    val givenNames get() = mask and GIVEN_NAMES != 0
-    val dateOfBirth get() = mask and DATE_OF_BIRTH != 0
-    val sex get() = mask and SEX != 0
-    val personalNumber get() = mask and PERSONAL_NUMBER != 0
-    val nationality get() = mask and NATIONALITY != 0
-    val issuingCountry get() = mask and ISSUING_COUNTRY != 0
-    val documentType get() = mask and DOCUMENT_TYPE != 0
-    val documentNumber get() = mask and DOCUMENT_NUMBER != 0
-    val dateOfExpiry get() = mask and DATE_OF_EXPIRY != 0
+    constructor(field: RappTravelField) : this(field.value.toInt())
+
+    operator fun contains(other: TravelFields) = mask and other.mask == other.mask
+
+    private operator fun contains(field: RappTravelField) = mask and field.value.toInt() != 0
+
+    val portrait get() = RappTravelField.PORTRAIT in this
+    val signature get() = RappTravelField.SIGNATURE in this
+    val surname get() = RappTravelField.SURNAME in this
+    val givenNames get() = RappTravelField.GIVEN_NAMES in this
+    val dateOfBirth get() = RappTravelField.DATE_OF_BIRTH in this
+    val sex get() = RappTravelField.SEX in this
+    val personalNumber get() = RappTravelField.PERSONAL_NUMBER in this
+    val nationality get() = RappTravelField.NATIONALITY in this
+    val issuingCountry get() = RappTravelField.ISSUING_COUNTRY in this
+    val documentType get() = RappTravelField.DOCUMENT_TYPE in this
+    val documentNumber get() = RappTravelField.DOCUMENT_NUMBER in this
+    val dateOfExpiry get() = RappTravelField.DATE_OF_EXPIRY in this
+
+    val hasBinding get() = mask and BINDING == BINDING
+
+    /** Local read mode followed by the JNI reply slots, independent of wire bit values. */
+    fun readerRequest(localCard: Boolean): BooleanArray {
+        require(!localCard || this == text)
+        return booleanArrayOf(
+            localCard,
+            portrait,
+            signature,
+            surname,
+            givenNames,
+            dateOfBirth,
+            sex,
+            personalNumber,
+            nationality,
+            issuingCountry,
+            documentType,
+            documentNumber,
+            dateOfExpiry,
+        )
+    }
 
     companion object {
-        const val PORTRAIT = 1
-        const val SIGNATURE = 2
-        const val SURNAME = 4
-        const val GIVEN_NAMES = 8
-        const val DATE_OF_BIRTH = 16
-        const val SEX = 32
-        const val PERSONAL_NUMBER = 64
-        const val NATIONALITY = 128
-        const val ISSUING_COUNTRY = 256
-        const val DOCUMENT_TYPE = 512
-        const val DOCUMENT_NUMBER = 1024
-        const val DATE_OF_EXPIRY = 2048
-        const val IMAGES = PORTRAIT or SIGNATURE
-        const val ALL = 4095
-        const val DETAILS = ALL xor IMAGES
-        const val BINDING = DOCUMENT_TYPE or ISSUING_COUNTRY or DOCUMENT_NUMBER
+        val ALL = RappTravelField.entries.fold(0) { bits, field -> bits or field.value.toInt() }
+        val PORTRAIT = RappTravelField.PORTRAIT.value.toInt()
+        val SIGNATURE = RappTravelField.SIGNATURE.value.toInt()
+        val IMAGES = PORTRAIT or SIGNATURE
+        val DETAILS = ALL and IMAGES.inv()
+        val BINDING =
+            RappTravelField.DOCUMENT_TYPE.value.toInt() or
+                RappTravelField.ISSUING_COUNTRY.value.toInt() or
+                RappTravelField.DOCUMENT_NUMBER.value.toInt()
+
+        val text = TravelFields(DETAILS)
+        val complete = TravelFields(ALL)
+        val boundPortrait = TravelFields(BINDING or PORTRAIT)
+        val boundSignature = TravelFields(BINDING or SIGNATURE)
     }
 }
 
@@ -134,8 +161,8 @@ internal class TravelResult private constructor(
         fields: TravelFields,
     ): TravelResult? {
         if (verifiedIdentity != identity || documentType != "TD1" || binding() == null) return null
-        val mask = verifiedFields?.mask ?: return null
-        if (fields.mask and mask != fields.mask) return null
+        val verified = verifiedFields ?: return null
+        if (fields !in verified) return null
         return project(fields)
     }
 
@@ -157,7 +184,7 @@ internal class TravelResult private constructor(
             documentType = documentType.takeIf { fields.documentType },
             documentNumber = documentNumber.takeIf { fields.documentNumber },
             dateOfExpiry = dateOfExpiry.takeIf { fields.dateOfExpiry },
-            signatureAbsent = fields.mask == TravelFields.DETAILS && signatureAbsent,
+            signatureAbsent = fields == TravelFields.text && signatureAbsent,
         )
     }
 
@@ -218,7 +245,7 @@ internal class TravelResult private constructor(
             fields: TravelFields,
             automatic: Boolean,
         ): TravelResult? {
-            val selection = if (automatic) TravelFields(TravelFields.ALL) else fields
+            val selection = if (automatic) TravelFields.complete else fields
             val reply = if (automatic) Reply.LOCAL_CARD else Reply.BOUND
             val result = decode(bytes, selection, reply, identity) ?: return null
             if (!automatic || (result.portrait == null && result.signature == null)) return result
@@ -231,7 +258,7 @@ internal class TravelResult private constructor(
             bytes: ByteArray,
             extended: Boolean,
         ): TravelResult? {
-            val fields = TravelFields(if (extended) TravelFields.ALL else TravelFields.DETAILS)
+            val fields = if (extended) TravelFields.complete else TravelFields.text
             val result = decode(bytes, fields, Reply.PASSPORT) ?: return null
             val hasImages = result.portrait != null || result.signature != null
             if (result.documentType == "TD3" && (!hasImages || result.issuingCountry == "FIN")) return result
@@ -251,7 +278,7 @@ internal class TravelResult private constructor(
                 with(ByteBuffer.wrap(bytes)) {
                     val count = if (reply != Reply.SELECTED) int.also { require(it >= 0) }.takeIf { it > 0 } else null
                     val foreground = reply == Reply.PASSPORT || reply == Reply.LOCAL_CARD
-                    val inventory = foreground || fields.mask == TravelFields.DETAILS
+                    val inventory = foreground || fields == TravelFields.text
                     val absent = inventory && get().also { require(it.toInt() in 0..1) }.toInt() == 1
                     portrait = field(fields.portrait, fields.portrait && !foreground, IMAGE_LIMIT)
                     signature = field(fields.signature, false, IMAGE_LIMIT)
@@ -329,8 +356,6 @@ internal class TravelObserver(
 internal enum class TravelReadFailure { NO_SLOT, RETIRED, NO_ACCESS, BRIDGE, OPEN, BINDING, READ, VALIDATION }
 
 internal object NativeTravel {
-    // Private JNI selector, disjoint from every RAPP field mask.
-    private const val LOCAL_CARD_DETAILS = -1
     private const val VALIDATION_FAILED: Byte = 1
     private const val OPEN_FAILED: Byte = 2
     private const val BINDING_FAILED: Byte = 3
@@ -349,9 +374,8 @@ internal object NativeTravel {
                 AppTrace.travelReadFailed(TravelReadFailure.BRIDGE)
                 return null
             }
-            val local = localCardDetails && exchange != null && identity != null && fields.mask == TravelFields.DETAILS
-            val selection = if (local) LOCAL_CARD_DETAILS else fields.mask
-            val bytes = readTravelNative(can, identity?.fingerprint(), selection, exchange, observer)
+            val local = localCardDetails && exchange != null && identity != null && fields == TravelFields.text
+            val bytes = readTravelNative(can, identity?.fingerprint(), fields.readerRequest(local), exchange, observer)
             if (bytes.size <= 1) {
                 val stage =
                     when (bytes.singleOrNull()) {
@@ -401,7 +425,7 @@ internal object NativeTravel {
     private external fun readTravelNative(
         can: ByteArray,
         fingerprint: ByteArray?,
-        fields: Int,
+        request: BooleanArray,
         exchange: Any?,
         observer: Any,
     ): ByteArray

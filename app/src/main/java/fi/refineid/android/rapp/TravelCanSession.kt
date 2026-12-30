@@ -28,7 +28,7 @@ internal class TravelCanSession {
     ) {
         val bound =
             source.route is RappCardRoute.Nfc && request.identity == null &&
-                request.fields.mask and TravelFields.BINDING == TravelFields.BINDING
+                request.fields.hasBinding
         if (connection != null && source.route is RappCardRoute.Usb) {
             val previous = images.takeIf { owner == null }
             val consent = TravelImageConsent(connection, source, request.identity, request.fields, previous)
