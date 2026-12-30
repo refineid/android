@@ -2587,7 +2587,11 @@ internal class RappPhoneProxyDispatcher(
             val curve = RappEcdsaWireSignature.curve(result.signature.algorithm.keyProfile)
             val wireSignature =
                 if (curve != null) {
-                    RappEcdsaWireSignature.toRaw(rawSignature, curve) ?: run {
+                    try {
+                        RappEcdsaWireSignature.toRaw(rawSignature, curve)
+                    } finally {
+                        rawSignature.fill(0)
+                    } ?: run {
                         pin1Custody.invalidate(custody.lease)
                         return RappCardAnswer.Ends(RappCardFailure.CARD_ERROR)
                     }
@@ -2978,7 +2982,11 @@ internal class RappPhoneProxyDispatcher(
         val rawSig = result.signature.copyBytes()
         val curve = RappEcdsaWireSignature.curve(result.signature.algorithm.keyProfile)
         return if (curve != null) {
-            RappEcdsaWireSignature.toRaw(rawSig, curve)
+            try {
+                RappEcdsaWireSignature.toRaw(rawSig, curve)
+            } finally {
+                rawSig.fill(0)
+            }
         } else {
             rawSig
         }

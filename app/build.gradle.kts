@@ -145,12 +145,16 @@ val checkSourceNumbers by tasks.registering(dev.detekt.gradle.Detekt::class) {
 // checkout. Lint its stored Kotlin and policy together, without checking it out.
 tasks.register<dev.detekt.gradle.Detekt>("checkSnapshotNumbers") {
     val snapshot = providers.gradleProperty("numberSnapshot").map { file(it) }
-    setSource(snapshot.map { fileTree(it.resolve("app/src")) { include("**/*.kt") } })
+    setSource(
+        snapshot.map { tree ->
+            fileTree(tree) { include("app/src/**/*.kt", "*.gradle.kts", "app/build.gradle.kts") }
+        },
+    )
     buildUponDefaultConfig.set(false)
     config.setFrom(snapshot.map { it.resolve("config/detekt/numbers.yml") })
 }
 
-tasks.named("detekt") { dependsOn(checkSourceNumbers) }
+tasks.named("check") { dependsOn(checkSourceNumbers) }
 
 val versionPropertiesFile = rootProject.layout.projectDirectory.file("version.properties")
 val versionProperties =
@@ -663,6 +667,13 @@ fun registerHostBuild(
     )
 }
 
+val buildCardHostDebug =
+    registerHostBuild(
+        "buildCardHostDebug",
+        rustCrateDirectory,
+        File(cargoTargetDir.get(), "debug/" + System.mapLibraryName("refineid_android_core")),
+    )
+
 val buildRappHostDebug =
     registerHostBuild("buildRappHostDebug", rappCrateDirectory, rappHostLibrary)
 val buildDocSignHostDebug =
@@ -752,6 +763,20 @@ tasks.configureEach {
         "testDebugUnitTest" -> dependsOn(buildRappHostDebug, buildDocSignHostDebug)
     }
 }
+
+// Keep the ordinary JVM suite's no-library failure tests intact. In a separate
+// JVM, exercise the actual JNI entry point with ephemeral test certificates.
+val verifyCardCertificateBridge =
+    tasks.register<JavaExec>("verifyCardCertificateBridge") {
+        group = "verification"
+        dependsOn(buildCardHostDebug, "compileDebugUnitTestKotlin")
+        classpath(tasks.named<Test>("testDebugUnitTest").map { it.classpath })
+        mainClass.set("fi.refineid.android.core.CardCertificateBridgeCheck")
+        jvmArgs("--enable-native-access=ALL-UNNAMED")
+        systemProperty("java.library.path", File(cargoTargetDir.get(), "debug").absolutePath)
+    }
+
+tasks.named("check") { dependsOn(verifyCardCertificateBridge) }
 
 val releaseApk =
     layout.buildDirectory.file(
@@ -1150,9 +1175,17 @@ val verifyReleaseAbis =
                     }
                 }
             }
+            val essentialLibraries =
+                setOf(
+                    "librefineid_android_core.so",
+                    "librefineid_rapp.so",
+                    "librefineid_doc_sign_android.so",
+                    "libjnidispatch.so",
+                )
             requiredAbis.forEach { abi ->
-                check(!librariesByAbi[abi].isNullOrEmpty()) {
-                    "release APK is missing native libraries for $abi"
+                val missing = essentialLibraries - librariesByAbi[abi].orEmpty()
+                check(missing.isEmpty()) {
+                    "release APK is missing native libraries for $abi: $missing"
                 }
             }
             check(librariesByAbi.keys == requiredAbis.toSet()) {

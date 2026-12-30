@@ -3,11 +3,13 @@
 # SPDX-License-Identifier: Apache-2.0
 """Check the staged tree or outgoing Git trees before running the build gates."""
 
+from io import BytesIO
 from pathlib import Path
 import os
 import re
 import subprocess
 import sys
+import tarfile
 import tempfile
 
 
@@ -20,6 +22,7 @@ def core_git(*args):
     local = set(git("rev-parse", "--local-env-vars").decode().splitlines())
     env = {k: v for k, v in os.environ.items() if k not in local}
     return subprocess.check_output(["git", "-C", "core", *args], env=env)
+
 
 def snapshots():
     if sys.argv[1:] == ["--staged"]:
@@ -34,7 +37,7 @@ def snapshots():
     return revisions or {"HEAD"}
 
 
-def stored_sources(tree):
+def stored_sources(tree, root):
     entries = git("ls-tree", "-rz", tree, "--", "native", "app/src", "core",
                   "build.gradle.kts", "app/build.gradle.kts", "settings.gradle.kts",
                   "config/detekt").split(b"\0")
@@ -45,18 +48,22 @@ def stored_sources(tree):
         mode, _, oid = metadata.split()
         path = Path(os.fsdecode(raw_path))
         if path == Path("core"):
-            core_found = mode == b"160000"
-            if core_git("rev-parse", "HEAD").strip() != oid:
-                raise SystemExit("Check out the Core revision recorded by the linted tree")
+            if mode != b"160000":
+                raise SystemExit("Expected a Core gitlink")
+            # Each ref carries its own checker. Materialize its exact manifest,
+            # dependencies and sources, independent of the current submodule.
+            archive = core_git("archive", "--format=tar", oid.decode())
+            with tarfile.open(fileobj=BytesIO(archive)) as source:
+                source.extractall(root / "core", filter="data")
+            core_found = True
             continue
         if path.suffix not in {".rs", ".kt", ".kts", ".yml", ".yaml"}:
             continue
         if mode not in (b"100644", b"100755") or path.is_absolute() or ".." in path.parts:
             raise SystemExit("Expected a regular source file")
         files[path] = oid
-    if not core_found or core_git("status", "--porcelain", "--untracked-files=all"):
-        raise SystemExit("The Core checker needs a clean, pinned Core checkout")
-
+    if not core_found:
+        raise SystemExit("Missing Core revision")
     # Read raw blobs together. Checkout filters and unstaged edits must not
     # change what the native policy scanner sees.
     data = subprocess.check_output(["git", "cat-file", "--batch"],
@@ -100,7 +107,7 @@ def check_wire_values(sources):
 
 
 def check(tree, root):
-    sources = dict(stored_sources(tree))
+    sources = dict(stored_sources(tree, root))
     check_wire_values(sources)
     policy = Path("config/detekt/numbers.yml")
     flags = {line.strip() for line in sources[policy].decode().splitlines() if line.strip()
@@ -120,12 +127,12 @@ def check(tree, root):
                 rb"(?:Suppress(?:Warnings)?\s*\([^)]*MagicNumber|detekt:disable[^\n]*MagicNumber)", data):
             raise SystemExit(f"Remove MagicNumber suppression from {path}")
     env = os.environ.copy()
-    env.setdefault("CARGO_TARGET_DIR", str(Path(tempfile.gettempdir()) / "refineid-android-cargo-target"))
-    subprocess.run(["cargo", "run", "--quiet", "--locked", "--manifest-path", "core/Cargo.toml",
+    env["CARGO_TARGET_DIR"] = str(Path(tempfile.gettempdir()) / "refineid-android-numbers-target")
+    subprocess.run(["cargo", "run", "--quiet", "--locked", "--manifest-path", root / "core/Cargo.toml",
                     "-p", "xtask", "--", "check-rust-tree", root / "native"], check=True, env=env)
 
     subprocess.run(["Scripts/gradle.sh", "--quiet", ":app:checkSnapshotNumbers",
-                    f"-PnumberSnapshot={root}"], check=True, env=env)
+                    f"-PnumberSnapshot={root}"], check=True)
 
 
 if __name__ == "__main__":
