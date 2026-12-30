@@ -84,6 +84,9 @@
     <string name="activation_pin">Aktiveerimis-PIN</string>
     <string name="pin_changed_success">%1$s on muudetud</string>
     <string name="pin_reset_success">%1$s on lähtestatud</string>
+    <string name="activation_wrong_code">Vale aktiveerimiskood. Katseid jäänud: %1$s.</string>
+    <string name="activation_pin2_unconfirmed">PIN&#160;1 määratud. PIN&#160;2 määramist ei saanud kinnitada.</string>
+    <string name="activation_pin2_not_set">PIN&#160;1 määratud. PIN&#160;2 jäi määramata.</string>
     <string name="card_activated_success">Kaart on edukalt aktiveeritud.</string>
     <string name="confirm_change_title">Kinnita %1$s muutmine</string>
     <string name="confirm_reset_title">Kinnita %1$s lähtestamine</string>

@@ -9,6 +9,7 @@ import fi.refineid.android.core.AuthenticationSignFailure
 import fi.refineid.android.core.AuthenticationSignResult
 import fi.refineid.android.core.AuthenticationSigningAlgorithm
 import fi.refineid.android.core.AuthenticationSigningInputMode
+import fi.refineid.android.core.CardActivationNeeds
 import fi.refineid.android.core.CardManagementFailure
 import fi.refineid.android.core.CardManagementResult
 import fi.refineid.android.core.CardManagementScheme
@@ -69,11 +70,13 @@ internal class OrganizationContactlessSession(
     override val hasHeldChannel: Boolean get() = false
     private val ownerThread = Thread.currentThread()
     private var isClosed = false
+    private var activationTag: IsoDep? = null
 
     override fun adopt(freshIsoDep: IsoDep) {
         checkOwnerThread()
         check(!isClosed) { "contactless session is closed" }
         closeIsoDep()
+        activationTag = null
         isoDep = freshIsoDep
     }
 
@@ -224,9 +227,20 @@ internal class OrganizationContactlessSession(
         checkOwnerThread()
         check(!isClosed) { "contactless session is closed" }
         if (!reconnect()) return CardManagementResult.Failure(CardManagementFailure.CARD_UNAVAILABLE)
+        activationTag = null
         val result = NativeOrganizationCard.probeHealth(exchange())
-        if (authenticationCertificate == null && result is CardManagementResult.Success) {
+        if (result is CardManagementResult.Success) {
             val health = result.value
+            // A registered card with both PINs blocked needs recovery.
+            if (authenticationCertificate != null) {
+                return CardManagementResult.Success(
+                    health.copy(
+                        activationScheme = CardManagementScheme.UNKNOWN,
+                        activationNeeds = CardActivationNeeds(pin1 = false, pin2 = false),
+                    ),
+                )
+            }
+            if (health.activationNeeds.pin1 && health.activationNeeds.pin2) activationTag = isoDep
             val pin1Offered = !organizationPin1Refused(health.pin1State.attemptsLeft())
             if (pin1Offered && health.pin2State !is NativePin2State.Locked) onUnlocked()
         }
@@ -281,20 +295,35 @@ internal class OrganizationContactlessSession(
         return result
     }
 
-    /**
-     * Nothing activates this card but the PUK resets: its health names a blocked
-     * PIN, and the reset form sets it.
-     */
+    /** Never reconnect or reuse a registered session for initial activation. */
     override fun activateCard(
         scheme: CardManagementScheme,
         code: ByteArray,
         newPin1: ByteArray?,
         newPin2: ByteArray?,
     ): CardManagementResult<ActivationReport> {
-        code.fill(0)
-        newPin1?.fill(0)
-        newPin2?.fill(0)
-        return CardManagementResult.Failure(CardManagementFailure.SAFETY_REFUSED)
+        try {
+            checkOwnerThread()
+            val observed = activationTag
+            activationTag = null
+            if (isClosed || observed !== isoDep || !tagReachable { isoDep.isConnected }) {
+                return CardManagementResult.Failure(CardManagementFailure.CARD_UNAVAILABLE)
+            }
+            if (authenticationCertificate != null || scheme != CardManagementScheme.PUK || newPin1 == null ||
+                newPin2 == null
+            ) {
+                return CardManagementResult.Failure(CardManagementFailure.SAFETY_REFUSED)
+            }
+            return try {
+                NativeOrganizationCard.activate(code, newPin1, newPin2, exchange())
+            } finally {
+                closeIsoDep()
+            }
+        } finally {
+            code.fill(0)
+            newPin1?.fill(0)
+            newPin2?.fill(0)
+        }
     }
 
     override fun close() {

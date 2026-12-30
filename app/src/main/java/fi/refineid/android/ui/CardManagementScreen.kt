@@ -82,6 +82,35 @@ private data class OutcomeNotice(
     val arg: String? = null,
 )
 
+private fun activationRefusal(report: ActivationReport): OutcomeNotice {
+    val first = report.pin1Outcome
+    return when {
+        report.scheme != CardManagementScheme.PUK -> {
+            OutcomeNotice(R.string.error)
+        }
+
+        first is ManageOutcome.WrongCredential -> {
+            OutcomeNotice(R.string.activation_wrong_code, first.attemptsRemaining.toString())
+        }
+
+        first is ManageOutcome.Locked -> {
+            OutcomeNotice(R.string.puk_reported_blocked)
+        }
+
+        first is ManageOutcome.Succeeded && report.pin2Outcome is ManageOutcome.Unconfirmed -> {
+            OutcomeNotice(R.string.activation_pin2_unconfirmed)
+        }
+
+        first is ManageOutcome.Succeeded -> {
+            OutcomeNotice(R.string.activation_pin2_not_set)
+        }
+
+        else -> {
+            OutcomeNotice(R.string.error)
+        }
+    }
+}
+
 /** The notice a failed credential probe shows. */
 private fun probeFailureNotice(kind: CardManagementFailure): OutcomeNotice =
     OutcomeNotice(
@@ -163,7 +192,7 @@ internal fun CardManagementScreen(
                 }
 
                 is CardManagementResult.Failure -> {
-                    outcomeNotice = probeFailureNotice(result.kind)
+                    if (outcomeNotice == null || !outcomeIsError) outcomeNotice = probeFailureNotice(result.kind)
                     outcomeIsError = true
                 }
             }
@@ -251,13 +280,13 @@ internal fun CardManagementScreen(
             ManagementTask.CHANGE_PIN1 -> pin1Locked || pin1Low
             ManagementTask.CHANGE_PIN2 -> pin2Locked || pin2Low
             ManagementTask.RESET_PIN1, ManagementTask.RESET_PIN2 -> pukLow
-            ManagementTask.ACTIVATE_CARD -> false
+            ManagementTask.ACTIVATE_CARD -> health?.activationScheme == CardManagementScheme.PUK && pukLow
         }
 
     val pukTask =
         selectedTask == ManagementTask.RESET_PIN1 ||
             selectedTask == ManagementTask.RESET_PIN2 ||
-            selectedTask == ManagementTask.ACTIVATE_CARD
+            (selectedTask == ManagementTask.ACTIVATE_CARD && health?.activationScheme == CardManagementScheme.PUK)
 
     val (guidanceMessage, guidanceTone) =
         when {
@@ -303,11 +332,11 @@ internal fun CardManagementScreen(
                 ) to BannerTone.WARNING
             }
 
-            (selectedTask == ManagementTask.RESET_PIN1 || selectedTask == ManagementTask.RESET_PIN2) && pukLow -> {
+            pukTask && pukLow -> {
                 stringResource(R.string.refuse_low_attempts_puk) to BannerTone.CRITICAL
             }
 
-            (selectedTask == ManagementTask.RESET_PIN1 || selectedTask == ManagementTask.RESET_PIN2) && pukWarning -> {
+            pukTask && pukWarning -> {
                 stringResource(R.string.spent_attempts_notice, "PUK", pukAttempts ?: 0, retryLimit) to
                     BannerTone.WARNING
             }
@@ -508,7 +537,7 @@ internal fun CardManagementScreen(
                                 onActivationSucceeded?.invoke()
                                 probe()
                             } else {
-                                outcomeNotice = OutcomeNotice(R.string.error)
+                                outcomeNotice = activationRefusal(actReport)
                                 outcomeIsError = true
                                 probe()
                             }

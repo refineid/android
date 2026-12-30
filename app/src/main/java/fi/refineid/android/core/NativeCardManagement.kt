@@ -98,6 +98,8 @@ internal sealed interface ManageOutcome {
         val attemptsRemaining: Int,
     ) : ManageOutcome
 
+    data object Unconfirmed : ManageOutcome
+
     data object Locked : ManageOutcome
 
     data class Other(
@@ -829,6 +831,10 @@ internal object NativeCardManagement {
 
             NativeCardManagementWire.MANAGEMENT_TAG_LOCKED -> {
                 ManageOutcome.Locked
+            }
+
+            NativeCardManagementWire.MANAGEMENT_TAG_TRANSPORT_ERROR -> {
+                ManageOutcome.Unconfirmed
             }
 
             NativeCardManagementWire.MANAGEMENT_TAG_OTHER -> {

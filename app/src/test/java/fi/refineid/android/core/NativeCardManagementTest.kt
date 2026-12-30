@@ -516,6 +516,23 @@ internal class NativeCardManagementTest {
         assertNull((decodedActivation as CardManagementResult.Success).value.pin2Outcome)
         assertZeroed(activationReply)
 
+        val lostReply =
+            byteArrayOf(
+                NativeCardManagementWire.MANAGEMENT_TAG_SUCCEEDED.toByte(),
+                NativeCardManagementWire.ACTIVATION_SCHEME_PUK.toByte(),
+                NativeCardManagementWire.MANAGEMENT_TAG_SUCCEEDED.toByte(),
+                NativeCardManagementWire.ZERO_BYTE,
+                NativeCardManagementWire.MANAGEMENT_TAG_TRANSPORT_ERROR.toByte(),
+                NativeCardManagementWire.ZERO_BYTE,
+            )
+        assertEquals(
+            CardManagementResult.Success(
+                ActivationReport(CardManagementScheme.PUK, ManageOutcome.Succeeded, ManageOutcome.Unconfirmed),
+            ),
+            NativeCardManagement.decodeActivationReport(lostReply),
+        )
+        assertZeroed(lostReply)
+
         val truncatedActivation =
             byteArrayOf(
                 NativeCardManagementWire.MANAGEMENT_TAG_SUCCEEDED.toByte(),

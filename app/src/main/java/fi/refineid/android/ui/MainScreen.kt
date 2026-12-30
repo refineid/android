@@ -59,6 +59,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -257,8 +258,10 @@ internal fun MainScreen(
         usbCardReady || nfcSnapshot.status == NfcReaderStatus.CARD_READY || isActivationRequired
     val managementService =
         if (usbCardReady || usbActivationRequired) cardManagementService else nfcCardManagementService
+    // A replacement NFC tag needs a new health reading and empty activation fields.
+    val activationTag = nfcSnapshot.tagGeneration.takeIf { isActivationRequired && !usbActivationRequired }
     val healthReading =
-        remember(managementService, managementCardReady, isActivationRequired) { CardHealthReading() }
+        remember(managementService, managementCardReady, isActivationRequired, activationTag) { CardHealthReading() }
 
     // Signing follows the one-transport rule: a wired reader signs on
     // its open session, while a contactless card is never assumed
@@ -698,75 +701,77 @@ internal fun MainScreen(
         }
 
         MainDestination.CARD_MANAGEMENT -> {
-            // The title already shown stays while the card is asked again.
-            val decidedTitle = cardManagementTitle(healthReading.health, isActivationRequired)
-            var shownTitle by remember { mutableStateOf(decidedTitle) }
-            SideEffect { if (decidedTitle != null) shownTitle = decidedTitle }
-            SubScreen(
-                title =
-                    when (decidedTitle ?: shownTitle) {
-                        null -> {
-                            ""
-                        }
+            key(activationTag) {
+                // The title already shown stays while the card is asked again.
+                val decidedTitle = cardManagementTitle(healthReading.health, isActivationRequired)
+                var shownTitle by remember { mutableStateOf(decidedTitle) }
+                SideEffect { if (decidedTitle != null) shownTitle = decidedTitle }
+                SubScreen(
+                    title =
+                        when (decidedTitle ?: shownTitle) {
+                            null -> {
+                                ""
+                            }
 
-                        CardManagementTitle.CARD_PINS -> {
-                            stringResource(R.string.card_pins)
-                        }
+                            CardManagementTitle.CARD_PINS -> {
+                                stringResource(R.string.card_pins)
+                            }
 
-                        CardManagementTitle.IDENTITY_CARD_ACTIVATION -> {
-                            stringResource(
-                                R.string.identity_card_activation,
-                            )
-                        }
+                            CardManagementTitle.IDENTITY_CARD_ACTIVATION -> {
+                                stringResource(
+                                    R.string.identity_card_activation,
+                                )
+                            }
 
-                        CardManagementTitle.ORGANISATION_CARD_ACTIVATION -> {
-                            stringResource(
-                                R.string.organisation_card_activation,
-                            )
-                        }
-                    },
-                tag = "CardManagementScreen",
-                onBack = leaveCard,
-            ) {
-                CardManagementScreen(
-                    cardManagementService = managementService,
-                    onConnectNfc = { can ->
-                        onNfcConnect(can, null)
-                    },
-                    nfcSnapshot = nfcSnapshot,
-                    onOpenOrganization = { pin1 -> onNfcConnect(null, pin1) },
-                    isCardReady = managementCardReady,
-                    activationRequired = isActivationRequired,
-                    pinCache = pinCache,
-                    onPin1Changed = onPin1Changed,
-                    onPin2ChangeState = { service ->
-                        when {
-                            service === cardManagementService -> {
-                                val generation = usbSessionGeneration.invoke()
-                                val update: (Boolean) -> Unit = { required ->
-                                    onUsbPin2RequiresChange(required, generation)
+                            CardManagementTitle.ORGANISATION_CARD_ACTIVATION -> {
+                                stringResource(
+                                    R.string.organisation_card_activation,
+                                )
+                            }
+                        },
+                    tag = "CardManagementScreen",
+                    onBack = leaveCard,
+                ) {
+                    CardManagementScreen(
+                        cardManagementService = managementService,
+                        onConnectNfc = { can ->
+                            onNfcConnect(can, null)
+                        },
+                        nfcSnapshot = nfcSnapshot,
+                        onOpenOrganization = { pin1 -> onNfcConnect(null, pin1) },
+                        isCardReady = managementCardReady,
+                        activationRequired = isActivationRequired,
+                        pinCache = pinCache,
+                        onPin1Changed = onPin1Changed,
+                        onPin2ChangeState = { service ->
+                            when {
+                                service === cardManagementService -> {
+                                    val generation = usbSessionGeneration.invoke()
+                                    val update: (Boolean) -> Unit = { required ->
+                                        onUsbPin2RequiresChange(required, generation)
+                                    }
+                                    update
                                 }
-                                update
-                            }
 
-                            service === nfcCardManagementService -> {
-                                val generation = nfcSessionGeneration.invoke()
-                                val update: (Boolean) -> Unit = { required ->
-                                    onNfcPin2RequiresChange(required, generation)
+                                service === nfcCardManagementService -> {
+                                    val generation = nfcSessionGeneration.invoke()
+                                    val update: (Boolean) -> Unit = { required ->
+                                        onNfcPin2RequiresChange(required, generation)
+                                    }
+                                    update
                                 }
-                                update
-                            }
 
-                            else -> {
-                                { _ -> }
+                                else -> {
+                                    { _ -> }
+                                }
                             }
-                        }
-                    },
-                    onActivationSucceeded = {
-                        destination = MainDestination.HOME
-                    },
-                    reading = healthReading,
-                )
+                        },
+                        onActivationSucceeded = {
+                            destination = MainDestination.HOME
+                        },
+                        reading = healthReading,
+                    )
+                }
             }
         }
 

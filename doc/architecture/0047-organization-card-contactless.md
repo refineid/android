@@ -68,6 +68,20 @@ on that probe can run on its channels.
   card, a kept organization card, a counter the floor refuses, a dismissed
   prompt or a forgotten card zeroes it unsent.
 
+## Activation on first tap
+
+The pre-PACE probe cannot read a PIN change record. Use Core's PUK
+activation rule with an unreadable record for each PIN. Two blocked PINs
+offer organisation card activation. A single blocked PIN stays in recovery.
+A card blocked on both PINs after use is indistinguishable here. Both cases
+require the PUK and new PINs.
+
+A new NFC tag discards the form and requires a fresh probe. Submission
+checks the same connected tag and both targets before PUK PACE. The single
+protected session checks both PIN lengths before the first reset and
+selects DF.ESIGN for the second. Stop on any failure and refresh the
+counters without replaying either write.
+
 ## Paths
 
 | Operation | Channel | Floor |
