@@ -722,7 +722,7 @@ dependencies = [
 
 [[package]]
 name = "refineid-doc-sign-android"
-version = "26.12.30"
+version = "26.12.31"
 dependencies = [
  "const-oid",
  "refineid-ber",

@@ -1,6 +1,6 @@
 [package]
 name = "refineid-android-core"
-version = "26.12.30"
+version = "26.12.31"
 edition = "2024"
 license = "Apache-2.0"
 publish = false
