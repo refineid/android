@@ -542,6 +542,7 @@ dependencies = [
  "curve25519-dalek",
  "getrandom",
  "hmac",
+ "refineid-web-eid",
  "sha2",
  "snow",
  "subtle",
@@ -551,10 +552,17 @@ dependencies = [
 
 [[package]]
 name = "refineid-rapp-android"
-version = "26.12.30"
+version = "26.12.31"
 dependencies = [
  "refineid-rapp",
  "uniffi",
+]
+
+[[package]]
+name = "refineid-web-eid"
+version = "26.12.30"
+dependencies = [
+ "sha2",
 ]
 
 [[package]]
