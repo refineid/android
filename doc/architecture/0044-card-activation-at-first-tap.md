@@ -6,9 +6,12 @@ Accepted.
 
 ## Context
 
-A card that has not been taken into use is recognised at the first tap,
-inside the one PACE session that reads the certificate, and routed to the
-activation form before anything else, on a phone and on a reader alike.
+A personal FINEID card can carry a readable authentication certificate
+before both PINs are activated. Check activation before publishing an
+identity. On personal NFC, perform the check on the certificate's
+CAN-PACE channel. USB contact and [organization NFC](0047-organization-card-contactless.md#activation-on-first-tap)
+use their own entry paths. The organization probe can route to
+activation before opening PACE.
 
 FINEID S4-1 v4.2 section 4.6 defines two procedures. Under section 4.6.1
 both PINs ship blocked, and the eight-digit activation PIN is the PUK: a
@@ -35,13 +38,13 @@ PIN is changed. The rules are recorded in refineid-core's
   from the authentication leaf. Core receives the date and the resolved
   numbering. The chip generation, key family and issuer name cannot
   establish the scheme.
-- **No identity before activation.** The open reads the authentication
+- **No identity before activation.** The personal NFC open reads the authentication
   certificate first, inside the secure channel after the PKCS#15
   selection, for its validity start. A card awaiting activation has no
   identity: the certificate serves the decision only, so no name is shown,
   nothing is stored for it but the access number, and nothing is offered
   to a browser or a paired computer.
-- **Keep the first observation.** On a contactless open, `InitialProbe`
+- **Keep the first observation.** On a personal contactless open, `InitialProbe`
   carries the credential numbering and the PIN 1 status that established
   it. Core's `require_activated` uses that observation in the same session.
   On confirmation the open also uses it for the PIN 1 preflight. This
@@ -80,7 +83,7 @@ PIN is changed. The rules are recorded in refineid-core's
   until it leaves the field. The identity row shows a
   chevron only where a tap opens a page, so the card-reading prompt has
   none.
-- **The access number stays.** PACE proved the card access number against
+- **Personal card access.** CAN-PACE proved the card access number against
   the card, so the open keeps it until NFC activation is dismissed or the
   card changes. The holder types it once, and a mismatch on a later tap
   forgets it as for any card. Whatever an earlier card left in memory or
@@ -122,8 +125,11 @@ the per-PIN probes.
 The native registration tests exercise an activated card, a card needing
 activation and inconclusive observations. They check the command sequence
 without presenting any credential. These tests cover the opening decision.
-The [remaining Android work](https://github.com/refineid/android/issues/75)
-includes live serial matching and deferred signing discovery.
+[Personal registration](0034-contactless-session-boundary.md#what-android-reads-today)
+already defers qualified certificate discovery when eligible.
+[Live serial recognition](https://github.com/refineid/android/issues/113)
+is separate from activation. A serial match cannot establish that both
+Finnish PINs have been set.
 
 A physical Android phone with a USB contact reader opened the
 organization card activation form for a factory-state Finnish organization

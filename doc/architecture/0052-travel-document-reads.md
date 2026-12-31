@@ -61,6 +61,13 @@ display. The channel ends with the read. USB, short-only readers and
 other issuers keep the basic text-only first read. A paired read always
 uses the requested fields.
 
+The 4,096-byte request size belongs to Core's
+[foreground image reader](https://github.com/refineid/core/blob/main/crates/emrtd/src/travel/foreground.rs).
+It sets neither the ISO-DEP hardware limit nor the FINEID certificate
+read size. Measure the selected file, protected response and transport
+together. A single extended image read on iPhone does not establish
+Android support for that size. See [how to compare transfers](https://github.com/refineid/core/blob/main/Documentation/architecture/nfc-timings.md#choose-the-read-size-per-application-and-transport).
+
 One progress meter covers the read. The app retains the final byte count
 for an NFC passport or bound card read only when the last accepted count
 reached the total and matches the sum of the verified files. A failed image decode invalidates

@@ -6,18 +6,13 @@ Date: 2026-08-17
 
 ## Context
 
-ADR 0033 proved contactless discovery and `EF.CardAccess` recognition.
-Every FINEID PKCS#15 operation on the contactless interface is protected
-by PACE with the card access number followed by secure messaging
-(FINEID S4-2; BSI TR-03110). The public core carries both: the PACE
-handshake produces session keys, and its secure-messaging layer is
-itself a card transport, so the reviewed selection, certificate-read,
-preflight, and one-shot signing operations run unchanged above it.
-
-The existing JNI border is one-shot: each native call owns a complete
-logical operation over a callback exchange, and no native state survives
-the call. Holding a secure channel across calls would break that
-property for session keys — the most sensitive state the app handles.
+[Public discovery](0033-nfc-transport-border.md) can read EF.CardAccess
+before opening a channel. Finnish personal cards use CAN-PACE.
+[Organization cards](0047-organization-card-contactless.md) use the
+credential for the requested operation. Core supplies PACE, secure
+messaging and PKCS#15. Kotlin owns the Android tag, reader choice and
+operation lifetime. The native bridge provides one-shot operations and
+a held channel for an uninterrupted session.
 
 ## Decision
 
@@ -70,20 +65,44 @@ open local travel details and a live authentication certificate match.
 Login and registration skip travel files. Each later manual image read
 has its own total.
 
-### Comparison with iPhone setup
+### What Android reads today
 
-Both platforms display a saved registration without a tap. When a personal
-card opens on Android's built-in NFC reader, the phone checks its live
-authentication certificate and activation. It keeps the PKCS#15 selection
-for the initial credential check. Signing eligibility needs a positive
-PIN 2 status. The phone defers the qualified certificate until document
-selection. See [signing availability](0013-rapp-android.md#signing-availability).
+| Operation on a Finnish personal card | Card work |
+|---|---|
+| Show a saved identity | None. The saved row provides display data. |
+| Classify a resting tag | Read public information to choose the entry prompt. This does not establish a match to a registered chip. |
+| Open an NFC identity | Establish CAN-PACE, read the live authentication certificate, classify activation and check usable credentials. Restore issuer material from a matching cache or discover it. |
+| Check health on the same held channel | Reuse the authentication leaf for its validity start. Losing the channel ends this observation. |
+| Advertise deferred signing | [Priming](../../app/src/main/java/fi/refineid/android/rapp/RappSigningEvidence.kt) can report `on_demand` from the profile and positive PIN 2 evidence. No signing certificate is fetched for that offer. |
+| Select a document for signing | Match the live identity and check the qualified certificate under the [signing rules](0013-rapp-android.md#signing-availability). |
+| Open local travel details | Check the selected card against the live authentication leaf. Read [travel files](0052-travel-document-reads.md) separately from login setup. |
 
-The [iPhone flow](https://github.com/refineid/apple/blob/main/Documentation/design/nfc-reads.md)
-also reads a complete chip serial from a 32-byte TokenInfo window.
-Android still uses a full live authentication leaf for a new NFC channel.
-[Core #141](https://github.com/refineid/core/issues/141) tracks recognition
-using a bounded serial read.
+### Comparing a registered tap with iPhone
+
+The [iPhone trace](https://github.com/refineid/apple/blob/main/Documentation/design/nfc-reads.md#recognizing-a-registered-card)
+measured nine replies for retaining an existing registration. It skipped
+the initial master-file selection and addressed TokenInfo in the read
+command. The two savings together were about 85 ms of card wait.
+Recognition avoids fetching the certificate, issuer and activation
+records. It leaves recovery and images for the operation that needs them.
+
+**Android still reads the live authentication leaf on a new personal
+card open.** [Android #113](https://github.com/refineid/android/issues/113)
+tracks the shorter registered tap under [#75](https://github.com/refineid/android/issues/75).
+Core's [bounded reader](https://github.com/refineid/core/blob/main/crates/pkcs15/src/fs/ops.rs)
+explicitly selects EF.5032 and reads up to 32 bytes. The entire serial
+must fit and match its registered encoding. A CAN, ATR, name or printed
+number cannot establish this match. The serial alone cannot authorize
+login, signing or a new registration.
+
+Keep card commands and parsing in Core. Count Android discovery and any
+reconnects as well as native open. A preliminary EF.CardAccess probe and
+a fresh secure open can each read that file. Report both the complete
+tap and the phases so that a shorter open cannot hide extra discovery
+traffic. Compare the same operation on a fresh field, with the same
+issuer cache state. Keep reader priority and invalidation on removal
+under test. See the [Core timing format](https://github.com/refineid/core/blob/main/Documentation/architecture/nfc-timings.md)
+and [physical card coverage](https://github.com/refineid/android/issues/114).
 
 #### Finnish citizen issuer cache
 
@@ -147,12 +166,10 @@ of observations cannot predict latency on another card. A separate
 basic passport read before the change took 23 exchanges and 1,312 ms
 of card I/O.
 
-[Android #75](https://github.com/refineid/android/issues/75) tracks
-deferred signing, live recognition and independent phone measurements.
-[Apple #138](https://github.com/refineid/apple/issues/138) tracks the
-related iPhone work. The [extended read experiment](https://github.com/refineid/apple/issues/136)
-is separate. Command counts from scripted tests do not establish device
-timings.
+The 52-exchange sample and the 30-exchange restarts above measured
+opens through readiness on different cards. Neither measures the
+narrower returning-card operation. Separate the issuer cache, card
+generation, live health checks and timing boundaries before comparing.
 
 For a read-only device check, start a basic read with the USB reader
 disconnected. Check the identity row during a successful tap and lift
@@ -160,90 +177,56 @@ the document during another transfer. Verify that only the successful
 read reaches 100%. Record only the profile, exchange counts and elapsed
 times. Keep document contents, identifiers and credentials off the log.
 
-A card left inside an earlier secure-messaging session refuses the next
-plain command once: ISO 7816-4 terminates secure messaging when a plain
-APDU arrives, and the production card rejects that terminating command
-(observed on hardware; a second handshake on one connection failed in
-milliseconds at its first plain exchange). Every secure-channel open
-therefore begins with one replay-safe, credential-free SELECT MF whose
-status word is deliberately not interpreted, returning any such
-connection to plain state before PACE.
+### Why the first selection matters
 
-A PACE refusal is a first-class outcome. `AuthMismatch` and a
-non-success handshake status word — almost always a wrong CAN — map to
-one typed `PACE_REJECTED` value in each reply vocabulary, distinct from
-transport faults, so the holder is told to check the CAN rather than
-shown a generic error. The USB paths treat the value as a local
-impossibility.
+[Public discovery](../../native/refineid-android-core/src/card_access.rs)
+selects EF.CardAccess directly. An organization card can refuse a plain
+master-file selection. The probe can repeat the public read once on a
+card status refusal.
 
-Kotlin owns the session shape. A discovered tag resting in the field is
-retained, and a holder-entered CAN opens a session on the worker thread
-through the single native opener. The NFC stack re-polls a resting card
-after each closed connection; an open session survives that by adopting
-the freshly delivered handle instead of tearing down. Card substitution
-during adoption is safe because every operation starts with PACE
-against the session CAN: a different card fails the handshake before
-any credential could reach it. The session retains the CAN — collected
-on device, held only as mutable memory, zeroized on card loss,
-replacement, detach, and shutdown — beside the cached public
-certificate. The PIN transfers to exactly one native call and is never
-retained.
+The [personal secure opener](../../native/refineid-android-core/src/contactless.rs)
+has a different job. A card left in a preceding secure session can
+reject the first plain command. On a second handshake over one
+connection this happened immediately. `abort_stale_secure_messaging`
+sends a credential-free SELECT MF before reading EF.CardAccess.
+It accepts a card status refusal here but stops on transport failure.
+This reset explains one of the eight commands through PACE in the
+measured personal open. Any comparison with direct selection needs
+both a fresh field and a second open on a resting card.
 
-Browser login composes, not duplicates: the contactless session
-implements the same `AuthenticationCardService` the USB controller
-implements, including mandatory local verification against the cached
-certificate. The debug browser harness takes a transport-neutral
-readiness flag and is handed whichever service owns a ready card, USB
-preferred when both are present.
+### Channel lifetime and authentication
 
-The UI stays terse: a CAN field and Connect action after recognition,
-Wrong CAN on a refused handshake, Ready with card presence once the
-session holds the certificate. Qualified signing over contactless
-remains out of scope (ADR 0013: MF traversal can tear the channel down).
+[ContactlessSession](../../app/src/main/java/fi/refineid/android/nfc/ContactlessSession.kt)
+can use the held channel while it is still connected. Reopening after a lost
+channel requires a fresh PIN entry for authentication. A held PIN cannot
+be used to reconnect.
+A newly delivered tag handle alone proves no identity. The browser
+service verifies the result against the selected certificate locally.
+When USB and NFC are both ready, prefer USB for a new operation.
+An operation in progress retains its original source.
 
 ## Access number rule
 
-Contactless access to the card always needs its access number (CAN); a
-card in the USB reader never does. When an operation, local or requested
-from a paired computer, will run over NFC and no access number is known,
-the phone asks for it, before the card is presented or as soon as it is
-recognized. It never waits on the card in silence: the remote card prompt
-shows the access number field, and the wait runs on to its limit while
-the holder types. A request arriving while the app is in the background
-reaches the holder through its notification, which opens that prompt.
-
-The CAN is a secret like the PINs. Every CAN field starts empty and
-hidden, with a reveal control for what the holder types; a remembered
-CAN is never written back into a field, and an empty field submits the
-remembered one.
-
-While a remote operation waits, the prompt names what the reader is
-doing (reading, card lost, access number needed or wrong), and any
-recognized card whose access number is known is opened at once, so a
-card presented during any wait completes that request. A wait ends after
-30 seconds without a change in the reader's state and never later than
-90 seconds after it began.
+For a personal NFC open, use the access number locally on the phone.
+The field starts empty and masked. A saved CAN stays out of the editor.
+Only the device reading the card can ask for a missing CAN. A contact eID operation can use
+the reader without CAN-PACE. Reading the travel application through
+that same reader can still require the CAN. A paired request never
+transports it. See [travel access and cache ownership](0052-travel-document-reads.md)
+and the [organization credential paths](0047-organization-card-contactless.md#paths).
 
 ## Failure story
 
-A wrong CAN never consumes a PIN retry; the holder corrects it and
-reconnects. The rejected number is dropped without a trace: the next
-entry opens with an empty field, with no cooldown, no countdown and no
-prefilled digits, because a card that refused a CAN has nothing left to
-say about it. Card loss at any stage closes the session, zeroizes the CAN,
-and returns the reader to waiting; the resting card is rediscovered by
-another tap. The signer's counter-safe gate is unchanged: preflight
-refusal at the retry floor, exactly one VERIFY, no automatic credential
-retry. Every channel here is opened by the CAN, so the floor reads the
-counter with the header-only VERIFY over secure messaging, for PIN 1, PIN 2
-and the PUK alike. refineid-core's record-floored paths belong to channels a
-PIN or the PUK opened (`Pin1PaceChannel`, `Pin2PaceChannelOps`,
-`PukPaceChannelOps`, `Pin2ChannelSignOps`); this path opens none, and a channel
-opened by the CAN has no such record. A card that does not answer the probe
-with a counter over secure messaging is refused as unreadable, with no PIN
-sent. Debug traces record coarse results, lengths, and timings; never
-CAN digits, PACE payloads, or secure-messaging material. Release builds
-trace nothing.
+A refused personal CAN can require correction without spending a PIN
+attempt. A file-selection refusal before PACE, a lost field and an
+unreadable counter have different causes. Stop an interrupted operation.
+On a CAN channel, preflight checks the live counter with a status query
+that carries no PIN. Unknown status and the retry floor prevent PIN
+submission. Never retry a credential automatically. Organization PACE
+uses its own counter evidence for the opening credential.
+
+Only export aggregate counts, durations and outcomes. Omit credentials,
+credential lengths, identifiers, payloads, response values and retries.
 
 ## Verification
 
