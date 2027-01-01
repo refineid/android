@@ -56,7 +56,8 @@ resume work or clean up. In particular:
 1. Run the quality gates (`Scripts/gradle.sh check`) in the worktree.
 2. Commit on the task branch (subject and body only) and push.
 3. Open one pull request for the branch.
-4. Select and complete the appropriate [review tier](working-method.md#review).
+4. Select and complete the appropriate
+   [review tier](https://github.com/refineid/core/blob/main/Documentation/policy/working-method.md#review).
 5. Squash-merge once the local gates and the selected review pass, so
    the `main` history stays linear. The pull request preserves the branch
    history.
