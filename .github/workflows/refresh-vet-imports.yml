@@ -1,4 +1,4 @@
-# Copyright 2026 Petri Koistinen
+# Copyright Petri Koistinen
 # SPDX-License-Identifier: Apache-2.0
 name: refresh-vet-imports
 
@@ -49,12 +49,22 @@ jobs:
         run: |
           set -euo pipefail
           echo "base_sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+          # Regeneration can prune exemptions. Verify only each new lock against checked-in policy.
+          tmp_root=$(mktemp -d)
+          trap 'rm -rf "$tmp_root"' EXIT
           for crate in \
             native/refineid-android-core \
             native/refineid-rapp-android \
             native/refineid-doc-sign-android; do
             echo "::group::$crate"
-            (cd "$crate" && cargo vet regenerate imports && cargo vet --locked)
+            store="$tmp_root/$(basename "$crate")"
+            mkdir -p "$store"
+            cp -R "$crate/supply-chain/." "$store/"
+            (cd "$crate" && cargo vet regenerate imports --store-path "$store")
+            test -f "$store/imports.lock"
+            test ! -L "$store/imports.lock"
+            cp "$store/imports.lock" "$crate/supply-chain/imports.lock"
+            (cd "$crate" && cargo vet --locked --no-minimize-exemptions)
             echo "::endgroup::"
           done
           PYTHONDONTWRITEBYTECODE=1 python3 - <<'PY'
