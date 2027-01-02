@@ -4,8 +4,6 @@ Android app and RAPP reader for national electronic identity cards.
 
 ## Hard stops (zero exceptions)
 
-- **Worktrees only:** never edit the main checkout or put worktrees
-  under `/tmp`; use `../wt/refineid-android-<topic>` ([agent-worktrees.md](doc/process/agent-worktrees.md)).
 - **No credential transport:** PIN1, PIN2, PUK, and CAN never travel over
   any network (including RAPP; hosts use protected authentication path).
   Personal card CAN lives only in the Android Keystore-backed
@@ -65,11 +63,17 @@ Android app and RAPP reader for national electronic identity cards.
   Only the front agent writes to the issue tracker (judgment call, not a
   reflex; search open issues first; discuss ambiguous findings with the
   owner or file clear out-of-scope defects directly).
-- **Commits & integration:** imperative commits, no attribution trailers,
-  yearless `Copyright Petri Koistinen` on new and touched files (Apache-2.0;
-  enforced on commit, push, and CI by `tools/touched-files-gate.py`). Front agent
-  runs `Scripts/agent-housekeeping.sh --clean` before/after write tasks,
-  opens PRs, and squash-merges once hooks, required review, and any
-  hardware acceptance pass.
+- **Commits & integration:** follow
+  [working-method.md](https://github.com/refineid/core/blob/main/Documentation/policy/working-method.md#commits-branching-and-integration)
+  for direct commits to a clean, fast-forwarded `main` vs. worktrees
+  under `../wt/refineid-android-<topic>` (never under `/tmp`;
+  [agent-worktrees.md](doc/process/agent-worktrees.md)). Imperative
+  commits, no attribution trailers, yearless `Copyright Petri Koistinen`
+  on new and touched files (Apache-2.0; enforced on commit, push, and CI
+  by `tools/touched-files-gate.py`). Front agent runs
+  `Scripts/agent-housekeeping.sh --clean` before/after write tasks,
+  opens PRs for worktree changes, squash-merges once hooks, required
+  review, and any hardware acceptance pass, and fast-forwards clean
+  `main`.
 - **Device install:** after app/UI changes, install the debug build over
   Wi-Fi with `Scripts/install-device.sh` ([test-devices.md](doc/process/test-devices.md)).

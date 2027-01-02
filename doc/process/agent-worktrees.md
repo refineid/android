@@ -12,8 +12,11 @@ colliding and keeps the main checkout pristine for integration.
 
 ## Topology and naming
 
-- Reading does not require a worktree; writing does. The main checkout is
-  never edited directly. It integrates and releases.
+- Small, low-risk changes may commit directly to a clean, fast-forwarded
+  `main` checkout once hooks pass, per
+  [working-method.md](https://github.com/refineid/core/blob/main/Documentation/policy/working-method.md#commits-branching-and-integration).
+  Features, risky changes, or parallel work use a worktree; releases
+  stay in the main checkout.
 - Each task gets a worktree under `../wt/`, never under `/tmp` or loose beside repositories:
   `../wt/refineid-android-<topic>` on branch `<topic>`.
 - One branch carries one pull request. Never stack unrelated work onto a
