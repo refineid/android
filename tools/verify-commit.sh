@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Copyright 2026 Petri Koistinen
+# Copyright Petri Koistinen
 # SPDX-License-Identifier: Apache-2.0
 #
 # Fast code hygiene for the pre-commit hook: scoped strictly to staged files.
@@ -16,7 +16,7 @@ if [[ -n "$whatsup_files" ]]; then
     exit 1
 fi
 
-python3 -B tools/check-spdx-headers.py --staged
+python3 -B tools/touched-files-gate.py commit
 python3 -B tools/check-loopback-binds.py --staged
 
 scope=$(python3 -B tools/push-scope.py --staged)
