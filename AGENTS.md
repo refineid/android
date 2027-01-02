@@ -66,7 +66,8 @@ Android app and RAPP reader for national electronic identity cards.
   reflex; search open issues first; discuss ambiguous findings with the
   owner or file clear out-of-scope defects directly).
 - **Commits & integration:** imperative commits, no attribution trailers,
-  `Copyright YEAR Petri Koistinen` on new files (Apache-2.0). Front agent
+  yearless `Copyright Petri Koistinen` on new and touched files (Apache-2.0;
+  enforced on commit, push, and CI by `tools/touched-files-gate.py`). Front agent
   runs `Scripts/agent-housekeeping.sh --clean` before/after write tasks,
   opens PRs, and squash-merges once hooks, required review, and any
   hardware acceptance pass.
